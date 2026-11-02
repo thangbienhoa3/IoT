@@ -19,6 +19,8 @@ Luồng nhận diện và cách kết hợp PIN được mô tả tại [Nhận 
 
 ## Dữ liệu và giao tiếp
 
+Schema 5 bảng, phân quyền và hợp đồng đồng bộ được mô tả tại [Database PostgreSQL](database.md). Schema đã có trong repository; luồng backend, MQTT và firmware vẫn cần triển khai.
+
 - **Người dùng:** mã định danh, quyền truy cập và thông tin quản lý cần thiết. Quy tắc cấp, thu hồi và đồng bộ quyền cần được xác định.
 - **Mẫu khuôn mặt:** vector đặc trưng liên kết với người dùng; có thể lưu nhiều mẫu hoặc tổng hợp tùy thuật toán. Đây là dữ liệu sinh trắc học cần bảo vệ.
 - **Sự kiện truy cập:** tối thiểu gồm người dùng nếu xác định được, phương thức và kết quả. Thời gian, mã sự kiện và trạng thái đồng bộ cần được thiết kế để phục vụ lịch sử và gửi lại.

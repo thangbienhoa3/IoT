@@ -2,9 +2,12 @@
 
 Đồ án xây dựng hệ thống kiểm soát cửa sử dụng ESP32-S3 và camera để nhận diện khuôn mặt tại thiết bị, kiểm tra quyền truy cập và điều khiển khóa. Thiết bị kết nối Wi-Fi, gửi sự kiện qua MQTT đến backend để lưu lịch sử và hiển thị trên dashboard.
 
+Repository đã có schema PostgreSQL, script phân quyền và kiểm thử SQL; backend và firmware chưa được triển khai.
+
 ## Tài liệu
 
 - [Tổng quan và kiến trúc](docs/tong-quan.md): mục tiêu, thành phần và cách triển khai.
+- [Database PostgreSQL](docs/database.md): 5 bảng, phân quyền, migration và hợp đồng đồng bộ.
 - [Đặc tả dự án](docs/dac-ta.md): yêu cầu chức năng, dữ liệu, bảo mật và các quyết định cần làm rõ.
 - [Nhận diện và kiểm soát truy cập](docs/nhan-dien-va-truy-cap.md): đăng ký, nhận diện và kết hợp mã PIN.
 - [Kết nối và vận hành](docs/ket-noi-va-van-hanh.md): Wi-Fi, MQTT, hoạt động ngoại tuyến và kịch bản demo.
