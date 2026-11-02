@@ -1,0 +1,45 @@
+# Local environment and credentials
+.env
+.env.*
+*.env
+*.key
+*.pem
+*.p12
+*.pfx
+credentials.json
+secrets.json
+secrets.*
+
+# Generated output and dependencies
+build/
+dist/
+out/
+node_modules/
+.pio/
+managed_components/
+sdkconfig
+sdkconfig.old
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+
+# Logs and local databases
+*.log
+*.sqlite
+*.sqlite3
+*.db
+
+# Editor and operating system files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo

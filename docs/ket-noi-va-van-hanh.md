@@ -1,0 +1,35 @@
+# Kết nối và vận hành
+
+## Vai trò các giao thức
+
+| Công nghệ | Vai trò |
+| --- | --- |
+| Wi-Fi | Kết nối ESP32-S3 vào mạng nội bộ. |
+| MQTT | Truyền sự kiện, trạng thái và yêu cầu giữa thiết bị và các thành phần server qua broker. |
+| HTTP | Có thể dùng cho API giữa dashboard và backend. |
+| Bluetooth/BLE | Lựa chọn bổ sung cho cấu hình Wi-Fi hoặc kết nối gần; nếu gửi dữ liệu tới server thường cần gateway. |
+
+Wi-Fi cung cấp kết nối mạng; MQTT và HTTP là các giao thức có thể chạy trên kết nối đó.
+
+## Luồng sự kiện minh họa
+
+1. ESP32-S3 nhận diện `u01`, kiểm tra quyền và điều khiển khóa nếu được phép.
+2. Thiết bị publish sự kiện tới topic ví dụ `home/door01/events`.
+3. Broker chuyển thông điệp cho backend đang subscribe; backend lưu sự kiện vào database.
+4. Dashboard truy vấn backend qua HTTP để hiển thị lịch sử.
+
+Tên topic và payload là ví dụ; cần thiết kế hợp đồng giao tiếp, xác nhận và xử lý lỗi trước khi triển khai. MQTTX có thể dùng để quan sát và thử thông điệp; nó không thay thế backend lưu lịch sử.
+
+## Mất mạng và đồng bộ
+
+Thiết bị dự kiến tiếp tục xác thực bằng mẫu và quyền đã lưu cục bộ khi mất Wi-Fi hoặc server. Để không mất lịch sử, firmware cần tự lưu tạm sự kiện và gửi lại sau khi phục hồi; cần thiết kế giới hạn bộ nhớ, xử lý trùng lặp và chính sách khi hàng đợi đầy. MQTT không tự tạo chức năng này trên ESP32-S3. Quyền mới hoặc bị thu hồi chỉ có thể được đồng bộ khi kết nối trở lại, vì vậy cần xác định chính sách đối với dữ liệu cũ.
+
+## Chuẩn bị demo
+
+1. Chạy broker, backend và database trên laptop; mở dashboard trong trình duyệt.
+2. Kết nối laptop và ESP32-S3 vào cùng router Wi-Fi; cấu hình địa chỉ broker mà thiết bị truy cập được.
+3. Đăng ký người dùng, kiểm tra quyền và thử các chế độ xác thực đã triển khai.
+4. Quan sát sự kiện trên MQTTX và xác nhận lịch sử trên dashboard.
+5. Thử mất mạng và khôi phục, kiểm tra xác thực cục bộ và gửi lại sự kiện nếu các chức năng này đã được triển khai.
+
+Kiểm tra trước khả năng kết nối giữa laptop và ESP32-S3: mạng của trường có thể chặn các thiết bị liên lạc trực tiếp. Router riêng giúp chủ động hơn. Dùng tài khoản và quyền MQTT phù hợp; không công khai broker hoặc dashboard khi chưa có bảo vệ.

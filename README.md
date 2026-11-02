@@ -1,0 +1,12 @@
+# Hệ thống kiểm soát cửa bằng nhận diện khuôn mặt
+
+Đồ án xây dựng hệ thống kiểm soát cửa sử dụng ESP32-S3 và camera để nhận diện khuôn mặt tại thiết bị, kiểm tra quyền truy cập và điều khiển khóa. Thiết bị kết nối Wi-Fi, gửi sự kiện qua MQTT đến backend để lưu lịch sử và hiển thị trên dashboard.
+
+## Tài liệu
+
+- [Tổng quan và kiến trúc](docs/tong-quan.md): mục tiêu, thành phần và cách triển khai.
+- [Đặc tả dự án](docs/dac-ta.md): yêu cầu chức năng, dữ liệu, bảo mật và các quyết định cần làm rõ.
+- [Nhận diện và kiểm soát truy cập](docs/nhan-dien-va-truy-cap.md): đăng ký, nhận diện và kết hợp mã PIN.
+- [Kết nối và vận hành](docs/ket-noi-va-van-hanh.md): Wi-Fi, MQTT, hoạt động ngoại tuyến và kịch bản demo.
+
+Nên đọc theo thứ tự trên để nắm kiến trúc trước khi đi vào các luồng chi tiết.
