@@ -15,4 +15,33 @@
 
 ## Quy trình dùng lại
 
-Các skill của dự án được đặt tại `.agents/skills/`: `code-review`, `debug` và `testing`. Codex có thể phát hiện và chọn skill phù hợp với công việc.
+Các skill của dự án được đặt tại `.agents/skills/`: `code-review`, `debug`, `testing` và `git-workflow`. Khi tạo hoặc đặt tên nhánh, chuẩn bị commit hoặc pull request theo yêu cầu, đọc [git-workflow](.agents/skills/git-workflow/SKILL.md). Codex có thể phát hiện và chọn skill phù hợp với công việc.
+
+## An toàn Git và dữ liệu
+
+### Bảo toàn repository
+
+- Không loại bỏ hoặc ghi đè thay đổi sẵn có của người dùng. Kiểm tra `git status` và diff liên quan trước khi sửa file đã được Git theo dõi.
+- Không chạy `git reset --hard`, `git clean -fd`, force push, xóa nhánh/tag hoặc viết lại lịch sử khi chưa được người dùng cho phép rõ ràng đối với thao tác đó.
+- Không amend commit trừ khi người dùng yêu cầu rõ ràng.
+- Bảo toàn file untracked; chỉ xóa khi người dùng cho phép rõ ràng.
+
+### Commit
+
+- Chỉ commit hoặc push khi người dùng yêu cầu. Chỉ stage thay đổi thuộc phạm vi công việc được yêu cầu.
+- Không stage secrets, thông tin xác thực, khóa riêng, file database, bản sao lưu hoặc dữ liệu sinh trắc học thật.
+- Ưu tiên commit nhỏ, nhóm theo mục đích; dùng Conventional Commits cho thông điệp commit.
+- Không bỏ qua Git hooks.
+
+### Bảo vệ dữ liệu
+
+- Không xóa hoặc ghi đè file database, bản sao lưu hay dữ liệu người dùng khi chưa có cho phép rõ ràng cho thao tác đó.
+- Không sửa cấu hình production hoặc secrets khi chưa được cho phép rõ ràng.
+- Trước khi chạy migration, kiểm tra các thao tác có khả năng mất dữ liệu, gồm DROP, TRUNCATE, DELETE, thay đổi kiểu và loại bỏ cột; làm rõ ảnh hưởng trước khi thực hiện thao tác mất dữ liệu.
+
+### Kiểm tra và báo cáo
+
+- Xem lại diff cuối cùng, gồm các file mới liên quan, trước khi báo hoàn tất.
+- Báo các file đã sửa, kiểm tra đã thực hiện, kiểm tra chưa chạy được và rủi ro còn tồn tại.
+
+Đây là hướng dẫn cho agent, không phải cơ chế khóa bảo mật. Việc bảo vệ thực tế cần dựa thêm vào phân quyền filesystem/database, phê duyệt thao tác và branch protection được cấu hình riêng.
