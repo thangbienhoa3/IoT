@@ -4,6 +4,8 @@
 
 Repository đã có schema PostgreSQL, script phân quyền và kiểm thử SQL; backend và firmware chưa được triển khai.
 
+Đã có [harness smoke test model khuôn mặt](firmware/face-smoke/README.md) để build thử cho ESP32-S3; đây chưa phải firmware điều khiển cửa. [Báo cáo và manifest](docs/benchmarks/README.md) ghi nhận thử nghiệm, firmware của nhà bán và cách giữ SDK/model/artifact cục bộ ngoài Git.
+
 ## Tài liệu
 
 - [Tổng quan và kiến trúc](docs/tong-quan.md): mục tiêu, thành phần và cách triển khai.
