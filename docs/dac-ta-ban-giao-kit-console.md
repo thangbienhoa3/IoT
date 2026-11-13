@@ -1,5 +1,7 @@
 # Đặc tả bàn giao mã nguồn Firmware Kit Console
 
+> Bản đặc tả chi tiết bên dưới ghi mốc SQLite ngày 12/11/2026. Từ 13/11, server đã chuyển sang PostgreSQL dùng schema project `door`, ID kit trực tiếp, command trong `device_commands` và các phương thức service/store truy vấn bất đồng bộ. Cấu hình, migration, quyền, importer và cách chạy hiện hành ở [README Kit Console](../tools/kit-console/README.md); kết quả mới ở [báo cáo PostgreSQL](tests/kit-console-postgresql.md). Firmware và hợp đồng HTTP/WS giữ nguyên. Không dùng hướng dẫn runner SQLite cũ để vận hành server PostgreSQL.
+
 ## 0. Thông tin kiểm soát tài liệu
 
 | Thuộc tính | Giá trị |

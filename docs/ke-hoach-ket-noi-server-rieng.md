@@ -1,6 +1,6 @@
 # Kế hoạch kết nối server riêng dựa trên nền kit XiaoZhi
 
-Ngày chốt: 12/11/2026. Phần kế hoạch ban đầu được giữ làm căn cứ thiết kế; tiến độ phần mềm ở mục 8, tiến độ sao lưu/nạp/kiểm thử bo ở mục 9. Việc lưu kế hoạch ban đầu không tự cấp quyền ghi flash; phiên phần cứng tiếp theo được người dùng yêu cầu rõ ràng.
+Ngày chốt: 12/11/2026. Phần kế hoạch ban đầu được giữ làm căn cứ thiết kế; tiến độ phần mềm ở mục 8, tiến độ sao lưu/nạp/kiểm thử bo ở mục 9 và hợp nhất schema project ở mục 11, vận hành PostgreSQL local/kit thật ở mục 12 (mục 10 ghi phương án PostgreSQL ban đầu, đã được thay thế). Các lựa chọn SQLite trong kế hoạch ban đầu là lịch sử, đã được thay bằng PostgreSQL ở mã hiện tại. Việc lưu kế hoạch ban đầu không tự cấp quyền ghi flash; phiên phần cứng tiếp theo được người dùng yêu cầu rõ ràng.
 
 ## 1. Mục tiêu và quyết định đã chốt
 
@@ -191,3 +191,47 @@ Người dùng đã kết nối mạch và yêu cầu sao lưu firmware đang c�
 - Đã đo heap khi AP+STA+WS cùng chạy: min_internal 183607 byte, largest block thấp nhất trong mẫu 102400 byte, dropped_events 0. Cấu hình mạng giả làm kit offline rồi tự phục hồi saved Wi-Fi/ghép nối sau 62,45 giây. Báo cáo và evidence: [kiểm thử phần cứng](tests/kit-console-hardware-2026-11-12.md).
 
 Quyết định: giữ bootloader và layout thực tế, chỉ thay app; font bitmap nén phải đi kèm decoder ở mọi build. Không sửa các giới hạn bảo mật/giao dịch ngoài lỗi font trong phiên này. Bước tiếp theo là đối chiếu đầy đủ bằng chứng và tiếp tục các ca chưa thử (mất nguồn/NVS, frame fragmentation, thời hạn tuyệt đối, tải lâu dài); không coi bộ smoke test là nghiệm thu toàn bộ hệ thống cửa.
+
+
+## 10. Chuyển server sang PostgreSQL — 13/11/2026
+
+Phương án trung gian, chưa áp dụng database thật; đã được thay bằng mục 11 theo yêu cầu tiếp theo. Các số liệu 24 test dưới đây thuộc bản trung gian, báo cáo liên kết hiện phản ánh bản cuối.
+
+Người dùng yêu cầu tạo nhánh mới trước rồi chuyển server sang PostgreSQL. Nhánh `features/kit-console-postgresql` được tạo từ `features/hardware-testing` trước khi sửa. Áp dụng `git-workflow` và `testing`; chưa commit/push thay đổi của phiên này.
+
+- Server dùng driver `pg` và schema `kit_console` riêng, không thay schema `door`, firmware hoặc pinout LCD/loa. NVS vẫn giữ cấu hình Wi-Fi/token trên bo.
+- Migration SQL tạo bảng và phiên bản trong transaction; tách owner/backend NOLOGIN và cấp quyền cụ thể. Server không chạy DDL; kết nối lấy từ cấu hình bên ngoài repository, không tự chọn database khi thiếu cấu hình.
+- Truy vấn bất đồng bộ; thao tác HTTP/WS/timer tuần tự để giữ chống trùng request, giới hạn mã ghép nối và kết quả ACK. Session advisory lock chỉ cho một server/importer trên mỗi database. Sau restart, lệnh chưa kết thúc thành `interrupted`, không phát lại.
+- Có importer SQLite read-only vào PostgreSQL trống, một transaction, giữ ID/ghép nối/hash token và lịch sử; lệnh đang chờ thành `interrupted`. Từ chối đích không trống mà không chạy startup recovery trên dữ liệu đó. Không tự đọc/chuyển database thật.
+- Typecheck/Vite đạt; 24/24 test chạy trên PostgreSQL 16.15 tạm riêng, gồm 15 hồi quy và 9 ca chuyển đổi/concurrency/quyền/lỗi lưu trữ. [Báo cáo](tests/kit-console-postgresql.md). Đây là kiểm thử server với adapter kit giả, chưa kiểm tra PostgreSQL đích hoặc LCD/bo thật sau chuyển đổi.
+- Người dùng chọn PostgreSQL đã có, sẽ chỉ định cấu hình. Chưa áp dụng migration, chuyển SQLite ghép nối thật hoặc chuyển backend đang chạy khi chưa có cấu hình đích. Hướng dẫn tại [README Kit Console](../tools/kit-console/README.md).
+
+Quyết định: giữ schema demo độc lập `door`, giữ API/WS v1 và dữ liệu Wi-Fi trên NVS; dùng một kết nối PostgreSQL giữ session lock, không hỗ trợ nhiều replica hoặc transaction-pooling proxy. Khi mất kết nối PostgreSQL cần restart server sau phục hồi; không tự fallback SQLite. HTTP/WS trên LAN và các giới hạn phần cứng/portal trước đó vẫn còn.
+
+Bước tiếp theo: nhận cấu hình PostgreSQL đích; xác minh database/role/schema hiện có, áp dụng migration tạo mới (không xóa dữ liệu), dừng đúng backend nguồn và sao lưu SQLite, nhập đúng database của kit đang ghép nối, khởi động server PostgreSQL cùng địa chỉ rồi kiểm reconnect/LCD trên bo. Chưa có phép thử phần cứng của phiên này.
+
+
+## 11. Hợp nhất web server với schema project — 13/11/2026
+
+Người dùng yêu cầu dùng ID kit trực tiếp, bỏ schema kiểm thử Wi-Fi/LCD và đưa command vào bảng `device_commands`. Tiếp tục trên nhánh `features/kit-console-postgresql`, áp dụng `git-workflow` và `testing`, không commit/push.
+
+- Giữ migration 001; thêm `database/migrations/002_server_devices.sql` đổi `door.devices.id` cùng ba FK sang text, giữ ID cũ, không cần bảng ánh xạ. ID mới là ID kit gửi, không có default UUID. User, sự kiện và UUID hàng lệnh nghiệp vụ giữ nguyên.
+- Server dùng `door.devices` (kèm hash token/mã, ghép nối, firmware/IP) và `door.device_commands`. Bỏ các file schema/roles riêng của kit trong phương án trung gian; không chạy DROP schema thật. Không tạo bảng riêng cho LCD; thêm loại `display_text` và request_id/payload có ràng buộc trong bảng lệnh chung.
+- API/WS v1 giữ nguyên. ACK flush lưu acknowledged+timestamp, timeout lưu expired, mất phiên/restart lưu failed+error. Chỉ tác động lệnh kiểm thử; không phát/sửa lệnh nhận diện. Bỏ tự dọn lịch sử. Thu hồi token giữ hàng thiết bị, quyền và sự kiện; disabled chặn xác thực/đăng ký/lệnh mới.
+- Dùng role project; backend không DELETE/TRUNCATE/DDL, reader không đọc hash. Import SQLite dùng migrator/owner riêng vì cần khóa bảng, nguồn read-only, target devices/commands phải trống, transaction rollback nếu dữ liệu sai/FK thiếu. Không tự gộp database có dữ liệu.
+- TypeScript/Vite build đạt; 27/27 test server trên PostgreSQL 16.15 tạm và hai bộ SQL schema/server đạt. Có ca nâng cấp 001 chứa quyền/sự kiện/lệnh face, xác minh FK/dữ liệu giữ nguyên và server không đụng lệnh face. [Báo cáo](tests/kit-console-postgresql.md), [hướng dẫn](../tools/kit-console/README.md).
+- Chưa có cấu hình PostgreSQL đích; chưa nâng cấp/chuyển dữ liệu thật hay thử kit thật. Firmware và pinout LCD/loa không đổi; NVS vẫn giữ Wi-Fi/token.
+
+Bước tiếp theo: nhận cấu hình PostgreSQL đích, kiểm tra đã có 001 hay chưa và backup trước ALTER TYPE; áp dụng migration tương ứng rồi grants. Với SQLite, dừng đúng backend nguồn, sao lưu và đối soát (nhất là lịch sử không còn device) trước import vào đích phù hợp. Khởi động server mới, thử kit reconnect/LCD và sau đó mới triển khai adapter lệnh nhận diện/quyền. Không coi host test là phần cứng đã nghiệm thu.
+
+
+## 12. Vận hành PostgreSQL local và kit thật — 13/11/2026
+
+Người dùng kết nối kit, báo LCD giữ “Đang khởi động…” rồi chọn PostgreSQL local trên laptop. Áp dụng debug/testing, không flash/reset chủ động hoặc thay pinout. UART ghi nhận Wi-Fi chạy, lỗi transport khi backend 8080 chưa chạy; LCD khởi động có thể giữ nguyên cho tới welcome/portal, không phải bằng chứng boot treo.
+
+- Thêm `scripts/kit-console-local.sh`: cụm PostgreSQL riêng trong `.local/kit-console/postgresql`, Unix socket 0700/port 55440, không mở TCP; database `door_local`, tài khoản ứng dụng `kit_console_local` thuộc door_backend. Instance khác không đổi. Local trust chỉ dùng trong thư mục của tài khoản OS; không phải cấu hình production.
+- Đã tạo database mới, áp dụng 001→002→grants và giới hạn quyền. Đã backup logical SQLite đúng phiên bo, integrity_check đạt; import 1 kit paired và 113 lệnh (không orphan), giữ nguyên token hash/source. Không import SQLite mặc định khác. Backup hiện cùng ổ, chưa restore thử.
+- Đã chạy web server mới 8080; kit thật tự online với paired=1 bằng token cũ. Lệnh “PostgreSQL local / Kết nối thành công” có ACK flushed và người dùng xác nhận đúng LCD. [Báo cáo](tests/kit-console-postgresql-local-2026-11-13.md).
+- Backend/DB được giữ chạy. Sau khi backend dừng, chạy `bash scripts/kit-console-local.sh start`, mở localhost:8080. Script không tự nâng cấp database cũ hoặc xóa dữ liệu. Chưa tự chạy khi đăng nhập/restart laptop.
+
+Bước tiếp theo: tiếp tục thử web quản lý và thiết kế/triển khai adapter lệnh nhận diện/quyền theo schema chung. Chưa có nhận diện/điều khiển cửa tích hợp; chưa thử mất điện/restore/tải dài hạn. Không cần đổi firmware hay NVS cho lần chuyển server này. Chưa commit/push thay đổi phiên này.

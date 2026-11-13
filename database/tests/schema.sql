@@ -46,7 +46,7 @@ RESET ROLE;
 SET LOCAL ROLE door_backend;
 -- Luồng hợp lệ cũng phải hoạt động bằng đúng quyền backend, gồm trigger.
 INSERT INTO door.users(display_name) VALUES ('Người dùng backend thử');
-INSERT INTO door.devices(name) VALUES ('Cửa backend thử');
+INSERT INTO door.devices(id,name) VALUES ('kit-backend-test','Cửa backend thử');
 UPDATE door.users SET display_name = 'Tên mới thử'
  WHERE id = '00000000-0000-4000-8000-000000000001';
 UPDATE door.devices SET desired_permissions_version = 1

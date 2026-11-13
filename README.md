@@ -4,7 +4,7 @@
 
 Repository đã có schema PostgreSQL, script phân quyền và kiểm thử SQL; backend và firmware điều khiển cửa chưa được triển khai.
 
-Đã có bản demo độc lập [Kit Console](tools/kit-console/README.md): portal Wi-Fi trên kit, server/web quản lý riêng và lệnh LCD. [Firmware](firmware/kit-console/README.md) đã có [kiểm thử trên máy](docs/tests/kit-console.md), sao lưu toàn flash, nạp app và [kiểm thử trên bo](docs/tests/kit-console-hardware-2026-11-12.md); chưa phải firmware điều khiển cửa.
+Đã có bản demo độc lập [Kit Console](tools/kit-console/README.md): portal Wi-Fi trên kit, server/web quản lý dùng PostgreSQL với schema `door`, ID kit trực tiếp và bảng `device_commands` cho lệnh kiểm thử LCD. Đã [chạy PostgreSQL local với kit thật](docs/tests/kit-console-postgresql-local-2026-11-13.md). [Firmware](firmware/kit-console/README.md) đã có [kiểm thử trên máy](docs/tests/kit-console.md), sao lưu toàn flash, nạp app và [kiểm thử trên bo](docs/tests/kit-console-hardware-2026-11-12.md); chưa phải firmware điều khiển cửa.
 
 Đã có [harness smoke test model khuôn mặt](firmware/face-smoke/README.md) để build thử cho ESP32-S3; đây chưa phải firmware điều khiển cửa. [Báo cáo và manifest](docs/benchmarks/README.md) ghi nhận thử nghiệm, firmware của nhà bán và cách giữ SDK/model/artifact cục bộ ngoài Git.
 

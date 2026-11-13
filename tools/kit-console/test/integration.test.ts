@@ -1,13 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import WebSocket from "ws";
 import { createServer } from "../src/server.ts";
 import { KitService } from "../src/service.ts";
 import { Store } from "../src/store.ts";
+import { testDatabase } from "./database.ts";
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function evidence(
   id: string,
@@ -20,7 +18,7 @@ function evidence(
 async function fixture(commandMs = 5000) {
   let now = 1000000;
   const server = await createServer({
-    database: ":memory:",
+    database: await testDatabase(),
     now: () => now,
     commandMs,
   });
@@ -103,9 +101,9 @@ async function fixture(commandMs = 5000) {
     },
   };
 }
-async function until(condition: () => boolean) {
+async function until(condition: () => boolean | Promise<boolean>) {
   for (let i = 0; i < 100; i++) {
-    if (condition()) return;
+    if (await condition()) return;
     await delay(5);
   }
   throw Error("WAIT_TIMEOUT");
@@ -129,13 +127,17 @@ test("BE01 real HTTP/WebSocket: pair, send Vietnamese, received -> flushed", asy
     assert.equal(r.statusCode, 200);
     await until(() => c.inbox.some((m) => m.type === "display.set"));
     c.send({ type: "command.result", request_id: "r1", status: "received" });
-    await until(() => f.service.commands()[0]?.status === "received");
+    await until(
+      async () => (await f.service.commands())[0]?.status === "received",
+    );
     c.send({
       type: "command.result",
       request_id: "r1",
       status: "display_flushed",
     });
-    await until(() => f.service.commands()[0]?.status === "display_flushed");
+    await until(
+      async () => (await f.service.commands())[0]?.status === "display_flushed",
+    );
     const list = (await f.admin("devices")).json();
     assert.equal(list.devices[0].online, true);
     assert(!JSON.stringify(list).includes(d.token));
@@ -328,9 +330,9 @@ test("BE06 timeout remains timeout after late ACK", async () => {
       status: "display_flushed",
     });
     await delay(15);
-    assert.equal(f.service.commands()[0]?.status, "timeout");
+    assert.equal((await f.service.commands())[0]?.status, "timeout");
     evidence("BE06", "TTL=40ms, ACK after 70ms", "timeout remains timeout", {
-      status: f.service.commands()[0]?.status,
+      status: (await f.service.commands())[0]?.status,
     });
   } finally {
     await f.close();
@@ -345,15 +347,15 @@ test("BE07 heartbeat timeout and reconnect invalidates stale session", async () 
     const second = await f.connect(d, "boot-2");
     assert.notEqual(first.welcome.session_id, second.welcome.session_id);
     await delay(10);
-    assert.equal(f.service.list()[0]?.online, true);
+    assert.equal((await f.service.list())[0]?.online, true);
     f.advance(30000);
-    f.service.sweep();
-    assert.equal(f.service.list()[0]?.online, false);
+    await f.service.sweep();
+    assert.equal((await f.service.list())[0]?.online, false);
     evidence(
       "BE07",
       "replace session, advance clock 30s",
       "new session stays online after old close; then offline",
-      { sessionChanged: true, online: f.service.list()[0]?.online },
+      { sessionChanged: true, online: (await f.service.list())[0]?.online },
     );
   } finally {
     await f.close();
@@ -375,34 +377,30 @@ test("BE08 stale session frame closes socket", async () => {
     await f.close();
   }
 });
-test("BE09 persisted token survives backend restart; no plaintext token in SQLite", () => {
-  const dir = mkdtempSync(join(tmpdir(), "kit-store-"));
-  const path = join(dir, "test.sqlite");
+test("BE09 persisted token survives backend restart; no plaintext token in PostgreSQL", async () => {
+  const database = await testDatabase();
+  const store = await Store.open(database);
+  const service = new KitService(store);
+  const d = await service.register({ device_id: "persist" });
+  await service.pair({ device_id: d.device_id, code: d.code });
+  assert.notEqual((await store.get("persist"))?.token_hash, d.token);
+  await service.close();
+  await store.close();
+  const reopened = await Store.open(database);
+  const restored = new KitService(reopened);
   try {
-    const store = new Store(path);
-    const s = new KitService(store);
-    const d = s.register({ device_id: "persist" });
-    s.pair({ device_id: d.device_id, code: d.code });
-    assert.notEqual(store.get("persist")?.token_hash, d.token);
-    s.close();
-    store.close();
-    const reopened = new Store(path);
-    const restored = new KitService(reopened);
-    assert.equal(restored.authenticate("persist", d.token).paired, 1);
-    assert.throws(
-      () => restored.authenticate("persist", "wrong"),
+    assert.equal((await restored.authenticate("persist", d.token)).paired, 1);
+    await assert.rejects(
+      restored.authenticate("persist", "wrong"),
       /UNAUTHORIZED/,
     );
-    restored.close();
-    reopened.close();
-    evidence(
-      "BE09",
-      "close/reopen SQLite",
-      "stored hash differs; valid token accepted; wrong token rejected",
-      { restored: true, plaintextStored: false },
-    );
+    evidence("BE09", "close/reopen PostgreSQL", "hash only; token restored", {
+      restored: true,
+      plaintextStored: false,
+    });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    await restored.close();
+    await reopened.close();
   }
 });
 test("BE10 100 sequential commands over real WebSocket", async () => {
@@ -427,7 +425,7 @@ test("BE10 100 sequential commands over real WebSocket", async () => {
       });
       await until(() => f.service.pending.size === 0);
     }
-    const statuses = f.service.commands();
+    const statuses = await f.service.commands();
     assert.equal(statuses.length, 100);
     assert(statuses.every((r) => r.status === "display_flushed"));
     evidence(
@@ -455,8 +453,8 @@ test("BE11 unauthorized WebSocket handshake; revoked token rejected", async () =
       (await f.admin(`devices/${d.device_id}/reset`, {})).statusCode,
       200,
     );
-    assert.throws(
-      () => f.service.authenticate(d.device_id, d.token),
+    await assert.rejects(
+      f.service.authenticate(d.device_id, d.token),
       /UNAUTHORIZED/,
     );
     const bad = new WebSocket(
@@ -561,27 +559,306 @@ test("BE14 queue admission bounded at 64 pending commands per device", async () 
     await f.close();
   }
 });
-test("BE15 backend restart marks unfinished commands interrupted", () => {
-  const dir = mkdtempSync(join(tmpdir(), "kit-restart-"));
+test("BE15 backend restart marks unfinished commands interrupted", async () => {
+  const database = await testDatabase();
+  const store = await Store.open(database);
+  await store.query("INSERT INTO door.devices(id,name) VALUES('kit','Kit')");
+  await store.insertDisplay("kit", "r1", "text", 1, 5000);
+  await store.close();
+  const reopened = await Store.open(database);
   try {
-    const path = join(dir, "test.sqlite");
-    const store = new Store(path);
-    store.db
-      .prepare("INSERT INTO commands VALUES('kit','r1','text','sent',1)")
-      .run();
-    store.close();
-    const reopened = new Store(path);
-    const status = reopened.db.prepare("SELECT status FROM commands").get()!
-      .status;
+    const status = (await reopened.displayCommands())[0]?.status;
     assert.equal(status, "interrupted");
-    reopened.close();
     evidence(
       "BE15",
-      "persist sent command; restart database service",
+      "persist sent; reopen PostgreSQL",
       "interrupted, no replay",
       { status },
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    await reopened.close();
+  }
+});
+
+test("PG01 concurrent duplicate display requests deliver once", async () => {
+  const f = await fixture();
+  try {
+    const d = await f.enroll();
+    const c = await f.connect(d);
+    await f.admin("pair", { device_id: d.device_id, code: c.welcome.code });
+    const responses = await Promise.all(
+      Array.from({ length: 16 }, () =>
+        f.admin(`devices/${d.device_id}/display`, {
+          request_id: "parallel",
+          text: "Một lần",
+        }),
+      ),
+    );
+    assert(responses.every((r) => r.statusCode === 200));
+    await until(() => c.inbox.some((m) => m.type === "display.set"));
+    await delay(20);
+    assert.equal(c.inbox.filter((m) => m.type === "display.set").length, 1);
+    assert.equal((await f.service.commands()).length, 1);
+  } finally {
+    await f.close();
+  }
+});
+test("PG02 concurrent bad codes cannot bypass five attempts; code is single use", async () => {
+  const f = await fixture();
+  try {
+    const d = await f.enroll();
+    const results = await Promise.all(
+      Array.from({ length: 12 }, () =>
+        f.admin("pair", { device_id: d.device_id, code: "bad" }),
+      ),
+    );
+    assert.equal(
+      results.filter((r) => r.json().error === "INVALID_CODE").length,
+      5,
+    );
+    assert.equal((await f.service.store.get(d.device_id))?.attempts, 5);
+    assert.equal(
+      (await f.admin("pair", { device_id: d.device_id, code: d.code })).json()
+        .error,
+      "PAIR_UNAVAILABLE",
+    );
+    const e = await f.enroll("single-use");
+    const paired = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        f.admin("pair", { device_id: e.device_id, code: e.code }),
+      ),
+    );
+    assert.equal(paired.filter((r) => r.statusCode === 200).length, 1);
+  } finally {
+    await f.close();
+  }
+});
+test("PG03 second server is rejected without interrupting active commands", async () => {
+  const database = await testDatabase();
+  const store = await Store.open(database);
+  try {
+    await store.query("INSERT INTO door.devices(id,name) VALUES('kit','Kit')");
+    await store.insertDisplay("kit", "active", "text", 1, 5000);
+    await assert.rejects(Store.open(database), /SERVER_ALREADY_RUNNING/);
+    assert.equal(
+      (await store.query("SELECT status FROM door.device_commands"))[0]?.status,
+      "sent",
+    );
+  } finally {
+    await store.close();
+  }
+});
+
+test("PG07 database outage returns sanitized 503 and shutdown remains clean", async () => {
+  const f = await fixture();
+  try {
+    await f.service.store.close();
+    const response = await f.admin("devices");
+    assert.equal(response.statusCode, 503);
+    assert.equal(response.json().error, "STORAGE_UNAVAILABLE");
+    assert(!response.body.includes("postgresql://"));
+    assert(!response.body.includes("SELECT"));
+    const ws = await f.app.inject({
+      url: "/api/v1/device-channel?device_id=kit",
+      headers: { authorization: "Bearer synthetic" },
+    });
+    assert.equal(ws.statusCode, 503);
+    await f.service.sweep(); // no connections, no unhandled timer rejection
+  } finally {
+    await f.close();
+  }
+});
+test("PG08 backend role cannot create/drop tables or modify schema version", async () => {
+  const database = await testDatabase();
+  const store = await Store.open(database);
+  try {
+    const privileges = (
+      await store.query(`SELECT
+      has_schema_privilege(current_user,'door','CREATE') AS create_schema,
+      pg_has_role(current_user,'door_owner','MEMBER') AS owns_schema`)
+    )[0];
+    assert.equal(privileges?.create_schema, false);
+    assert.equal(privileges?.owns_schema, false);
+    await assert.rejects(
+      store.query("CREATE TABLE door.forbidden(id integer)"),
+      /STORAGE_UNAVAILABLE/,
+    );
+    await assert.rejects(
+      store.query("DROP TABLE door.devices"),
+      /STORAGE_UNAVAILABLE/,
+    );
+    await assert.rejects(
+      store.query("UPDATE door.schema_migrations SET version=2"),
+      /STORAGE_UNAVAILABLE/,
+    );
+    assert.equal(
+      (await store.query("SELECT count(*) AS n FROM door.devices"))[0]?.n,
+      0,
+    );
+  } finally {
+    await store.close();
+  }
+});
+
+test("DOOR01 upgrade preserves UUID device links, permissions, events and face commands", async () => {
+  const legacy = "00000000-0000-4000-8000-000000000010";
+  const user = "00000000-0000-4000-8000-000000000011";
+  const database = await testDatabase(async (client) => {
+    await client.query(
+      "INSERT INTO door.users(id,display_name) VALUES($1,'Người giả')",
+      [user],
+    );
+    await client.query(
+      "INSERT INTO door.devices(id,name,desired_permissions_version) VALUES($1,'Cửa cũ',3)",
+      [legacy],
+    );
+    await client.query(
+      "INSERT INTO door.access_permissions(user_id,device_id) VALUES($1,$2)",
+      [user, legacy],
+    );
+    await client.query(
+      "INSERT INTO door.access_events(id,device_id,user_id,method,result) VALUES(gen_random_uuid(),$1,$2,'face','granted')",
+      [legacy, user],
+    );
+    await client.query(
+      "INSERT INTO door.device_commands(device_id,user_id,command_type,status,sent_at,expires_at) VALUES($1,$2,'enroll_face','sent',now(),now()+interval '5 minutes')",
+      [legacy, user],
+    );
+  });
+  const store = await Store.open(database);
+  try {
+    assert.equal((await store.get(legacy))?.id, legacy);
+    assert.equal(
+      (await store.query("SELECT device_id FROM door.access_permissions"))[0]
+        ?.device_id,
+      legacy,
+    );
+    assert.equal(
+      (await store.query("SELECT device_id FROM door.access_events"))[0]
+        ?.device_id,
+      legacy,
+    );
+    const face = (await store.query("SELECT * FROM door.device_commands"))[0];
+    assert.equal(face?.status, "sent");
+    assert.equal(face?.command_type, "enroll_face");
+    assert.equal((await store.displayCommands()).length, 0);
+    assert.equal(
+      (
+        await store.query(
+          "SELECT desired_permissions_version FROM door.devices",
+        )
+      )[0]?.desired_permissions_version,
+      3,
+    );
+    assert.equal(
+      (await store.query("SELECT to_regnamespace('kit_console') AS schema"))[0]
+        ?.schema,
+      null,
+    );
+    await assert.rejects(
+      store.query(
+        "INSERT INTO door.access_permissions(user_id,device_id) VALUES($1,'missing-kit')",
+        [user],
+      ),
+      /STORAGE_UNAVAILABLE/,
+    );
+  } finally {
+    await store.close();
+  }
+});
+test("DOOR02 direct kit ID, commands share project table; revoke preserves device and history", async () => {
+  const f = await fixture();
+  try {
+    const d = await f.enroll("kit-direct-id");
+    const c = await f.connect(d);
+    await f.admin("pair", { device_id: d.device_id, code: c.welcome.code });
+    await f.admin(`devices/${d.device_id}/display`, {
+      request_id: "shared",
+      text: "Xin chào",
+    });
+    await until(() => c.inbox.some((m) => m.type === "display.set"));
+    c.send({
+      type: "command.result",
+      request_id: "shared",
+      status: "display_flushed",
+    });
+    await until(
+      async () => (await f.service.commands())[0]?.status === "display_flushed",
+    );
+    const row = (
+      await f.service.store.query(
+        "SELECT * FROM door.device_commands WHERE request_id='shared'",
+      )
+    )[0];
+    assert.equal(row?.device_id, "kit-direct-id");
+    assert.equal(row?.command_type, "display_text");
+    assert.equal(row?.status, "acknowledged");
+    assert(row?.acknowledged_at);
+    assert.equal(
+      (await f.admin(`devices/${d.device_id}/reset`, {})).statusCode,
+      200,
+    );
+    assert.equal((await f.service.store.get(d.device_id))?.token_hash, null);
+    assert.equal(
+      (
+        await f.service.store.query(
+          "SELECT count(*) AS n FROM door.device_commands",
+        )
+      )[0]?.n,
+      1,
+    );
+    await assert.rejects(
+      f.service.authenticate(d.device_id, d.token),
+      /UNAUTHORIZED/,
+    );
+    const registered = await f.enroll(d.device_id);
+    assert.notEqual(registered.token, d.token);
+    assert.equal(
+      (await f.service.store.query("SELECT count(*) AS n FROM door.devices"))[0]
+        ?.n,
+      1,
+    );
+  } finally {
+    await f.close();
+  }
+});
+test("DOOR03 disabled device cannot authenticate, pair or receive a new command", async () => {
+  const f = await fixture();
+  try {
+    const d = await f.enroll();
+    const c = await f.connect(d);
+    await f.admin("pair", { device_id: d.device_id, code: c.welcome.code });
+    await f.service.store.query(
+      "UPDATE door.devices SET status='disabled' WHERE id=$1",
+      [d.device_id],
+    );
+    await assert.rejects(
+      f.service.authenticate(d.device_id, d.token),
+      /UNAUTHORIZED/,
+    );
+    assert.equal(
+      (
+        await f.admin(`devices/${d.device_id}/display`, {
+          request_id: "blocked",
+          text: "Không gửi",
+        })
+      ).json().error,
+      "OFFLINE",
+    );
+    assert.equal((await f.service.list())[0]?.online, false);
+    await f.service.sweep();
+    assert.equal(f.service.connections.size, 0);
+    assert.equal(
+      (
+        await f.app.inject({
+          method: "POST",
+          url: "/api/v1/register",
+          payload: { device_id: d.device_id },
+        })
+      ).json().error,
+      "DEVICE_DISABLED",
+    );
+  } finally {
+    await f.close();
   }
 });

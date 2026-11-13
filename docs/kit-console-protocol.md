@@ -39,7 +39,7 @@ Server gửi:
 - Kit gửi `command.result` cùng v/session/request ID với `status:received`, sau đó `display_flushed` hoặc `failed`. Server timeout 5 giây; ACK muộn không đổi kết quả timeout.
 - TTL trên kit được tính từ lúc nhận đủ message vào queue, không chứng minh deadline tuyệt đối từ server nếu đường truyền trì hoãn. Không dùng cơ chế này làm thời hạn cho lệnh điều khiển khóa.
 - Retry cùng ID và text nhận lại kết quả đã lưu, không gửi lại; ID cùng nội dung khác trả `ID_CONFLICT` (409). Firmware cache 64 kết quả trong phiên.
-- Kit offline/chưa ghép nối trả `OFFLINE` (409). Không giữ lệnh gửi sau. Tối đa 64 lệnh pending/kit, 256 toàn server; vượt trả `QUEUE_FULL`. Lịch sử terminal giữ tối đa khoảng 1000 lệnh; API trả 100 lệnh mới nhất.
+- Kit offline/chưa ghép nối trả `OFFLINE` (409). Không giữ lệnh gửi sau. Tối đa 64 lệnh pending/kit, 256 toàn server; vượt trả `QUEUE_FULL`. Lịch sử lưu trong `door.device_commands`, không tự xóa; API demo trả 100 lệnh `display_text` mới nhất.
 
 ACK flush chỉ xác nhận driver; simulator trả cùng ACK nhưng không có LCD thật.
 
@@ -47,7 +47,7 @@ ACK flush chỉ xác nhận driver; simulator trả cùng ACK nhưng không có 
 
 - Quản trị: `GET /api/admin/session` lấy token RAM từ loopback, Host localhost/127.0.0.1/[::1]; Origin nếu có phải đúng origin. Các API khác yêu cầu `X-Admin-Token`. Không bật CORS. Chưa có tài khoản quản trị từ máy khác.
 - `GET /api/admin/devices`: devices, tối đa 200 event trong RAM, 100 command gần nhất. Không trả token/hash/code/mật khẩu.
-- `POST /api/admin/devices/<id>/reset`: xóa đăng ký, đóng phiên, token cũ không xác thực được. Giữ lịch sử lệnh. UI có xác nhận trước khi xóa.
+- `POST /api/admin/devices/<id>/reset`: thu hồi token/ghép nối, đóng phiên, token cũ không xác thực được; giữ hàng `door.devices`, quyền và sự kiện. Giữ lịch sử lệnh. UI có xác nhận trước khi xóa.
 - UI lấy snapshot mỗi 1,5 giây; chưa triển khai WebSocket riêng cho UI.
 - API portal chỉ mở khi AP bật và có `X-Portal-Token` nhúng trong trang cùng origin. `GET /api/v1/wifi/scan` xếp yêu cầu quét; đọc danh sách ở `GET /api/v1/status`. SSID tối đa 32 byte; password trống cho mạng mở hoặc 8–63 byte WPA Personal; chưa hỗ trợ Enterprise/captive login của router.
 - `POST /api/v1/provision`: `ssid`, `password`, `server`, `reset_auth` tùy chọn. Server URL giới hạn HTTP IPv4 có port, không localhost/path/query/credentials. HTTP 202 nghĩa đã vào queue, không đảm bảo cấu hình thành công; theo dõi attempt_id và wifi/error qua status. Không gửi mật khẩu tới backend.
@@ -55,3 +55,8 @@ ACK flush chỉ xác nhận driver; simulator trả cùng ACK nhưng không có 
 ## Giới hạn vận hành
 
 HTTP/WS không mã hóa; token có thể bị nghe lén trên LAN. Đăng ký mở giới hạn 100 bản ghi có thể bị chiếm ID/làm đầy nếu LAN không tin cậy. Bản này một người quản trị cho mục đích học; trước khi đưa Internet cần TLS, bảo vệ enrollment và tài khoản quản trị. Không thực hiện lệnh khóa hoặc truyền dữ liệu sinh trắc học.
+
+
+## Lưu trữ chung với project
+
+`device_id` là chính `door.devices.id` (text), không đổi sang UUID trung gian. `door.device_commands` giữ UUID hàng lệnh; `request_id` từ giao thức có UNIQUE(device_id,request_id). Loại `display_text` chỉ kiểm thử, không có bảng LCD/Wi-Fi riêng. `display_flushed` ánh xạ `acknowledged` + timestamp; timeout thành `expired`; disconnected/interrupted thành `failed` + error tương ứng. API giữ các tên kết quả v1. Server hiện chỉ gửi `display_text`, không gửi lệnh nhận diện chưa có adapter. Thiết bị disabled không được xác thực/đăng ký/ghép nối hoặc nhận lệnh mới.
