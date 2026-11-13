@@ -1,0 +1,176 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import mariadb from "mariadb";
+import { Store } from "../src/store.ts";
+import { databaseConfig } from "../src/db-config.ts";
+import { applySchema } from "../src/migrate.ts";
+import { testDatabase, ownerUrl } from "./database.ts";
+
+test("MA01 project constraints, append-only events and immutable command/device fields", async () => {
+  const database = await testDatabase(async (db) => {
+    await db.query(
+      "INSERT INTO users(id,display_name) VALUES('00000000-0000-4000-8000-000000000001','Người giả')",
+    );
+    await db.query("INSERT INTO devices(id,name) VALUES('kit-schema','Kit')");
+  });
+  const store = await Store.open(database);
+  try {
+    const user = "00000000-0000-4000-8000-000000000001";
+    await store.query(
+      "INSERT INTO access_permissions(user_id,device_id) VALUES(?,'kit-schema')",
+      [user],
+    );
+    await assert.rejects(
+      store.query(
+        "INSERT INTO access_permissions(user_id,device_id) VALUES(?,'kit-schema')",
+        [user],
+      ),
+      /STORAGE_UNAVAILABLE/,
+    );
+    await assert.rejects(
+      store.query(
+        "UPDATE access_permissions SET valid_from='2026-11-14',valid_until='2026-11-13'",
+      ),
+      /STORAGE_UNAVAILABLE/,
+    );
+    await store.query(
+      "INSERT INTO access_events(id,device_id,method,result) VALUES(UUID(),'kit-schema','face','denied')",
+    );
+    for (const sql of [
+      "DELETE FROM devices",
+      "TRUNCATE device_commands",
+      "UPDATE devices SET id='other'",
+      "UPDATE access_events SET result='granted'",
+      "DELETE FROM access_events",
+    ])
+      await assert.rejects(store.query(sql), /STORAGE_UNAVAILABLE/);
+    await assert.rejects(
+      store.query(
+        "INSERT INTO device_commands(device_id,command_type,expires_at) VALUES('kit-schema','enroll_face',CURRENT_TIMESTAMP(3)+INTERVAL 5 MINUTE)",
+      ),
+      /STORAGE_UNAVAILABLE/,
+    );
+    await assert.rejects(
+      store.query(
+        "INSERT INTO device_commands(device_id,command_type,expires_at) VALUES('kit-schema','display_text',CURRENT_TIMESTAMP(3)+INTERVAL 5 MINUTE)",
+      ),
+      /STORAGE_UNAVAILABLE/,
+    );
+    await store.insertDisplay("kit-schema", "edge", "a".repeat(128), 123, 5000);
+    await assert.rejects(
+      store.insertDisplay("kit-schema", "large", "ế".repeat(43), 123, 5000),
+      /STORAGE_UNAVAILABLE/,
+    );
+    await assert.rejects(
+      store.query("UPDATE device_commands SET display_text='changed'"),
+      /STORAGE_UNAVAILABLE/,
+    );
+    await assert.rejects(
+      store.query("UPDATE device_commands SET created_at=CURRENT_TIMESTAMP(3)"),
+      /STORAGE_UNAVAILABLE/,
+    );
+  } finally {
+    await store.close();
+  }
+});
+test("MA02 kit/request IDs remain case-sensitive and epoch milliseconds round-trip UTC", async () => {
+  const database = await testDatabase();
+  const store = await Store.open(database);
+  try {
+    await store.query(
+      "INSERT INTO devices(id,name,last_seen_at) VALUES('kit-A','A',?),('kit-a','a',?)",
+      [new Date(123), new Date(123)],
+    );
+    assert.equal((await store.get("kit-A"))?.name, "A");
+    assert.equal((await store.get("kit-a"))?.name, "a");
+    assert.equal((await store.get("kit-A"))?.last_seen, 123);
+    await store.insertDisplay("kit-A", "R", "Chữ Việt", 123, 5000);
+    await store.insertDisplay("kit-A", "r", "Khác", 124, 5000);
+    assert.equal((await store.displayCommand("kit-A", "R"))?.created, 123);
+    assert.equal((await store.displayCommands()).length, 2);
+  } finally {
+    await store.close();
+  }
+});
+test("MA05 reader can read public device columns but not token or pairing hashes", async () => {
+  const database = await testDatabase();
+  const admin = await mariadb.createConnection(
+    databaseConfig(ownerUrl(database)),
+  );
+  const { grantReader } = await import("../src/grant-runtime.ts");
+  await grantReader(
+    admin,
+    String(databaseConfig(database).database),
+    "kit_test_reader",
+  );
+  await admin.end();
+  const readerUrl = new URL(database);
+  readerUrl.username = "kit_test_reader";
+  const reader = await mariadb.createConnection(
+    databaseConfig(readerUrl.toString()),
+  );
+  try {
+    await reader.query("SELECT id,name,status FROM devices");
+    await assert.rejects(reader.query("SELECT token_hash FROM devices"));
+    await assert.rejects(reader.query("SELECT code_hash FROM devices"));
+    await assert.rejects(
+      reader.query("INSERT INTO users(display_name) VALUES('blocked')"),
+    );
+  } finally {
+    await reader.end();
+  }
+});
+test("MA06 database config rejects PostgreSQL URLs and remote plaintext connections", () => {
+  const prior = process.env.KIT_DB_TLS;
+  try {
+    delete process.env.KIT_DB_TLS;
+    assert.throws(
+      () => databaseConfig("postgresql://synthetic@localhost/test"),
+      /INVALID_DATABASE_URL/,
+    );
+    assert.throws(
+      () => databaseConfig("mariadb://synthetic@database.example.test/test"),
+      /DATABASE_TLS_REQUIRED/,
+    );
+    assert.throws(
+      () => databaseConfig("mysql://synthetic@localhost/test?ssl=false"),
+      /UNSUPPORTED_DATABASE_URL_OPTION/,
+    );
+    process.env.KIT_DB_TLS = "1";
+    const config = databaseConfig(
+      "mariadb://synthetic@database.example.test/test",
+    );
+    assert.equal(
+      (config.ssl as { rejectUnauthorized: boolean }).rejectUnauthorized,
+      true,
+    );
+  } finally {
+    if (prior === undefined) delete process.env.KIT_DB_TLS;
+    else process.env.KIT_DB_TLS = prior;
+  }
+});
+
+test("MA07 migration refuses nonempty database and preserves devices and commands", async () => {
+  const database = await testDatabase(async (db) => {
+    await db.query("INSERT INTO devices(id,name) VALUES('existing','Kit')");
+  });
+  const store = await Store.open(database);
+  try {
+    await store.insertDisplay("existing", "pending", "Chữ Việt", 123, 5000);
+  } finally {
+    await store.close();
+  }
+  const owner = await mariadb.createConnection({
+    ...databaseConfig(ownerUrl(database)),
+    multipleStatements: true,
+  });
+  try {
+    const devices = await owner.query("SELECT * FROM devices");
+    const commands = await owner.query("SELECT * FROM device_commands");
+    await assert.rejects(applySchema(owner), /TARGET_NOT_EMPTY/);
+    assert.deepEqual(await owner.query("SELECT * FROM devices"), devices);
+    assert.deepEqual(await owner.query("SELECT * FROM device_commands"), commands);
+  } finally {
+    await owner.end();
+  }
+});

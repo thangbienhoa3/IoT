@@ -32,4 +32,4 @@ Khi demo, broker, backend và database có thể chạy trên laptop cùng mạn
 - Mẫu khuôn mặt được lưu trên thiết bị để so khớp cục bộ; không cần gửi ảnh lên server mỗi lần mở cửa.
 - Nhận diện đúng không chứng minh có người thật trước camera. Chống giả mạo bằng ảnh hoặc video là chức năng riêng, chưa được xác định là đã triển khai.
 - Khả năng chạy mô hình, số lượng mẫu và hiệu năng cần được kiểm chứng trên cấu hình ESP32-S3, camera và bộ nhớ thực tế.
-- Công nghệ backend, database, phần cứng khóa và giao diện quản trị chưa được chốt.
+- Kit Console hiện dùng MariaDB, schema và hướng dẫn tại [Database MariaDB](../reference/database.md). Backend demo dùng Node.js/TypeScript; backend điều khiển cửa, phần cứng khóa và dashboard đầy đủ vẫn cần triển khai.

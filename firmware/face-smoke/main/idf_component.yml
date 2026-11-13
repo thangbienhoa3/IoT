@@ -1,0 +1,3 @@
+dependencies:
+  espressif/human_face_recognition:
+    override_path: "../../../.local/face-smoke-session/esp-dl/models/human_face_recognition"

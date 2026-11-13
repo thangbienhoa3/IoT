@@ -11,6 +11,7 @@ secrets.json
 secrets.*
 
 # Generated output and dependencies
+.local/
 build/
 dist/
 out/
@@ -19,6 +20,17 @@ node_modules/
 managed_components/
 sdkconfig
 sdkconfig.old
+
+# Firmware images, model weights, archives and linker output
+*.bin
+*.elf
+*.map
+*.espdl
+*.tflite
+*.onnx
+*.zip
+*.tar.gz
+*.tar.xz
 
 # Python environments and caches
 .venv/
@@ -43,3 +55,16 @@ Thumbs.db
 .vscode/
 *.swp
 *.swo
+
+# PostgreSQL backups
+*.dump
+*.backup
+
+# Documentation build output and raw artifacts (keep authored docs/manifests)
+/docs/_build/
+/docs/_site/
+/docs/_artifacts/
+/artifacts/
+/backups/
+/test-results/
+/coverage/

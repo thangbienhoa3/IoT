@@ -1,0 +1,279 @@
+# Kế hoạch kết nối server riêng dựa trên nền kit XiaoZhi
+
+Ngày chốt: 12/11/2026. Phần kế hoạch ban đầu được giữ làm căn cứ thiết kế; tiến độ phần mềm ở mục 8, tiến độ sao lưu/nạp/kiểm thử bo ở mục 9 và hợp nhất schema project ở mục 11, vận hành PostgreSQL local/kit thật ở mục 12 và chuyển MariaDB ở mục 13 (mục 10 ghi phương án PostgreSQL ban đầu, đã được thay thế). Các lựa chọn SQLite trong kế hoạch ban đầu là lịch sử, đã lần lượt được thay bằng PostgreSQL rồi MariaDB ở mã hiện tại. Việc lưu kế hoạch ban đầu không tự cấp quyền ghi flash; phiên phần cứng tiếp theo được người dùng yêu cầu rõ ràng.
+
+## 1. Mục tiêu và quyết định đã chốt
+
+Tự xây cơ chế kết nối để hiểu cách hoạt động của XiaoZhi: cấu hình Wi-Fi → kết nối server riêng → ghép nối thiết bị → quản lý online/offline → gửi chữ lên LCD. Không sử dụng dịch vụ cloud XiaoZhi.
+
+- Tách firmware gọn dùng ESP-IDF 5.4.3 đang có; tham khảo pinout và cách khởi tạo phần cứng từ source kit. Không yêu cầu build nguyên source XiaoZhi 2.2.4 vốn khai báo IDF >=5.5.2.
+- Tự viết state machine Wi-Fi và kết nối server, thay WifiManager, activation và giao thức ứng dụng XiaoZhi. Giữ ghi nhận nguồn và giấy phép của mã dùng lại.
+- Server đầu tiên chạy trên laptop cùng Wi-Fi; chưa cần VPS/tên miền.
+- Web cấu hình do kit phục vụ qua hotspot. Web quản lý chạy trên laptop.
+- Bản đầu có ghép nối bằng mã, trạng thái thiết bị và gửi chữ LCD có xác nhận. Chưa tích hợp AI, hội thoại, camera, nhận diện khuôn mặt hoặc điều khiển khóa.
+- Giữ chân loa; phát âm báo chưa được chốt vào bản đầu, không mang toàn bộ pipeline giọng nói sang.
+
+```text
+Trình duyệt → hotspot kit → web cấu hình trên ESP32
+                              │ nhập Wi-Fi + địa chỉ server
+                              ▼
+ESP32 ↔ router Wi-Fi ↔ backend riêng trên laptop ↔ web quản lý
+  ↓
+ LCD: trạng thái, mã ghép nối, chữ nhận từ server
+```
+
+Nguồn tham khảo: [phân tích kit](../benchmarks/vendor-kit.md), [kế hoạch Wi-Fi trước đó](../archive/ke-hoach-wifi-localhost-2026-11-12.md), source cục bộ `.local/vendor-kit/source/xiaozhi-esp32-2.2.4/`. Source chưa được chứng minh tạo đúng binary đang chạy trên bo. Với mốc này, portal hotspot thay cho phương án cấu hình qua UART trong kế hoạch trước; vẫn giữ yêu cầu sao lưu và kiểm chứng LCD thật.
+
+## 2. Cấu hình phần cứng phải giữ
+
+| Thành phần | Tín hiệu | GPIO |
+| --- | --- | ---: |
+| Màn hình | Backlight | 38 |
+| Màn hình | MOSI | 20 |
+| Màn hình | Clock | 19 |
+| Màn hình | DC | 47 |
+| Màn hình | Reset | 21 |
+| Màn hình | CS | 45 |
+| Loa I2S | DOUT | 39 |
+| Loa I2S | BCLK | 40 |
+| Loa I2S | LRCK/WS | 41 |
+
+Pinout lấy từ source board `bread-compact-wifi-s3cam`. Giữ trình tự khởi tạo phù hợp; driver panel, độ phân giải, offset, màu và hướng cần kiểm chứng trên bo. Không mặc định LCD thật là 240×240 chỉ từ một nhánh cấu hình. GPIO19/20 đã dành cho LCD; xác minh đường USB–UART thực tế để nạp/debug, không mặc định dùng native USB.
+
+## 3. Firmware và state machine
+
+Dùng `esp_wifi`, `esp_netif`, NVS và HTTP server của ESP-IDF. Các sự kiện đi qua queue tới task điều phối; task LCD có queue riêng, callback mạng không trực tiếp vẽ màn hình.
+
+| Bộ điều khiển | Trạng thái chính |
+| --- | --- |
+| Wi-Fi | `BOOT → LOAD_CONFIG → PROVISIONING` nếu chưa có cấu hình; nếu có: `STA_CONNECTING → WAIT_IP → LAN_READY`. |
+| Server | `WAIT_NETWORK → CONNECTING → REGISTERING → WAIT_PAIRING → ONLINE`; lỗi tạm thời sang `RETRY_WAIT`; kit đã ghép nối dùng token đã lưu để xác thực thay vì đăng ký lại. |
+| Lệnh LCD | `RECEIVED → VALIDATED → QUEUED → DISPLAY_FLUSHED`, hoặc `FAILED`. |
+
+### Wi-Fi
+
+- Chỉ mở kết nối server sau `IP_EVENT_STA_GOT_IP`. Có IP/LAN không chứng minh Internet thông; server LAN không cần WAN.
+- Mỗi lần thử cấu hình có tổng thời hạn 60 giây; phân biệt lỗi xác thực, không thấy AP và hết thời gian nhận IP theo sự kiện thực tế.
+- Thử cấu hình mới trong RAM, chỉ lưu khi nhận IP; giữ cấu hình tốt trước đó cho đến khi cấu hình mới thành công. Server không hoạt động không ngăn lưu Wi-Fi.
+- Mất Wi-Fi: đóng phiên server, thử lại theo khoảng chờ 1, 2, 4, 8, 16, tối đa 30 giây, có độ lệch ngẫu nhiên.
+- Cấu hình đã lưu không phục hồi sau 60 giây: mở thêm portal, tiếp tục thử nối nền. Điều phối scan/reconnect và cấu hình mới, không để các lần thử chạy chồng nhau.
+- Giữ BOOT 3 giây mở portal, không tự xóa dữ liệu. Timer/kết quả cũ không được tác động lên lần thử mới.
+
+### Server
+
+- Kit chủ động mở WebSocket tới backend; web quản lý gửi lệnh qua backend.
+- Chỉ báo `ONLINE` sau khi backend xác thực và chấp nhận phiên, không dựa riêng vào việc socket đã mở.
+- Server lỗi: giữ LAN, hiển thị lỗi và retry có backoff như Wi-Fi. Token bị từ chối: cần ghép nối lại, không đăng ký mới liên tục.
+- Mỗi phiên có `boot_id`, `session_id`; bỏ phản hồi cũ sau reconnect.
+- Namespace NVS riêng cho ứng dụng mới; không đọc cấu hình cloud XiaoZhi cũ, không erase toàn NVS theo thói quen.
+
+## 4. Web cấu hình và web quản lý
+
+### Portal trên kit
+
+- AP `Kit-XXXX`, mật khẩu ngẫu nhiên hiển thị trên LCD; web `http://192.168.4.1`. Có captive portal và cách mở địa chỉ thủ công.
+- HTML/CSS/JavaScript được nhúng trong firmware, không tải CDN. Trình duyệt chạy giao diện; ESP32 phục vụ tài nguyên và xử lý API.
+- Quét AP, chọn mạng hoặc nhập SSID ẩn, nhập mật khẩu và địa chỉ backend `http://<IP-LAN-laptop>:8080`.
+- Hiển thị tiến độ/lỗi, không trả lại mật khẩu đã lưu. Phiên portal có token chống yêu cầu giả; không ghi mật khẩu vào URL/log.
+- AP+STA khi thử cấu hình; nhận IP thì hiện kết quả/IP, sau 30 giây đóng AP. Server chưa online vẫn báo riêng trạng thái, có thể mở lại portal bằng BOOT.
+
+| API dự kiến | Chức năng |
+| --- | --- |
+| `GET /api/v1/wifi/scan` | Quét và lấy danh sách AP. |
+| `POST /api/v1/provision` | Nhận Wi-Fi và địa chỉ server, trả ID lần thử. |
+| `GET /api/v1/status` | Trạng thái lần thử và từng lớp kết nối. |
+
+### Backend và web quản lý
+
+- Node.js + TypeScript + Fastify + WebSocket + SQLite; React/Vite, tiếng Việt.
+- Một tiến trình phục vụ API, bản build web và kênh thiết bị tại cổng 8080. Browser dùng localhost; kit dùng IP LAN laptop.
+- Danh sách/chi tiết kit: ghép nối, online/offline, lần liên lạc cuối, IP, firmware, lỗi, lịch sử chuyển trạng thái và ô gửi chữ LCD.
+- SQLite lưu đăng ký, thông tin xác thực đã băm và lịch sử lệnh có giới hạn; chưa tích hợp database kiểm soát cửa. Database/token thật không đưa vào Git.
+- API backend tối thiểu: đăng ký, xác nhận ghép nối, danh sách/chi tiết kit, gửi lệnh LCD; WebSocket thiết bị `/api/v1/device-channel`, kênh riêng cập nhật UI.
+
+### Ghép nối và thông điệp
+
+1. Kit chưa ghép nối đăng ký với backend, nhận thông tin xác thực tạm và mã 8 chữ số.
+2. Kit hiện mã trên LCD; người dùng nhập mã tại web quản lý. Mã dùng một lần, hạn 5 phút, tối đa 5 lần nhập sai.
+3. Backend chấp thuận, cấp token riêng; kit lưu trong namespace NVS mới. Reboot dùng token đã lưu. MAC là định danh mô tả, không phải mật khẩu.
+
+Thông điệp có phiên bản giao thức, loại, request ID và session ID. Các loại chính: `hello`, `welcome`, `heartbeat`, `status`, `display.set`, `command.result`.
+
+- Heartbeat 10 giây/lần; quá 30 giây không nhận thì offline.
+- Chữ tối đa 128 byte UTF-8; backend và kit cùng kiểm tra. Chốt framing/schema byte cụ thể trước khi viết hai đầu.
+- Thời hạn lệnh 5 giây; không xếp hàng tự phát lại khi kit offline.
+- Retry giữ request ID; cache 64 kết quả trong phiên để tránh thực thi trùng. Lệnh chờ quá hạn không được tự thực thi muộn.
+- UI phân biệt đã nhận và driver đã flush. ACK flush không chứng minh panel vật lý hiển thị đúng; cần quan sát thật.
+
+Bản học cơ chế dùng HTTP/WS trên LAN thử nghiệm: token chưa được bảo vệ khỏi nghe lén đường truyền. Trước khi mở ra Internet phải bổ sung HTTPS/WSS và xác thực quản trị. Bản đầu một người quản trị trên laptop.
+
+## 5. Ngân sách bộ nhớ dự kiến
+
+Giả định kit 16 MiB flash + 8 MiB PSRAM theo ghi nhận trước; xác minh lại trước triển khai. Đây là ước tính, không phải báo cáo đo/build; chưa tính tính năng phát âm thanh hay HTTPS/WSS.
+
+| Thành phần | Flash dự kiến | Bộ nhớ khi chạy |
+| --- | ---: | --- |
+| ESP-IDF, Wi-Fi, TCP/IP, FreeRTOS | 0,9–1,4 MiB | 140–200 KiB RAM nội |
+| Portal HTTP/DNS/quét Wi-Fi | 80–180 KiB | 25–50 KiB RAM nội |
+| HTML/CSS/JS portal | 30–100 KiB | Khoảng 2–8 KiB bộ đệm gửi |
+| State machine, WebSocket, JSON, ghép nối | 120–300 KiB | 25–50 KiB RAM nội |
+| LCD, LVGL, font tiếng Việt gọn | 300–800 KiB | 10–25 KiB RAM nội + 0,2–0,8 MiB PSRAM |
+| NVS | Dành phân vùng 24–64 KiB | Một phần nhỏ trong các mục trên |
+
+Tổng dự trù làm tròn: 2–3 MiB flash, 220–340 KiB RAM nội, 0,2–0,8 MiB PSRAM. Các khoảng có phần dùng chung, không cộng cơ học. Web React/backend/SQLite chạy laptop không chiếm bộ nhớ ESP32.
+
+Ví dụ LCD 240×240 RGB565: đệm 20 dòng ≈9,4 KiB; một khung ≈112,5 KiB; hai khung ≈225 KiB. Source LCD có cấu hình cache ảnh 2 MiB khi PSRAM >=8 MiB; bản chỉ hiện chữ nên bỏ cache ảnh/hoạt ảnh lớn. Giữ chân loa hầu như không tăng bộ nhớ; phát âm báo sẽ cần tính driver, buffer và asset riêng.
+
+Bảng phân vùng vendor có hai ô app khoảng 3,94 MiB/ô; firmware 2–3 MiB có khả năng vừa, nhưng phải kiểm tra artifact và bảng phân vùng trên bo. Không thay layout dựa riêng vào dự toán. Mục tiêu còn ít nhất 80 KiB heap nội lúc tải cao nhất; đo thêm khối trống lớn nhất, stack và heap PSRAM, đặc biệt khi portal và server cùng chạy.
+
+## 6. Thứ tự thực hiện và nghiệm thu
+
+Ước lượng 3–5 ngày làm việc, tùy sao lưu, driver LCD và điều kiện kiểm thử thật; không phải lịch đã đặt.
+
+| Bước | Công việc | Tiêu chí đạt |
+| --- | --- | --- |
+| 1 | Xác định bo/cổng/panel, đọc toàn flash hai lần, so byte/hash và giữ bản sao độc lập. | Backup đủ dung lượng, phân tích được layout và có hướng khôi phục trước khi ghi. Không tuyên bố đã thử restore nếu chưa ghi trả. |
+| 2 | Firmware độc lập, LCD/nút, sau đó state machine Wi-Fi. | Build phù hợp chip/layout; LCD đúng trên bo, thử được Wi-Fi đúng/sai và nhận IP. |
+| 3 | AP, portal, scan/config/status, lưu cấu hình. | Cấu hình bằng browser không cần cáp, reboot tự nối lại. |
+| 4 | Backend, SQLite, ghép nối, WebSocket, heartbeat. | Mã ghép nối hoạt động, reboot nối lại bằng token. |
+| 5 | Web quản lý, trạng thái trực tiếp, gửi chữ LCD. | Chữ từ web qua backend khớp request ID và quan sát LCD thật. |
+| 6 | Thử lỗi, đo bộ nhớ, kiểm tra đích kết nối, hướng dẫn vận hành. | Chặn dịch vụ XiaoZhi/ngắt WAN nhưng demo LAN vẫn hoạt động. |
+
+Trước mọi lần ghi: backup bước 1 đạt, chốt vùng flash sẽ thay và đường khôi phục. Không erase toàn flash theo thói quen. Bảo toàn thay đổi hiện có, không commit/push nếu chưa được yêu cầu.
+
+### Kiểm thử cần có
+
+- State machine với sự kiện giả lập: sai mật khẩu, không thấy AP, DHCP timeout, mất Wi-Fi, backend dừng, token bị thu hồi, timer/kết quả cũ.
+- Mã hết hạn, vượt số lần nhập sai, dùng lại mã, kit chưa ghép nối gửi lệnh.
+- JSON lỗi, quá giới hạn, chữ UTF-8/tiếng Việt, request trùng, ACK muộn, mất kết nối trong lúc gửi và hàng đợi đầy.
+- Reboot kit, restart backend, đổi IP laptop rồi sửa qua portal; mất Wi-Fi và phục hồi.
+- 100 lệnh LCD có sequence; thống kê thành công/timeout, RTT, heap tối thiểu, khối heap trống lớn nhất và stack. Quan sát panel thật để nghiệm thu LCD.
+- Kiểm tra không gọi endpoint XiaoZhi, không dùng cấu hình cloud cũ hoặc tải assets bên ngoài. Ngắt WAN không được làm hỏng đường demo LAN.
+
+## 7. Bàn giao giữa các chat
+
+### Tiến độ tại thời điểm lưu
+
+- Đã đọc tài liệu dự án và source Wi-Fi/activation/LCD của kit, đối chiếu tài liệu component và ESP-IDF.
+- Đã chốt kiến trúc, phạm vi, pinout cần giữ, giao thức dự kiến và dự toán bộ nhớ.
+- Chỉ lưu kế hoạch và chỉ dẫn đọc lại; chưa thực hiện các bước 1–6 trong kế hoạch này.
+- Chưa đo bộ nhớ firmware mới hoặc kiểm chứng trên bo. Không suy ra backup hay phần cứng đã đạt từ kết quả phân tích tĩnh.
+
+### Bước tiếp theo
+
+Khi người dùng yêu cầu triển khai: kiểm tra lại trạng thái repository/tài liệu và điều kiện thiết bị, bắt đầu bước 1. Không ghi firmware khi chưa đạt yêu cầu backup. Sau mỗi phiên, cập nhật những gì thực sự đã làm, bằng chứng, giới hạn, quyết định thay đổi và bước tiếp theo tại đây; không đánh dấu hoàn tất chỉ từ mock hoặc build.
+
+Prompt dùng trong chat sau:
+
+> Đọc AGENTS.md và docs/plans/ke-hoach-ket-noi-server-rieng.md. Kiểm tra trạng thái repository, đối chiếu tiến độ rồi tiếp tục bước chưa hoàn thành đầu tiên. Giữ nguyên pinout màn hình và loa; không commit/push.
+
+## 8. Tiến độ triển khai phần mềm — 12/11/2026
+
+Người dùng đã yêu cầu triển khai mã nguồn và kiểm thử, loại trừ thao tác phần cứng; đã chấp thuận convention thay thế vì không có skill writing-code. Áp dụng testing và code-review của dự án. Không commit/push.
+
+- Đã tạo firmware `firmware/kit-console/`, backend/web/simulator `tools/kit-console/`, script build/verify và hợp đồng `docs/reference/kit-console-protocol.md`.
+- Đã build ESP32-S3 với IDF 5.4.3, typecheck/build web; chạy 15 ca backend và 9 ca native dùng chung core firmware. Bằng chứng đầu vào/kỳ vọng/đầu ra, môi trường, hash và giới hạn: [báo cáo kiểm thử](../tests/kit-console.md), [evidence JSON](../tests/kit-console-evidence.json).
+- Đã kiểm thử web quản lý trong browser với kit mô phỏng; chưa chạy portal/Wi-Fi/LCD trên bo.
+- Quyết định triển khai: token pending nâng quyền sau ghép nối thay vì đổi token; UI polling1,5giây thay kênh WebSocket riêng; main task sở hữu LCD qua queue sự kiện chung, chưa tách task LCD riêng. Frame/command cache và validator có giới hạn. HTTP/WS chỉ dùng LAN thử nghiệm.
+- Panel ST7789 240×240 là mặc định build cần xác minh, pinout LCD/loa giữ đúng. Font Noto Sans tiếng Việt đã nhúng; loa chưa khởi tạo/phát âm.
+- Bước1 phần cứng chưa làm. Các bước2–6 chỉ hoàn tất phần kiểm tra phần mềm được ghi rõ trong báo cáo; không đánh dấu nghiệm thu phần cứng.
+
+Bước tiếp theo: người dùng thẩm định báo cáo/source; khi có phần cứng thì sao lưu flash đúng quy trình, xác minh panel/layout và phương án ghi, sau đó mới nạp và chạy checklist trên bo. Không kết luận chỉ cần nạp là chắc chắn chạy từ kết quả host test.
+
+## 9. Phiên sao lưu, nạp và kiểm thử bo — 12/11/2026
+
+Người dùng đã kết nối mạch và yêu cầu sao lưu firmware đang có, nạp code và bắt đầu kiểm thử. Áp dụng `testing`/`debug`, giữ pinout LCD/loa, không commit/push.
+
+- Đọc lại ESP32-S3 rev0.2, flash 16 MiB, PSRAM 8 MiB; Secure Boot/Flash Encryption tắt. Hai lần đọc toàn flash khi app dừng trùng byte/hash; có bản sao ngoài repo cùng manifest và hướng khôi phục. Bản sao hiện cùng ổ vật lý, chưa restore thật.
+- Dump cho thấy XiaoZhi 2.2.4, IDF 5.5.4, ota_0 đang được chọn; bảng phân vùng khớp bản build. Chỉ nạp app ở 0x20000, verify đạt, đọc vùng metadata trước/sau để kiểm tra bảo toàn; không full erase hoặc nạp bootloader/partition mới.
+- Boot thật nhận PSRAM 8 MiB, memory test OK, AP+STA/DHCP portal hoạt động. Phát hiện LCD hiện ô chữ nhật thay ký tự; nguyên nhân font nén nhưng decoder tắt. Đã bật `CONFIG_LV_USE_FONT_COMPRESSED`, thêm compile guard và nạp lại app; người dùng xác nhận đọc được chữ và dấu tiếng Việt.
+- Đã kiểm portal auth/validation/oversize, DNS và scan 11 mạng trên bo; cấu hình router, nhận IP, đăng ký/ghép nối thành công. 100/100 lệnh LCD nhận ACK flush; người dùng xác nhận chuỗi cuối đúng trên panel. Reboot kit và restart backend tự trở lại online, giữ ghép nối.
+- Đã đo heap khi AP+STA+WS cùng chạy: min_internal 183607 byte, largest block thấp nhất trong mẫu 102400 byte, dropped_events 0. Cấu hình mạng giả làm kit offline rồi tự phục hồi saved Wi-Fi/ghép nối sau 62,45 giây. Báo cáo và evidence: [kiểm thử phần cứng](../tests/kit-console-hardware-2026-11-12.md).
+
+Quyết định: giữ bootloader và layout thực tế, chỉ thay app; font bitmap nén phải đi kèm decoder ở mọi build. Không sửa các giới hạn bảo mật/giao dịch ngoài lỗi font trong phiên này. Bước tiếp theo là đối chiếu đầy đủ bằng chứng và tiếp tục các ca chưa thử (mất nguồn/NVS, frame fragmentation, thời hạn tuyệt đối, tải lâu dài); không coi bộ smoke test là nghiệm thu toàn bộ hệ thống cửa.
+
+
+## 10. Chuyển server sang PostgreSQL — 13/11/2026
+
+Phương án trung gian, chưa áp dụng database thật; đã được thay bằng mục 11 theo yêu cầu tiếp theo. Các số liệu 24 test dưới đây thuộc bản trung gian, báo cáo liên kết hiện phản ánh bản cuối.
+
+Người dùng yêu cầu tạo nhánh mới trước rồi chuyển server sang PostgreSQL. Nhánh `features/kit-console-postgresql` được tạo từ `features/hardware-testing` trước khi sửa. Áp dụng `git-workflow` và `testing`; chưa commit/push thay đổi của phiên này.
+
+- Server dùng driver `pg` và schema `kit_console` riêng, không thay schema `door`, firmware hoặc pinout LCD/loa. NVS vẫn giữ cấu hình Wi-Fi/token trên bo.
+- Migration SQL tạo bảng và phiên bản trong transaction; tách owner/backend NOLOGIN và cấp quyền cụ thể. Server không chạy DDL; kết nối lấy từ cấu hình bên ngoài repository, không tự chọn database khi thiếu cấu hình.
+- Truy vấn bất đồng bộ; thao tác HTTP/WS/timer tuần tự để giữ chống trùng request, giới hạn mã ghép nối và kết quả ACK. Session advisory lock chỉ cho một server/importer trên mỗi database. Sau restart, lệnh chưa kết thúc thành `interrupted`, không phát lại.
+- Có importer SQLite read-only vào PostgreSQL trống, một transaction, giữ ID/ghép nối/hash token và lịch sử; lệnh đang chờ thành `interrupted`. Từ chối đích không trống mà không chạy startup recovery trên dữ liệu đó. Không tự đọc/chuyển database thật.
+- Typecheck/Vite đạt; 24/24 test chạy trên PostgreSQL 16.15 tạm riêng, gồm 15 hồi quy và 9 ca chuyển đổi/concurrency/quyền/lỗi lưu trữ. [Báo cáo](../tests/kit-console-postgresql.md). Đây là kiểm thử server với adapter kit giả, chưa kiểm tra PostgreSQL đích hoặc LCD/bo thật sau chuyển đổi.
+- Người dùng chọn PostgreSQL đã có, sẽ chỉ định cấu hình. Chưa áp dụng migration, chuyển SQLite ghép nối thật hoặc chuyển backend đang chạy khi chưa có cấu hình đích. Hướng dẫn tại [README Kit Console](../../tools/kit-console/README.md).
+
+Quyết định: giữ schema demo độc lập `door`, giữ API/WS v1 và dữ liệu Wi-Fi trên NVS; dùng một kết nối PostgreSQL giữ session lock, không hỗ trợ nhiều replica hoặc transaction-pooling proxy. Khi mất kết nối PostgreSQL cần restart server sau phục hồi; không tự fallback SQLite. HTTP/WS trên LAN và các giới hạn phần cứng/portal trước đó vẫn còn.
+
+Bước tiếp theo: nhận cấu hình PostgreSQL đích; xác minh database/role/schema hiện có, áp dụng migration tạo mới (không xóa dữ liệu), dừng đúng backend nguồn và sao lưu SQLite, nhập đúng database của kit đang ghép nối, khởi động server PostgreSQL cùng địa chỉ rồi kiểm reconnect/LCD trên bo. Chưa có phép thử phần cứng của phiên này.
+
+
+## 11. Hợp nhất web server với schema project — 13/11/2026
+
+Người dùng yêu cầu dùng ID kit trực tiếp, bỏ schema kiểm thử Wi-Fi/LCD và đưa command vào bảng `device_commands`. Tiếp tục trên nhánh `features/kit-console-postgresql`, áp dụng `git-workflow` và `testing`, không commit/push.
+
+- Giữ migration 001; thêm `database/migrations/002_server_devices.sql` đổi `door.devices.id` cùng ba FK sang text, giữ ID cũ, không cần bảng ánh xạ. ID mới là ID kit gửi, không có default UUID. User, sự kiện và UUID hàng lệnh nghiệp vụ giữ nguyên.
+- Server dùng `door.devices` (kèm hash token/mã, ghép nối, firmware/IP) và `door.device_commands`. Bỏ các file schema/roles riêng của kit trong phương án trung gian; không chạy DROP schema thật. Không tạo bảng riêng cho LCD; thêm loại `display_text` và request_id/payload có ràng buộc trong bảng lệnh chung.
+- API/WS v1 giữ nguyên. ACK flush lưu acknowledged+timestamp, timeout lưu expired, mất phiên/restart lưu failed+error. Chỉ tác động lệnh kiểm thử; không phát/sửa lệnh nhận diện. Bỏ tự dọn lịch sử. Thu hồi token giữ hàng thiết bị, quyền và sự kiện; disabled chặn xác thực/đăng ký/lệnh mới.
+- Dùng role project; backend không DELETE/TRUNCATE/DDL, reader không đọc hash. Import SQLite dùng migrator/owner riêng vì cần khóa bảng, nguồn read-only, target devices/commands phải trống, transaction rollback nếu dữ liệu sai/FK thiếu. Không tự gộp database có dữ liệu.
+- TypeScript/Vite build đạt; 27/27 test server trên PostgreSQL 16.15 tạm và hai bộ SQL schema/server đạt. Có ca nâng cấp 001 chứa quyền/sự kiện/lệnh face, xác minh FK/dữ liệu giữ nguyên và server không đụng lệnh face. [Báo cáo](../tests/kit-console-postgresql.md), [hướng dẫn](../../tools/kit-console/README.md).
+- Chưa có cấu hình PostgreSQL đích; chưa nâng cấp/chuyển dữ liệu thật hay thử kit thật. Firmware và pinout LCD/loa không đổi; NVS vẫn giữ Wi-Fi/token.
+
+Bước tiếp theo: nhận cấu hình PostgreSQL đích, kiểm tra đã có 001 hay chưa và backup trước ALTER TYPE; áp dụng migration tương ứng rồi grants. Với SQLite, dừng đúng backend nguồn, sao lưu và đối soát (nhất là lịch sử không còn device) trước import vào đích phù hợp. Khởi động server mới, thử kit reconnect/LCD và sau đó mới triển khai adapter lệnh nhận diện/quyền. Không coi host test là phần cứng đã nghiệm thu.
+
+
+## 12. Vận hành PostgreSQL local và kit thật — 13/11/2026
+
+Người dùng kết nối kit, báo LCD giữ “Đang khởi động…” rồi chọn PostgreSQL local trên laptop. Áp dụng debug/testing, không flash/reset chủ động hoặc thay pinout. UART ghi nhận Wi-Fi chạy, lỗi transport khi backend 8080 chưa chạy; LCD khởi động có thể giữ nguyên cho tới welcome/portal, không phải bằng chứng boot treo.
+
+- Thêm `scripts/kit-console-local.sh`: cụm PostgreSQL riêng trong `.local/kit-console/postgresql`, Unix socket 0700/port 55440, không mở TCP; database `door_local`, tài khoản ứng dụng `kit_console_local` thuộc door_backend. Instance khác không đổi. Local trust chỉ dùng trong thư mục của tài khoản OS; không phải cấu hình production.
+- Đã tạo database mới, áp dụng 001→002→grants và giới hạn quyền. Đã backup logical SQLite đúng phiên bo, integrity_check đạt; import 1 kit paired và 113 lệnh (không orphan), giữ nguyên token hash/source. Không import SQLite mặc định khác. Backup hiện cùng ổ, chưa restore thử.
+- Đã chạy web server mới 8080; kit thật tự online với paired=1 bằng token cũ. Lệnh “PostgreSQL local / Kết nối thành công” có ACK flushed và người dùng xác nhận đúng LCD. [Báo cáo](../tests/kit-console-postgresql-local-2026-11-13.md).
+- Backend/DB được giữ chạy. Sau khi backend dừng, chạy `bash scripts/kit-console-local.sh start`, mở localhost:8080. Script không tự nâng cấp database cũ hoặc xóa dữ liệu. Chưa tự chạy khi đăng nhập/restart laptop.
+
+Bước tiếp theo: tiếp tục thử web quản lý và thiết kế/triển khai adapter lệnh nhận diện/quyền theo schema chung. Chưa có nhận diện/điều khiển cửa tích hợp; chưa thử mất điện/restore/tải dài hạn. Không cần đổi firmware hay NVS cho lần chuyển server này. Chưa commit/push thay đổi phiên này.
+
+
+## 13. Commit PostgreSQL, tạo nhánh và chuyển MariaDB — 13/11/2026
+
+Người dùng yêu cầu commit nhánh hiện tại, tạo nhánh mới rồi chuyển MariaDB để phù hợp hosting Mắt Bão đã quan sát có MariaDB10.6.23. Áp dụng git-workflow/testing. Đã commit mốc PostgreSQL `1e0140a` trên `features/kit-console-postgresql`, sau đó tạo `features/kit-console-mariadb` trước sửa; chưa commit/push thay đổi MariaDB.
+
+- Runtime dùng driver MariaDB3.5.5, giữ mô hình chung 5 bảng và schema_migrations=1; ID kit/request phân biệt hoa/thường, UUID và FK giữ nguyên. Không hardcode database door; hỗ trợ tên có prefix DirectAdmin. Migration MariaDB tạo vào database trống, không ALTER/xóa nguồn; DDL không có rollback toàn phần nên runner chặn đích không trống.
+- Đổi placeholder/prepared query, epoch/Date UTC rõ ràng, GET_LOCK theo database; giữ API/WS1 và driver PostgreSQL chỉ cho importer dev. Tách quyền runtime/migrator/reader, không DELETE/TRUNCATE/DDL từ runtime, không đọc hash từ reader. Không tự phát lệnh nhận diện hoặc xóa lịch sử.
+- Đã cài MariaDB10.6.28, khắc phục Node lỗi shared library sau Homebrew bằng reinstall Node22.23.5. Audit phát hiện driver cũ có advisory nên đã dùng3.5.5, npm audit cuối0. TypeScript/Vite đạt, 33/33 ca MariaDB tạm đạt; có ca UTC/collation/grants/FK/rollback/chuyển đủ5bảng. [Báo cáo](../tests/kit-console-mariadb.md), [hướng dẫn](../../tools/kit-console/README.md).
+- Đã sao lưu pg_dump trước cutover, đọc được danh sách archive (chưa restore); dừng đúng backend local, nhập read-only snapshot PostgreSQL vào MariaDB mới:1 kit/116 lệnh, users/quyền/sự kiện0. Đối chiếu117 hàng nguồn không sai khác ngoài hai trường thời gian thiết bị đang heartbeat. Nguồn PostgreSQL/SQLite giữ nguyên; backup cùng ổ.
+- Backend MariaDB local đang chạy8080, kit thật tự online bằng token cũ, ACK flushed cho “MariaDB local / Kết nối thành công”. Chưa có xác nhận panel trong phiên này. Không flash/reset NVS, pinout LCD/loa giữ nguyên.
+
+Bước tiếp theo: xác nhận LCD thật; kiểm tra hosting có quyền/grant/runtime và WebSocket/WSS phù hợp rồi mới chuẩn bị deploy. Public cần đăng nhập quản trị, HTTPS/WSS/tên miền trong firmware, chứng chỉ và kiểm thử mạng. MariaDB10.6 là dòng ngoài hỗ trợ upstream; chưa test đúng patch10.6.23 của hosting. Chưa có nhận diện/điều khiển cửa tích hợp, restore/mất nguồn/soak test. Sau khi backend dừng, `bash scripts/kit-console-local.sh start` dùng MariaDB. Không chạy script/test PostgreSQL cũ với mã MariaDB; xem commitmốc nếu cần quay lại và đối soát dữ liệu phát sinh mới, không reset.
+
+## 14. Tổ chức lại tài liệu — 13/11/2026
+
+- Phân nhóm tài liệu theo nhu cầu đọc, thêm [mục lục và chính sách Git](../README.md). Kế hoạch này chuyển vào `docs/plans/`; README và AGENTS đã cập nhật liên kết.
+- Giữ báo cáo và JSON bằng chứng trong Git, giữ nguyên hash của các phiên lịch sử. Log thô/backup/database/binary/model tiếp tục ngoài Git; bổ sung ignore cho output tài liệu và artifact/test-results.
+- Chỉ thay đổi tài liệu và quy tắc ignore; không thay runtime, database, firmware, pinout LCD/loa hoặc trạng thái nghiệm thu phần cứng.
+- Bước tiếp theo về phần mềm/phần cứng vẫn theo mục 13. Khi thêm tài liệu, dùng nhóm tương ứng và kiểm tra liên kết, nội dung nhạy cảm trước khi commit.
+
+## 15. Gỡ SQLite/PostgreSQL cũ — 13/11/2026
+
+Người dùng cho phép bỏ SQLite/PostgreSQL vì chưa có dữ liệu quan trọng. Chỉ duy trì MariaDB; không commit/push.
+
+- Gỡ importer SQLite/PostgreSQL, dependency `pg`/`@types/pg`, lệnh import trong npm/script local, schema/migration/grants/test SQL và runner PostgreSQL cũ. Giữ báo cáo lịch sử, hash và commit mốc để tra cứu.
+- Dừng rồi xóa cụm PostgreSQL riêng của dự án; xóa SQLite chạy local mặc định và của phiên phần cứng cũ cùng WAL/SHM. Giữ bản sao lưu SQLite và pg_dump lịch sử ngoài Git. Không thay dữ liệu MariaDB/ghép nối hiện tại hoặc gỡ phần mềm database trên máy.
+- TypeScript/Vite đạt, 28/28 test MariaDB tạm đạt; giữ kiểm tra migration từ chối database có dữ liệu. [Báo cáo và giới hạn](../tests/kit-console-mariadb-cleanup-2026-11-13.md). Hướng dẫn hiện hành chỉ còn MariaDB.
+- Không flash/reset NVS, thay firmware hay pinout LCD/loa; chưa kiểm tra lại bo/LCD thật trong phiên này. Backup vẫn chưa restore thử.
+
+Bước tiếp theo vẫn theo mục 13: xác nhận LCD và kiểm tra điều kiện hosting trước triển khai; các lệnh/schema SQLite/PostgreSQL ở mục lịch sử không còn áp dụng cho bản hiện tại.
+
+## 16. Trang quản trị MariaDB local — 13/11/2026
+
+Người dùng yêu cầu làm trang quản trị local trước, dự kiến chuyển lên Mắt Bão ngày sau; chưa triển khai hosting trong phiên này. Không commit/push.
+
+- Cài PHP 8.4.27 và phpMyAdmin 5.2.3 qua Homebrew; Homebrew có cài/nâng dependency của PHP. Không chạy Apache/PHP-FPM service toàn máy.
+- Thêm `scripts/kit-console-db-admin.sh` và hai helper PHP tạo cấu hình/router. Chạy PHP development server chỉ tại 127.0.0.1:8081, chặn Host lạ/setup, kết nối đúng Unix socket MariaDB riêng. Cookie login dùng root local đang có, không thay mật khẩu hoặc quyền runtime. Bản sao phpMyAdmin/config/khóa/session đặt ngoài Git ở `.local/kit-console/phpmyadmin`, thư mục 0700.
+- Đã mở browser, đăng nhập root mật khẩu trống, xác minh đúng MariaDB 10.6.28/database door_local và đủ 6 bảng: 1 thiết bị, giao diện ghi nhận 121 lệnh tại lúc kiểm tra. Không sửa/xóa dữ liệu nghiệp vụ; không tạo bảng mở rộng phpMyAdmin. Ảnh local `verified.png` trong thư mục phpMyAdmin.
+- Bash/PHP syntax đạt; HTTP local trả 200, Host lạ và `/setup/` trả 403. Hướng dẫn khởi động lại tại [README server](../../tools/kit-console/README.md#quản-lý-mariadb-bằng-phpmyadmin-local). Chưa cài tự chạy khi đăng nhập, chưa kiểm tra import/restore hoặc bo/LCD thật. Không thay pinout màn hình/loa, firmware hoặc NVS.
+
+Bước tiếp theo: dùng local để xem cấu trúc/dữ liệu; khi chuyển Mắt Bão cần xác minh database/quyền/WebSocket và cấu hình public theo mục 13. Không mang root mật khẩu trống/cấu hình development server lên hosting.

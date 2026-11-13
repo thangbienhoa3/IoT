@@ -1,0 +1,20 @@
+[
+  {
+    "file": "v2.0.3-bread-compact-wifi-s3cam-3660.bin",
+    "bytes": 9604767,
+    "sha256": "a1b93ec60f74b8d6a5264f76f49300fef79e10d9f486b85eccbe7d2bd29b35d3",
+    "source_page": "https://ycnp6l8ow4h6.feishu.cn/wiki/Xkxrwv9pQi35yXkeBnPcKH3onEb"
+  },
+  {
+    "file": "merged-binary.bin",
+    "bytes": 9604767,
+    "sha256": "ddeae02f40ccee220bb905bceac79559fc087af46f9f631fa7e64f26275d7b0c",
+    "source_page": "https://ycnp6l8ow4h6.feishu.cn/wiki/Xkxrwv9pQi35yXkeBnPcKH3onEb"
+  },
+  {
+    "file": "xiaozhi-esp32-2.2.4.zip",
+    "bytes": 4805866,
+    "sha256": "2db26a8ab559d03225d4280d0d29598100b18f11d1ce2ecfd72e74a55d3567ff",
+    "source_page": "https://ycnp6l8ow4h6.feishu.cn/wiki/Xkxrwv9pQi35yXkeBnPcKH3onEb"
+  }
+]

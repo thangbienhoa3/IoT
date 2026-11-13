@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+MDBIN="${MARIADB_BIN:-/opt/homebrew/opt/mariadb@10.6/bin}"
+SESSION="$(mktemp -d /private/tmp/kit-console-maria.XXXXXX)"
+"$MDBIN/../scripts/mariadb-install-db" --no-defaults --datadir="$SESSION/data" --auth-root-authentication-method=normal --skip-test-db > "$SESSION/init.log" 2>&1
+"$MDBIN/mariadbd" --no-defaults --datadir="$SESSION/data" --socket="$SESSION/server.sock" --pid-file="$SESSION/server.pid" --skip-networking --log-error="$SESSION/server.log" --innodb-buffer-pool-size=64M &
+DBPID=$!
+trap '"$MDBIN/mariadb-admin" --no-defaults --socket="$SESSION/server.sock" -u root shutdown >/dev/null 2>&1 || true; wait "$DBPID" || true; echo "Log/data test giữ tại: $SESSION"' EXIT
+for attempt in {1..100}; do
+  if "$MDBIN/mariadb-admin" --no-defaults --socket="$SESSION/server.sock" -u root ping >/dev/null 2>&1; then break; fi
+  kill -0 "$DBPID"
+  sleep 0.1
+done
+"$MDBIN/mariadb" --no-defaults --socket="$SESSION/server.sock" -u root -e "CREATE USER 'kit_test_app'@'localhost'; CREATE USER 'kit_test_reader'@'localhost';"
+KIT_TEST_DB_SOCKET="$SESSION/server.sock" npm test --prefix "$ROOT/tools/kit-console" 2>&1 | tee "$SESSION/test.log"

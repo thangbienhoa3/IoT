@@ -1,0 +1,667 @@
+#include "board.hpp"
+#include "cJSON.h"
+#include "config.hpp"
+#include "driver/gpio.h"
+#include "esp_app_desc.h"
+#include "esp_event.h"
+#include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "esp_http_server.h"
+#include "esp_mac.h"
+#include "esp_netif.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "esp_websocket_client.h"
+#include "esp_wifi.h"
+#include "frame.hpp"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "state.hpp"
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <string>
+namespace {
+constexpr const char *NS = "kit_console";
+struct Config {
+    char ssid[33] = {};
+    char password[64] = {};
+    char server[128] = {};
+};
+struct Event {
+    int kind;
+    uint32_t generation;
+    int reason;
+    char data[1025];
+    uint64_t received;
+};
+enum { associated = 1, got_ip, lost_ip, configure, scan, ws_data, ws_down, ws_connected };
+ESP_EVENT_DEFINE_BASE(KIT_BARRIER);
+SemaphoreHandle_t barrier_done;
+std::atomic<unsigned> dropped_events{0};
+QueueHandle_t events;
+std::atomic<uint32_t> wifi_generation{0}, server_generation{0};
+std::atomic<bool> portal_open{false};
+kit::WifiMachine wifi;
+kit::CommandCache cache;
+Config saved, candidate;
+bool reset_auth = false;
+bool trial = false, ap_on = false, scan_pending = false, paired = false, rejected = false;
+std::mutex snapshot_mutex;
+std::string snapshot = "{}", networks = "[]", last_error, ip, device_id, token, portal_token,
+            ap_password, session, boot_id;
+esp_websocket_client_handle_t client = nullptr;
+uint64_t server_retry = 0, heartbeat_at = 0, server_seen = 0, button_at = 0;
+unsigned server_failures = 0;
+std::string server_state = "WAIT_NETWORK";
+uint64_t now_ms() { return esp_timer_get_time() / 1000; }
+std::string random_hex(size_t bytes) {
+    std::string result;
+    char b[3];
+    for (size_t i = 0; i < bytes; i++) {
+        snprintf(b, sizeof(b), "%02x", static_cast<unsigned>(esp_random() & 255));
+        result += b;
+    }
+    return result;
+}
+std::string field(cJSON *root, const char *key) {
+    auto p = cJSON_GetObjectItemCaseSensitive(root, key);
+    return cJSON_IsString(p) ? p->valuestring : "";
+}
+std::string json_string(cJSON *root) {
+    char *p = cJSON_PrintUnformatted(root);
+    std::string s = p ? p : "{}";
+    free(p);
+    cJSON_Delete(root);
+    return s;
+}
+void post(int kind, const char *data = "", int reason = 0) {
+    Event e = {};
+    e.kind = kind;
+    e.generation = wifi_generation.load();
+    e.reason = reason;
+    e.received = now_ms();
+    snprintf(e.data, sizeof(e.data), "%s", data);
+    if (xQueueSend(events, &e, 0) != pdTRUE)
+        ++dropped_events;
+}
+void set_token(const std::string &value) {
+    nvs_handle_t h;
+    ESP_ERROR_CHECK(nvs_open(NS, NVS_READWRITE, &h));
+    ESP_ERROR_CHECK(nvs_set_str(h, "token", value.c_str()));
+    ESP_ERROR_CHECK(nvs_commit(h));
+    nvs_close(h);
+    token = value;
+}
+void set_config(const Config &cfg) {
+    nvs_handle_t h;
+    ESP_ERROR_CHECK(nvs_open(NS, NVS_READWRITE, &h));
+    ESP_ERROR_CHECK(nvs_set_blob(h, "config", &cfg, sizeof(cfg)));
+    ESP_ERROR_CHECK(nvs_commit(h));
+    nvs_close(h);
+    saved = cfg;
+}
+void load() {
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK)
+        return;
+    size_t n = sizeof(saved);
+    if (nvs_get_blob(h, "config", &saved, &n) != ESP_OK || n != sizeof(saved))
+        saved = {};
+    saved.ssid[32] = 0;
+    saved.password[63] = 0;
+    saved.server[127] = 0;
+    char t[65] = {};
+    n = sizeof(t);
+    if (nvs_get_str(h, "token", t, &n) == ESP_OK)
+        token = t;
+    nvs_close(h);
+}
+void stop_server() {
+    ++server_generation;
+    if (client) {
+        esp_websocket_client_stop(client);
+        esp_websocket_client_destroy(client);
+        client = nullptr;
+    }
+    session.clear();
+    paired = false;
+    cache.clear();
+    server_state = "WAIT_NETWORK";
+}
+void send(const char *type, cJSON *payload = nullptr) {
+    if (!payload)
+        payload = cJSON_CreateObject();
+    cJSON_AddNumberToObject(payload, "v", 1);
+    cJSON_AddStringToObject(payload, "type", type);
+    cJSON_AddStringToObject(payload, "session_id", session.c_str());
+    auto s = json_string(payload);
+    if (client)
+        esp_websocket_client_send_text(client, s.c_str(), s.size(), pdMS_TO_TICKS(1000));
+}
+void result(const std::string &id, const char *status) {
+    auto p = cJSON_CreateObject();
+    cJSON_AddStringToObject(p, "request_id", id.c_str());
+    cJSON_AddStringToObject(p, "status", status);
+    send("command.result", p);
+}
+void wifi_event(void *, esp_event_base_t base, int32_t id, void *data) {
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED)
+        post(associated);
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED)
+        post(lost_ip, "", static_cast<wifi_event_sta_disconnected_t *>(data)->reason);
+    if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        auto e = static_cast<ip_event_got_ip_t *>(data);
+        char s[20];
+        snprintf(s, sizeof(s), IPSTR, IP2STR(&e->ip_info.ip));
+        post(got_ip, s);
+    }
+}
+void station_barrier() {
+    ESP_ERROR_CHECK(esp_wifi_stop());
+    ESP_ERROR_CHECK(esp_event_post(KIT_BARRIER, 0, nullptr, 0, portMAX_DELAY));
+    if (xSemaphoreTake(barrier_done, pdMS_TO_TICKS(5000)) != pdTRUE)
+        abort();
+    Event discarded;
+    while (xQueueReceive(events, &discarded, 0) == pdTRUE) {
+    }
+}
+void connect_station(const Config &config) {
+    wifi_config_t cfg = {};
+    memcpy(cfg.sta.ssid, config.ssid, strlen(config.ssid));
+    memcpy(cfg.sta.password, config.password, strlen(config.password));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
+    auto error = esp_wifi_connect();
+    if (error != ESP_OK)
+        last_error = "WIFI_CONNECT_ERROR";
+}
+void portal(bool enabled) {
+    if (enabled == ap_on)
+        return;
+    if (enabled) {
+        wifi_config_t cfg = {};
+        snprintf(reinterpret_cast<char *>(cfg.ap.ssid), sizeof(cfg.ap.ssid), "Kit-%.4s",
+                 device_id.c_str() + device_id.size() - 4);
+        memcpy(cfg.ap.password, ap_password.c_str(), ap_password.size());
+        cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
+        cfg.ap.max_connection = 2;
+        ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
+        ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &cfg));
+        std::string hint = std::string(reinterpret_cast<char *>(cfg.ap.ssid)) + "\n" + ap_password +
+                           "\n192.168.4.1";
+        display_text(hint.c_str());
+    } else
+        ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    ap_on = enabled;
+    portal_open.store(enabled);
+}
+bool portal_auth(httpd_req_t *req) {
+    char supplied[80] = {};
+    return portal_open.load() &&
+           httpd_req_get_hdr_value_str(req, "X-Portal-Token", supplied, sizeof(supplied)) ==
+               ESP_OK &&
+           portal_token == supplied;
+}
+esp_err_t respond(httpd_req_t *req, const std::string &body, const char *status = "200 OK") {
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, body.data(), body.size());
+}
+esp_err_t status_handler(httpd_req_t *req) {
+    if (!portal_auth(req))
+        return respond(req, "{\"error\":\"PORTAL_REQUIRED\"}", "403 Forbidden");
+    std::lock_guard<std::mutex> lock(snapshot_mutex);
+    return respond(req, snapshot);
+}
+esp_err_t scan_handler(httpd_req_t *req) {
+    if (!portal_auth(req))
+        return respond(req, "{\"error\":\"PORTAL_REQUIRED\"}", "403 Forbidden");
+    post(scan);
+    return respond(req, "{\"status\":\"scan_requested\"}", "202 Accepted");
+}
+esp_err_t provision_handler(httpd_req_t *req) {
+    if (!portal_auth(req))
+        return respond(req, "{\"error\":\"PORTAL_REQUIRED\"}", "403 Forbidden");
+    if (req->content_len <= 0 || req->content_len > 1024)
+        return respond(req, "{\"error\":\"INVALID_LENGTH\"}", "400 Bad Request");
+    char body[1025];
+    int used = 0;
+    while (used < req->content_len) {
+        int n = httpd_req_recv(req, body + used, req->content_len - used);
+        if (n <= 0)
+            return ESP_FAIL;
+        used += n;
+    }
+    body[used] = 0;
+    auto root = cJSON_ParseWithLength(body, used);
+    auto ssid = field(root, "ssid"), password = field(root, "password"),
+         server = field(root, "server");
+    bool valid =
+        root && kit::valid_config(ssid, password, server) && strstr(body, "\\u0000") == nullptr;
+    cJSON_Delete(root);
+    if (!valid)
+        return respond(req, "{\"error\":\"INVALID_CONFIG\"}", "400 Bad Request");
+    Event e = {};
+    e.kind = configure;
+    e.received = now_ms();
+    snprintf(e.data, sizeof(e.data), "%s", body);
+    if (xQueueSend(events, &e, 0) != pdTRUE)
+        return respond(req, "{\"error\":\"BUSY\"}", "503 Service Unavailable");
+    return respond(req, "{\"attempt_id\":\"queued\"}", "202 Accepted");
+}
+extern const char portal_html[] asm("_binary_portal_html_start");
+esp_err_t page_handler(httpd_req_t *req) {
+    if (!portal_open.load()) {
+        httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Portal closed");
+        return ESP_OK;
+    }
+    std::string page = portal_html;
+    auto p = page.find("__TOKEN__");
+    page.replace(p, 9, portal_token);
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, page.data(), page.size());
+}
+void http_start() {
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.stack_size = 6144;
+    cfg.uri_match_fn = httpd_uri_match_wildcard;
+    httpd_handle_t handle;
+    ESP_ERROR_CHECK(httpd_start(&handle, &cfg));
+    httpd_uri_t handlers[] = {{"/api/v1/status", HTTP_GET, status_handler, nullptr},
+                              {"/api/v1/wifi/scan", HTTP_GET, scan_handler, nullptr},
+                              {"/api/v1/provision", HTTP_POST, provision_handler, nullptr},
+                              {"/*", HTTP_GET, page_handler, nullptr}};
+    for (auto &h : handlers)
+        ESP_ERROR_CHECK(httpd_register_uri_handler(handle, &h));
+}
+// WebSocket library invokes callbacks on its own task. Only the queue crosses
+// into the owner task.
+void ws_event(void *context, esp_event_base_t, int32_t id, void *value) {
+    const auto epoch = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(context));
+    auto enqueue = [&](int kind, const char *data = "", int reason = 0) {
+        Event event = {};
+        event.kind = kind;
+        event.generation = epoch;
+        event.reason = reason;
+        event.received = now_ms();
+        snprintf(event.data, sizeof(event.data), "%s", data);
+        if (xQueueSend(events, &event, 0) != pdTRUE)
+            ++dropped_events;
+    };
+    static kit::FrameAssembler frame;
+    if (id == WEBSOCKET_EVENT_CONNECTED) {
+        enqueue(ws_connected);
+    } else if (id == WEBSOCKET_EVENT_DATA) {
+        auto e = static_cast<esp_websocket_event_data_t *>(value);
+        if (e->op_code != 1 && e->op_code != 0)
+            return;
+        const auto assembled =
+            frame.feed(e->data_ptr, e->data_len, e->payload_offset, e->payload_len);
+        if (assembled == kit::FrameAssembler::Result::invalid)
+            enqueue(ws_down);
+        else if (assembled == kit::FrameAssembler::Result::complete)
+            enqueue(ws_data, frame.value().c_str());
+    } else if (id == WEBSOCKET_EVENT_DISCONNECTED || id == WEBSOCKET_EVENT_ERROR) {
+        auto e = static_cast<esp_websocket_event_data_t *>(value);
+        enqueue(ws_down, "", e ? e->error_handle.esp_ws_handshake_status_code : 0);
+    }
+}
+bool register_device() {
+    auto payload = cJSON_CreateObject();
+    cJSON_AddStringToObject(payload, "device_id", device_id.c_str());
+    auto body = json_string(payload);
+    std::string url = std::string(saved.server) + "/api/v1/register";
+    esp_http_client_config_t cfg = {};
+    cfg.url = url.c_str();
+    cfg.timeout_ms = 5000;
+    auto h = esp_http_client_init(&cfg);
+    if (!h)
+        return false;
+    esp_http_client_set_method(h, HTTP_METHOD_POST);
+    esp_http_client_set_header(h, "Content-Type", "application/json");
+    esp_http_client_set_post_field(h, body.c_str(), body.size());
+    bool ok = false;
+    if (esp_http_client_open(h, body.size()) == ESP_OK &&
+        esp_http_client_write(h, body.c_str(), body.size()) == static_cast<int>(body.size())) {
+        esp_http_client_fetch_headers(h);
+        char response[1024] = {};
+        int length = esp_http_client_read_response(h, response, sizeof(response) - 1);
+        if (esp_http_client_get_status_code(h) == 200 && length > 0) {
+            auto root = cJSON_ParseWithLength(response, length);
+            auto issued = field(root, "token");
+            if (issued.size() == 64) {
+                set_token(issued);
+                ok = true;
+            }
+            cJSON_Delete(root);
+        }
+    }
+    esp_http_client_cleanup(h);
+    return ok;
+}
+void start_server() {
+    if (token.empty() && !register_device()) {
+        last_error = "REGISTER_FAILED";
+        return;
+    }
+    std::string url = std::string(saved.server);
+    url.replace(0, 4, "ws");
+    url += "/api/v1/device-channel?device_id=" + device_id;
+    std::string headers = "Authorization: Bearer " + token + "\r\n";
+    esp_websocket_client_config_t cfg = {};
+    cfg.uri = url.c_str();
+    cfg.headers = headers.c_str();
+    cfg.disable_auto_reconnect = true;
+    cfg.network_timeout_ms = 3000;
+    cfg.task_stack = 6144;
+    cfg.buffer_size = 1024;
+    client = esp_websocket_client_init(&cfg);
+    if (!client) {
+        last_error = "WS_INIT_FAILED";
+        return;
+    }
+    ++server_generation;
+    esp_websocket_register_events(
+        client, WEBSOCKET_EVENT_ANY, ws_event,
+        reinterpret_cast<void *>(static_cast<uintptr_t>(server_generation.load())));
+    esp_websocket_client_start(client);
+    server_state = "CONNECTING";
+    server_seen = now_ms();
+}
+void handle_message(const Event &e) {
+    auto root = cJSON_Parse(e.data);
+    if (!root) {
+        last_error = "INVALID_SERVER_JSON";
+        return;
+    }
+    auto v = cJSON_GetObjectItem(root, "v");
+    auto type = field(root, "type"), incoming = field(root, "session_id");
+    if (!cJSON_IsNumber(v) || v->valueint != 1 || incoming.empty() || incoming.size() > 64) {
+        cJSON_Delete(root);
+        return;
+    }
+    if (type == "welcome") {
+        if (!session.empty() && session != incoming) {
+            cJSON_Delete(root);
+            return;
+        }
+        session = incoming;
+        paired = cJSON_IsTrue(cJSON_GetObjectItem(root, "paired"));
+        server_state = paired ? "ONLINE" : "WAIT_PAIRING";
+        server_failures = 0;
+        server_seen = now_ms();
+        heartbeat_at = 0;
+        std::string message = paired ? "Kit trực tuyến" : ("Mã ghép nối:\n" + field(root, "code"));
+        display_text(message.c_str());
+    } else if (incoming == session) {
+        server_seen = now_ms();
+        if (type == "display.set" && paired) {
+            auto id = field(root, "request_id"), text = field(root, "text");
+            auto ttl = cJSON_GetObjectItem(root, "ttl_ms");
+            bool id_ok = !id.empty() && id.size() <= 64 &&
+                         id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTU"
+                                              "VWXYZ0123456789_-") == std::string::npos;
+            if (!id_ok) {
+                cJSON_Delete(root);
+                return;
+            }
+            if (auto prior = cache.find(id)) {
+                result(id, prior->text == text ? prior->result.c_str() : "failed");
+            } else if (!kit::valid_text(text) || !cJSON_IsNumber(ttl) || ttl->valuedouble <= 0 ||
+                       ttl->valuedouble > 5000 ||
+                       now_ms() - e.received >= static_cast<uint64_t>(ttl->valuedouble)) {
+                result(id, "failed");
+            } else {
+                result(id, "received");
+                const char *status = display_text(text.c_str()) ? "display_flushed" : "failed";
+                cache.put(id, text, status);
+                result(id, status);
+            }
+        }
+    }
+    cJSON_Delete(root);
+}
+void update_snapshot() {
+    auto root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "wifi", wifi.name());
+    cJSON_AddStringToObject(root, "server", server_state.c_str());
+    cJSON_AddStringToObject(root, "ip", ip.c_str());
+    cJSON_AddStringToObject(root, "error", last_error.c_str());
+    cJSON_AddNumberToObject(root, "attempt_id", wifi.generation);
+    cJSON_AddNumberToObject(root, "dropped_events", dropped_events.load());
+    cJSON_AddNumberToObject(root, "largest_internal",
+                            heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(root, "free_psram", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    cJSON_AddNumberToObject(root, "stack_free", uxTaskGetStackHighWaterMark(nullptr));
+    cJSON_AddNumberToObject(root, "free_internal", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(root, "min_internal",
+                            heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    cJSON_AddItemToObject(root, "networks", cJSON_Parse(networks.c_str()));
+    auto value = json_string(root);
+    std::lock_guard<std::mutex> lock(snapshot_mutex);
+    snapshot = value;
+}
+void process(const Event &e) {
+    if ((e.kind == associated || e.kind == lost_ip) && e.generation != wifi_generation.load())
+        return;
+    if (e.kind >= ws_data && e.generation != server_generation.load())
+        return;
+    switch (e.kind) {
+    case associated:
+        wifi.associated(e.generation);
+        break;
+    case got_ip:
+        if (wifi.got_ip(e.generation, now_ms())) {
+            ip = e.data;
+            if (trial) {
+                if (reset_auth || strcmp(saved.server, candidate.server) != 0)
+                    set_token("");
+                set_config(candidate);
+                trial = false;
+                rejected = false;
+            }
+            last_error.clear();
+            server_retry = 0;
+            server_state = "CONNECTING";
+        }
+        break;
+    case lost_ip:
+        ip.clear();
+        stop_server();
+        last_error = e.reason == WIFI_REASON_AUTH_FAIL || e.reason == WIFI_REASON_HANDSHAKE_TIMEOUT
+                         ? "WIFI_AUTH_FAILED"
+                     : e.reason == WIFI_REASON_NO_AP_FOUND ? "AP_NOT_FOUND"
+                                                           : "WIFI_DISCONNECTED";
+        wifi.disconnected(now_ms(), esp_random());
+        break;
+    case configure: {
+        auto root = cJSON_Parse(e.data);
+        auto ssid = field(root, "ssid"), password = field(root, "password"),
+             server = field(root, "server");
+        reset_auth = cJSON_IsTrue(cJSON_GetObjectItem(root, "reset_auth"));
+        cJSON_Delete(root);
+        // Stop/start STA establishes an event-loop barrier before advancing the
+        // attempt generation.
+        stop_server();
+        station_barrier();
+        candidate = {};
+        snprintf(candidate.ssid, sizeof(candidate.ssid), "%s", ssid.c_str());
+        snprintf(candidate.password, sizeof(candidate.password), "%s", password.c_str());
+        snprintf(candidate.server, sizeof(candidate.server), "%s", server.c_str());
+        trial = true;
+        wifi.start(now_ms(), true);
+        wifi_generation.store(wifi.generation);
+        wifi.portal = true;
+        ESP_ERROR_CHECK(esp_wifi_start());
+        connect_station(candidate);
+        last_error.clear();
+        break;
+    }
+    case scan:
+        scan_pending = true;
+        break;
+    case ws_data:
+        handle_message(e);
+        break;
+    case ws_connected: {
+        auto p = cJSON_CreateObject();
+        cJSON_AddStringToObject(p, "boot_id", boot_id.c_str());
+        cJSON_AddStringToObject(p, "firmware", esp_app_get_description()->version);
+        cJSON_AddStringToObject(p, "ip", ip.c_str());
+        send("hello", p);
+        break;
+    }
+    case ws_down:
+        if (e.reason == 401 || e.reason == 403) {
+            rejected = true;
+            stop_server();
+            server_state = "AUTH_REJECTED";
+            last_error = "AUTH_REJECTED";
+            wifi.portal = true;
+            wifi.deadline = now_ms() + 30000;
+            break;
+        }
+        stop_server();
+        server_state = "RETRY_WAIT";
+        last_error = "SERVER_DISCONNECTED";
+        server_retry = now_ms() + std::min(30000U, 1000U << std::min(server_failures++, 5U)) +
+                       (esp_random() % 251);
+        break;
+    }
+}
+} // namespace
+extern "C" void app_main() {
+    ESP_ERROR_CHECK(nvs_flash_init()); // Never erase user NVS on initialization errors.
+    static StaticQueue_t queue_control;
+    auto storage = static_cast<uint8_t *>(
+        heap_caps_malloc(12 * sizeof(Event), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!storage)
+        abort();
+    events = xQueueCreateStatic(12, sizeof(Event), storage, &queue_control);
+    if (!events)
+        abort();
+    uint8_t mac[6];
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    char id[20];
+    snprintf(id, sizeof(id), "kit-%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4],
+             mac[5]);
+    device_id = id;
+    boot_id = random_hex(16);
+    portal_token = random_hex(24);
+    ap_password = random_hex(8);
+    load();
+    ESP_ERROR_CHECK(display_init() ? ESP_OK : ESP_FAIL);
+    gpio_set_direction(static_cast<gpio_num_t>(board::boot), GPIO_MODE_INPUT);
+    gpio_set_pull_mode(static_cast<gpio_num_t>(board::boot), GPIO_PULLUP_ONLY);
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    barrier_done = xSemaphoreCreateBinary();
+    if (!barrier_done)
+        abort();
+    ESP_ERROR_CHECK(esp_event_handler_register(
+        KIT_BARRIER, ESP_EVENT_ANY_ID,
+        [](void *, esp_event_base_t, int32_t, void *) { xSemaphoreGive(barrier_done); }, nullptr));
+    esp_netif_create_default_wifi_sta();
+    esp_netif_create_default_wifi_ap();
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event, nullptr));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event, nullptr));
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    ESP_ERROR_CHECK(esp_wifi_start());
+    wifi.start(now_ms(), saved.ssid[0]);
+    wifi_generation.store(wifi.generation);
+    if (saved.ssid[0])
+        connect_station(saved);
+    portal(wifi.portal);
+    http_start();
+    dns_start();
+    while (true) {
+        Event e;
+        if (xQueueReceive(events, &e, pdMS_TO_TICKS(50)) == pdTRUE)
+            process(e);
+        auto now = now_ms();
+        if (trial && wifi.state != kit::WifiState::lan_ready &&
+            now - wifi.outage_started >= 60000) {
+            trial = false;
+            last_error = "CONFIG_TIMEOUT";
+            station_barrier();
+            wifi.start(now, saved.ssid[0]);
+            wifi_generation.store(wifi.generation);
+            wifi.portal = true;
+            ESP_ERROR_CHECK(esp_wifi_start());
+            if (saved.ssid[0])
+                connect_station(saved);
+        }
+        const auto before_tick = wifi.state;
+        const bool reconnect = wifi.tick(now);
+        if ((before_tick == kit::WifiState::connecting || before_tick == kit::WifiState::wait_ip) &&
+            wifi.state == kit::WifiState::retry_wait) {
+            esp_wifi_disconnect();
+            last_error = "WIFI_CONNECT_TIMEOUT";
+        }
+        if (reconnect) {
+            wifi_generation.store(wifi.generation);
+            connect_station(trial ? candidate : saved);
+        }
+        portal(wifi.portal);
+        if (!gpio_get_level(static_cast<gpio_num_t>(board::boot))) {
+            if (!button_at)
+                button_at = now;
+            if (now - button_at >= 3000) {
+                wifi.portal = true;
+                portal(true);
+                button_at = now;
+                wifi.deadline = now + 30000;
+            }
+        } else
+            button_at = 0;
+        if (scan_pending && wifi.state != kit::WifiState::connecting &&
+            wifi.state != kit::WifiState::wait_ip) {
+            scan_pending = false;
+            wifi_scan_config_t sc = {};
+            if (esp_wifi_scan_start(&sc, true) == ESP_OK) {
+                uint16_t count = 20;
+                wifi_ap_record_t aps[20];
+                ESP_ERROR_CHECK(esp_wifi_scan_get_ap_records(&count, aps));
+                auto list = cJSON_CreateArray();
+                for (unsigned i = 0; i < count; i++) {
+                    auto r = cJSON_CreateObject();
+                    char ssid[33] = {};
+                    memcpy(ssid, aps[i].ssid, 32);
+                    cJSON_AddStringToObject(r, "ssid", ssid);
+                    cJSON_AddNumberToObject(r, "rssi", aps[i].rssi);
+                    cJSON_AddNumberToObject(r, "auth", aps[i].authmode);
+                    cJSON_AddItemToArray(list, r);
+                }
+                networks = json_string(list);
+            }
+        }
+        if (wifi.state == kit::WifiState::lan_ready && !rejected) {
+            if (!client && now >= server_retry) {
+                start_server();
+                server_retry = now_ms() + 5000;
+            }
+            if (client && now >= server_seen && now - server_seen > 30000) {
+                Event failure = {};
+                failure.kind = ws_down;
+                failure.generation = server_generation;
+                process(failure);
+            }
+            if (!session.empty() && now >= heartbeat_at) {
+                send("heartbeat");
+                heartbeat_at = now + 10000;
+            }
+        }
+        update_snapshot();
+    }
+}

@@ -1,0 +1,21 @@
+{
+  "source": "https://github.com/espressif/esp-dl",
+  "commit": "512ed0b0dc5f5320f3d9ca5a5aea189803f87f31",
+  "models": [
+    {
+      "path": "models/human_face_recognition/models/s3/human_face_feat_mfn_s8_v1.espdl",
+      "bytes": 1295168,
+      "sha256": "6dbab04ee99124e26ee931c8980595829d9133b043695fbf6ce6ca593c772e95"
+    },
+    {
+      "path": "models/human_face_detect/models/s3/human_face_detect_msr_s8_v1.espdl",
+      "bytes": 61168,
+      "sha256": "ab705d4b831eeae9ff21fabfe4471affae1006a4a2c273de022bac26db4df973"
+    },
+    {
+      "path": "models/human_face_detect/models/s3/human_face_detect_mnp_s8_v1.espdl",
+      "bytes": 129968,
+      "sha256": "e981fe2107281f25e8c54f5f091c1037c8343a9e23f4c51fcc22bd37728c0157"
+    }
+  ]
+}

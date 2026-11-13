@@ -1,0 +1,28 @@
+menu "Kit Console - xac minh panel tren bo truoc khi nap"
+config KIT_LCD_WIDTH
+    int "LCD width"
+    default 240
+    range 128 320
+config KIT_LCD_HEIGHT
+    int "LCD height"
+    default 240
+    range 128 480
+config KIT_LCD_OFFSET_X
+    int "LCD X offset"
+    default 0
+config KIT_LCD_OFFSET_Y
+    int "LCD Y offset"
+    default 0
+config KIT_LCD_SWAP_XY
+    bool "Swap XY"
+    default n
+config KIT_LCD_MIRROR_X
+    bool "Mirror X"
+    default n
+config KIT_LCD_MIRROR_Y
+    bool "Mirror Y"
+    default n
+config KIT_LCD_INVERT
+    bool "Invert colors"
+    default y
+endmenu
