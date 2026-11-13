@@ -12,13 +12,14 @@
     "test": "tsx --test test/*.test.ts",
     "start": "tsx src/main.ts",
     "simulate": "tsx src/simulate.ts",
-    "import:sqlite": "tsx src/import-sqlite.ts"
+    "db:migrate": "tsx src/migrate.ts",
+    "db:grant-local": "tsx src/grant-runtime.ts"
   },
   "dependencies": {
     "@fastify/static": "10.1.10",
     "@fastify/websocket": "11.2.0",
     "fastify": "5.12.8",
-    "pg": "8.16.3",
+    "mariadb": "3.5.5",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "ws": "8.22.2"
@@ -26,7 +27,6 @@
   "devDependencies": {
     "@fontsource/noto-sans": "5.2.8",
     "@types/node": "22.19.0",
-    "@types/pg": "8.15.6",
     "@types/react": "19.2.2",
     "@types/react-dom": "19.2.2",
     "@types/ws": "8.18.1",

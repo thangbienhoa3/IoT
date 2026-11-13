@@ -2,7 +2,7 @@
 
 Firmware ESP32-S3 độc lập dựa trên pinout và cơ chế tham khảo từ kit XiaoZhi. Tự quản lý Wi-Fi, portal, đăng ký/ghép nối và WebSocket; không có cloud XiaoZhi, OTA download, camera, nhận diện, microphone hay điều khiển khóa. Giữ chân loa nhưng chưa khởi tạo I2S/phát âm báo.
 
-[Bản thảo đặc tả bàn giao cho người mới](../../docs/dac-ta-ban-giao-kit-console.md) giải thích từng hàm, luồng gọi, state machine, dữ liệu, API và giới hạn kiểm chứng. Tài liệu đang chờ convention/template đặc tả của tổ chức để đối chiếu tuân thủ.
+[Bản thảo bàn giao lịch sử ngày 12/11/2026](../../docs/archive/dac-ta-ban-giao-kit-console.md) giải thích từng hàm, luồng gọi, state machine, dữ liệu, API và giới hạn kiểm chứng tại mốc phân tích. Đối chiếu hash khi tra firmware; phần backend trong bản thảo không phải hướng dẫn vận hành hiện hành. Quy ước tài liệu của dự án ở [mục lục docs](../../docs/README.md).
 
 ## Build và kiểm tra trên máy
 

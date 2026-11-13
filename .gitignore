@@ -59,3 +59,12 @@ Thumbs.db
 # PostgreSQL backups
 *.dump
 *.backup
+
+# Documentation build output and raw artifacts (keep authored docs/manifests)
+/docs/_build/
+/docs/_site/
+/docs/_artifacts/
+/artifacts/
+/backups/
+/test-results/
+/coverage/

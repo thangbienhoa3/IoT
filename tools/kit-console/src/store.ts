@@ -1,6 +1,8 @@
-import pg from "pg";
+import mariadb, { type Connection } from "mariadb";
+import { databaseConfig } from "./db-config.ts";
 export interface Device {
   id: string;
+  name: string;
   token_hash: string | null;
   status: string;
   paired: number;
@@ -24,40 +26,30 @@ export class StorageError extends Error {
   }
 }
 export class Store {
-  private constructor(private readonly client: pg.Client) {}
+  private constructor(private readonly client: Connection) {}
   static async open(
     connectionString?: string,
     options: { recoverPending?: boolean } = {},
   ) {
-    const client = new pg.Client({
-      connectionString,
-      connectionTimeoutMillis: 5000,
-      statement_timeout: 5000,
-      types: {
-        getTypeParser: (oid, format) =>
-          oid === 20 ? Number : pg.types.getTypeParser(oid, format),
-      },
-    });
+    const client = await mariadb.createConnection(
+      databaseConfig(connectionString),
+    );
     // An idle connection failure must not become an unhandled EventEmitter error.
     client.on("error", () => {});
     try {
-      await client.connect();
-      const lock = await client.query<{ locked: boolean }>(
-        "SELECT pg_try_advisory_lock(751913, 1) AS locked",
+      await client.query("SET SESSION time_zone='+00:00'");
+      const lock = await client.query(
+        "SELECT GET_LOCK(CONCAT('kit-console:',LEFT(SHA2(DATABASE(),256),32)),0) AS locked",
       );
-      if (!lock.rows[0]?.locked) throw new Error("SERVER_ALREADY_RUNNING");
+      if (lock[0]?.locked !== 1) throw new Error("SERVER_ALREADY_RUNNING");
       const version = await client.query(
-        "SELECT version FROM door.schema_migrations ORDER BY version",
+        "SELECT version FROM schema_migrations ORDER BY version",
       );
-      if (
-        version.rows.length !== 2 ||
-        version.rows[0]?.version !== 1 ||
-        version.rows[1]?.version !== 2
-      )
+      if (version.length !== 1 || version[0]?.version !== 1)
         throw new Error("SCHEMA_VERSION_MISMATCH");
       if (options.recoverPending !== false)
         await client.query(
-          "UPDATE door.device_commands SET status='failed',error_code='INTERRUPTED' WHERE command_type='display_text' AND status IN ('sent','received')",
+          "UPDATE device_commands SET status='failed',error_code='INTERRUPTED' WHERE command_type='display_text' AND status IN ('sent','received')",
         );
       return new Store(client);
     } catch (error) {
@@ -65,12 +57,21 @@ export class Store {
       throw error;
     }
   }
-  async query<T extends pg.QueryResultRow = pg.QueryResultRow>(
+  async query<T = Record<string, any>>(
     sql: string,
     values: unknown[] = [],
-  ) {
+  ): Promise<T[]> {
     try {
-      return (await this.client.query<T>(sql, values)).rows;
+      // DATETIME is timezone-less; serialize Date values explicitly in UTC.
+      const bound = values.map((value) =>
+        value instanceof Date
+          ? value.toISOString().slice(0, 23).replace("T", " ")
+          : value,
+      );
+      const result = values.length
+        ? await this.client.execute(sql, bound)
+        : await this.client.query(sql);
+      return Array.isArray(result) ? (Array.from(result) as T[]) : [];
     } catch {
       throw new StorageError();
     }
@@ -78,13 +79,13 @@ export class Store {
   async get(id: string): Promise<Device | undefined> {
     return (
       await this.query<Device>(
-        "SELECT *, COALESCE((extract(epoch from last_seen_at)*1000)::bigint,0) AS last_seen FROM door.devices WHERE id=$1",
+        "SELECT *, COALESCE(TIMESTAMPDIFF(MICROSECOND,'1970-01-01',last_seen_at) DIV 1000,0) AS last_seen FROM devices WHERE id=?",
         [id],
       )
     )[0];
   }
   async transaction<T>(operation: () => Promise<T>): Promise<T> {
-    await this.query("BEGIN");
+    await this.query("START TRANSACTION");
     try {
       const result = await operation();
       await this.query("COMMIT");
@@ -100,8 +101,8 @@ export class Store {
       WHEN status='failed' AND error_code='INTERRUPTED' THEN 'interrupted'
       WHEN status='failed' AND error_code='DISCONNECTED' THEN 'disconnected'
       ELSE status END AS status,
-    (extract(epoch from created_at)*1000)::bigint AS created
-    FROM door.device_commands WHERE command_type='display_text'`;
+    TIMESTAMPDIFF(MICROSECOND,'1970-01-01',created_at) DIV 1000 AS created
+    FROM device_commands WHERE command_type='display_text'`;
   async displayCommands() {
     return this.query<Command>(
       this.commandSelect +
@@ -111,7 +112,7 @@ export class Store {
   async displayCommand(device: string, request: string) {
     return (
       await this.query<Command>(
-        this.commandSelect + " AND device_id=$1 AND request_id=$2",
+        this.commandSelect + " AND device_id=? AND request_id=?",
         [device, request],
       )
     )[0];
@@ -126,9 +127,9 @@ export class Store {
   ) {
     const mapped = this.commandStatus(status);
     await this.query(
-      `INSERT INTO door.device_commands
+      `INSERT INTO device_commands
       (device_id,request_id,command_type,display_text,status,created_at,expires_at,sent_at,acknowledged_at,error_code)
-      VALUES($1,$2,'display_text',$3,$4,$5,$6,$5,CASE WHEN $4='acknowledged' THEN $5::timestamptz ELSE NULL END,$7)`,
+      VALUES(?,?,'display_text',?,?,?,?,?,?,?)`,
       [
         device,
         request,
@@ -136,6 +137,8 @@ export class Store {
         mapped.status,
         new Date(created),
         new Date(created + ttl),
+        new Date(created),
+        mapped.status === "acknowledged" ? new Date(created) : null,
         mapped.error,
       ],
     );
@@ -157,13 +160,16 @@ export class Store {
   async updateDisplay(device: string, request: string, status: string) {
     const mapped = this.commandStatus(status);
     await this.query(
-      `UPDATE door.device_commands SET status=$3,error_code=$4,
-      acknowledged_at=CASE WHEN $3='acknowledged' THEN clock_timestamp() ELSE NULL END
-      WHERE device_id=$1 AND request_id=$2 AND command_type='display_text' AND status IN ('sent','received')`,
-      [device, request, mapped.status, mapped.error],
+      `UPDATE device_commands SET status=?,error_code=?,
+      acknowledged_at=CASE WHEN ?='acknowledged' THEN CURRENT_TIMESTAMP(3) ELSE NULL END
+      WHERE device_id=? AND request_id=? AND command_type='display_text' AND status IN ('sent','received')`,
+      [mapped.status, mapped.error, mapped.status, device, request],
     );
   }
+  private closed = false;
   async close() {
+    if (this.closed) return;
+    this.closed = true;
     await this.client.end();
   }
 }

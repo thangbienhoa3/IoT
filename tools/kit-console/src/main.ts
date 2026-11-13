@@ -1,7 +1,7 @@
 import { createServer } from "./server.ts";
-if (!process.env.KIT_DATABASE_URL && !process.env.PGDATABASE) {
+if (!process.env.KIT_DATABASE_URL && !process.env.KIT_DB_NAME) {
   console.error(
-    "Cần cấu hình KIT_DATABASE_URL hoặc PGDATABASE và các biến PG* bên ngoài repository.",
+    "Cần cấu hình KIT_DATABASE_URL hoặc KIT_DB_NAME và các biến KIT_DB_* bên ngoài repository.",
   );
   process.exit(1);
 }
@@ -28,7 +28,7 @@ try {
 } catch {
   // Never log a connection URL/password or raw driver diagnostics.
   console.error(
-    "Không khởi động được Kit Console. Kiểm tra PostgreSQL, migration, quyền và server đang chạy.",
+    "Không khởi động được Kit Console. Kiểm tra MariaDB, migration, quyền và server đang chạy.",
   );
   process.exitCode = 1;
 }

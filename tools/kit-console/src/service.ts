@@ -47,7 +47,7 @@ export class KitService {
   private async issueCode(id: string) {
     const code = String(randomInt(0, 100000000)).padStart(8, "0");
     await this.store.query(
-      "UPDATE door.devices SET code_hash=$1, expires=$2, attempts=0 WHERE id=$3",
+      "UPDATE devices SET code_hash=?, expires=?, attempts=0 WHERE id=?",
       [hash(code), this.now() + 300000, id],
     );
     return code;
@@ -61,14 +61,21 @@ export class KitService {
         if (prior?.status === "disabled") throw new Error("DEVICE_DISABLED");
         if (prior?.token_hash) throw new Error("ALREADY_REGISTERED");
         const count = await this.store.query(
-          "SELECT count(*) AS n FROM door.devices WHERE token_hash IS NOT NULL",
+          "SELECT count(*) AS n FROM devices WHERE token_hash IS NOT NULL",
         );
         if (Number(count[0]?.n) >= 100) throw new Error("REGISTRY_FULL");
         const token = secret();
-        await this.store.query(
-          "INSERT INTO door.devices(id,name,token_hash) VALUES($1,$1,$2) ON CONFLICT(id) DO UPDATE SET token_hash=EXCLUDED.token_hash,paired=0,code_hash='',expires=0,attempts=0",
-          [id, hash(token)],
-        );
+        if (prior) {
+          await this.store.query(
+            "UPDATE devices SET token_hash=?,paired=0,code_hash='',expires=0,attempts=0 WHERE id=?",
+            [hash(token), id],
+          );
+        } else {
+          await this.store.query(
+            "INSERT INTO devices(id,name,token_hash) VALUES(?,?,?)",
+            [id, id, hash(token)],
+          );
+        }
         const code = await this.issueCode(id);
         this.event(id, "REGISTERED");
         return { device_id: id, token, code, expires_in: 300 };
@@ -104,13 +111,13 @@ export class KitService {
         throw new Error("PAIR_UNAVAILABLE");
       if (typeof body.code !== "string" || hash(body.code) !== d.code_hash) {
         await this.store.query(
-          "UPDATE door.devices SET attempts=attempts+1 WHERE id=$1",
+          "UPDATE devices SET attempts=attempts+1 WHERE id=?",
           [id],
         );
         throw new Error("INVALID_CODE");
       }
       await this.store.query(
-        "UPDATE door.devices SET paired=1,code_hash='' WHERE id=$1",
+        "UPDATE devices SET paired=1,code_hash='' WHERE id=?",
         [id],
       );
       const c = this.connections.get(id);
@@ -204,7 +211,7 @@ export class KitService {
             boot: String(msg.boot_id),
           };
           await this.store.query(
-            "UPDATE door.devices SET firmware=$1,ip=$2,last_seen_at=$3 WHERE id=$4",
+            "UPDATE devices SET firmware=?,ip=?,last_seen_at=? WHERE id=?",
             [msg.firmware, msg.ip, new Date(this.now()), id],
           );
           const code = d.paired ? undefined : await this.issueCode(id);
@@ -219,7 +226,7 @@ export class KitService {
         if (msg.type === "heartbeat" || msg.type === "status") {
           const seen = this.now();
           await this.store.query(
-            "UPDATE door.devices SET last_seen_at=$1 WHERE id=$2",
+            "UPDATE devices SET last_seen_at=? WHERE id=?",
             [new Date(seen), id],
           );
           c.seen = seen;
@@ -266,7 +273,7 @@ export class KitService {
     return this.run(async () => {
       identifier(id);
       await this.store.query(
-        "UPDATE door.devices SET token_hash=NULL,paired=0,code_hash='',expires=0,attempts=0 WHERE id=$1",
+        "UPDATE devices SET token_hash=NULL,paired=0,code_hash='',expires=0,attempts=0 WHERE id=?",
         [id],
       );
       const c = this.connections.get(id);
@@ -298,7 +305,7 @@ export class KitService {
   list() {
     return this.run(async () => {
       const devices = await this.store.query(
-        "SELECT id,name,status,paired,firmware,ip,COALESCE((extract(epoch from last_seen_at)*1000)::bigint,0) AS last_seen FROM door.devices WHERE token_hash IS NOT NULL ORDER BY id",
+        "SELECT id,name,status,paired,firmware,ip,COALESCE(TIMESTAMPDIFF(MICROSECOND,'1970-01-01',last_seen_at) DIV 1000,0) AS last_seen FROM devices WHERE token_hash IS NOT NULL ORDER BY id",
       );
       return devices.map((d) => ({
         ...d,

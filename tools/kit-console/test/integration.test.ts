@@ -377,7 +377,7 @@ test("BE08 stale session frame closes socket", async () => {
     await f.close();
   }
 });
-test("BE09 persisted token survives backend restart; no plaintext token in PostgreSQL", async () => {
+test("BE09 persisted token survives backend restart; no plaintext token in MariaDB", async () => {
   const database = await testDatabase();
   const store = await Store.open(database);
   const service = new KitService(store);
@@ -394,7 +394,7 @@ test("BE09 persisted token survives backend restart; no plaintext token in Postg
       restored.authenticate("persist", "wrong"),
       /UNAUTHORIZED/,
     );
-    evidence("BE09", "close/reopen PostgreSQL", "hash only; token restored", {
+    evidence("BE09", "close/reopen MariaDB", "hash only; token restored", {
       restored: true,
       plaintextStored: false,
     });
@@ -562,19 +562,16 @@ test("BE14 queue admission bounded at 64 pending commands per device", async () 
 test("BE15 backend restart marks unfinished commands interrupted", async () => {
   const database = await testDatabase();
   const store = await Store.open(database);
-  await store.query("INSERT INTO door.devices(id,name) VALUES('kit','Kit')");
+  await store.query("INSERT INTO devices(id,name) VALUES('kit','Kit')");
   await store.insertDisplay("kit", "r1", "text", 1, 5000);
   await store.close();
   const reopened = await Store.open(database);
   try {
     const status = (await reopened.displayCommands())[0]?.status;
     assert.equal(status, "interrupted");
-    evidence(
-      "BE15",
-      "persist sent; reopen PostgreSQL",
-      "interrupted, no replay",
-      { status },
-    );
+    evidence("BE15", "persist sent; reopen MariaDB", "interrupted, no replay", {
+      status,
+    });
   } finally {
     await reopened.close();
   }
@@ -637,11 +634,11 @@ test("PG03 second server is rejected without interrupting active commands", asyn
   const database = await testDatabase();
   const store = await Store.open(database);
   try {
-    await store.query("INSERT INTO door.devices(id,name) VALUES('kit','Kit')");
+    await store.query("INSERT INTO devices(id,name) VALUES('kit','Kit')");
     await store.insertDisplay("kit", "active", "text", 1, 5000);
     await assert.rejects(Store.open(database), /SERVER_ALREADY_RUNNING/);
     assert.equal(
-      (await store.query("SELECT status FROM door.device_commands"))[0]?.status,
+      (await store.query("SELECT status FROM device_commands"))[0]?.status,
       "sent",
     );
   } finally {
@@ -656,7 +653,7 @@ test("PG07 database outage returns sanitized 503 and shutdown remains clean", as
     const response = await f.admin("devices");
     assert.equal(response.statusCode, 503);
     assert.equal(response.json().error, "STORAGE_UNAVAILABLE");
-    assert(!response.body.includes("postgresql://"));
+    assert(!response.body.includes("mariadb://"));
     assert(!response.body.includes("SELECT"));
     const ws = await f.app.inject({
       url: "/api/v1/device-channel?device_id=kit",
@@ -672,27 +669,20 @@ test("PG08 backend role cannot create/drop tables or modify schema version", asy
   const database = await testDatabase();
   const store = await Store.open(database);
   try {
-    const privileges = (
-      await store.query(`SELECT
-      has_schema_privilege(current_user,'door','CREATE') AS create_schema,
-      pg_has_role(current_user,'door_owner','MEMBER') AS owns_schema`)
-    )[0];
-    assert.equal(privileges?.create_schema, false);
-    assert.equal(privileges?.owns_schema, false);
     await assert.rejects(
-      store.query("CREATE TABLE door.forbidden(id integer)"),
+      store.query("CREATE TABLE forbidden(id integer)"),
       /STORAGE_UNAVAILABLE/,
     );
     await assert.rejects(
-      store.query("DROP TABLE door.devices"),
+      store.query("DROP TABLE devices"),
       /STORAGE_UNAVAILABLE/,
     );
     await assert.rejects(
-      store.query("UPDATE door.schema_migrations SET version=2"),
+      store.query("UPDATE schema_migrations SET version=2"),
       /STORAGE_UNAVAILABLE/,
     );
     assert.equal(
-      (await store.query("SELECT count(*) AS n FROM door.devices"))[0]?.n,
+      (await store.query("SELECT count(*) AS n FROM devices"))[0]?.n,
       0,
     );
   } finally {
@@ -700,28 +690,28 @@ test("PG08 backend role cannot create/drop tables or modify schema version", asy
   }
 });
 
-test("DOOR01 upgrade preserves UUID device links, permissions, events and face commands", async () => {
+test("DOOR01 shared schema preserves UUID IDs, permissions, events and face commands", async () => {
   const legacy = "00000000-0000-4000-8000-000000000010";
   const user = "00000000-0000-4000-8000-000000000011";
   const database = await testDatabase(async (client) => {
     await client.query(
-      "INSERT INTO door.users(id,display_name) VALUES($1,'Người giả')",
+      "INSERT INTO users(id,display_name) VALUES(?,'Người giả')",
       [user],
     );
     await client.query(
-      "INSERT INTO door.devices(id,name,desired_permissions_version) VALUES($1,'Cửa cũ',3)",
+      "INSERT INTO devices(id,name,desired_permissions_version) VALUES(?,'Cửa cũ',3)",
       [legacy],
     );
     await client.query(
-      "INSERT INTO door.access_permissions(user_id,device_id) VALUES($1,$2)",
+      "INSERT INTO access_permissions(user_id,device_id) VALUES(?,?)",
       [user, legacy],
     );
     await client.query(
-      "INSERT INTO door.access_events(id,device_id,user_id,method,result) VALUES(gen_random_uuid(),$1,$2,'face','granted')",
+      "INSERT INTO access_events(id,device_id,user_id,method,result) VALUES(UUID(),?,?,'face','granted')",
       [legacy, user],
     );
     await client.query(
-      "INSERT INTO door.device_commands(device_id,user_id,command_type,status,sent_at,expires_at) VALUES($1,$2,'enroll_face','sent',now(),now()+interval '5 minutes')",
+      "INSERT INTO device_commands(device_id,user_id,command_type,status,sent_at,expires_at) VALUES(?,?,'enroll_face','sent',now(),now()+INTERVAL 5 MINUTE)",
       [legacy, user],
     );
   });
@@ -729,35 +719,30 @@ test("DOOR01 upgrade preserves UUID device links, permissions, events and face c
   try {
     assert.equal((await store.get(legacy))?.id, legacy);
     assert.equal(
-      (await store.query("SELECT device_id FROM door.access_permissions"))[0]
+      (await store.query("SELECT device_id FROM access_permissions"))[0]
         ?.device_id,
       legacy,
     );
     assert.equal(
-      (await store.query("SELECT device_id FROM door.access_events"))[0]
-        ?.device_id,
+      (await store.query("SELECT device_id FROM access_events"))[0]?.device_id,
       legacy,
     );
-    const face = (await store.query("SELECT * FROM door.device_commands"))[0];
+    const face = (await store.query("SELECT * FROM device_commands"))[0];
     assert.equal(face?.status, "sent");
     assert.equal(face?.command_type, "enroll_face");
     assert.equal((await store.displayCommands()).length, 0);
     assert.equal(
-      (
-        await store.query(
-          "SELECT desired_permissions_version FROM door.devices",
-        )
-      )[0]?.desired_permissions_version,
+      (await store.query("SELECT desired_permissions_version FROM devices"))[0]
+        ?.desired_permissions_version,
       3,
     );
-    assert.equal(
-      (await store.query("SELECT to_regnamespace('kit_console') AS schema"))[0]
-        ?.schema,
-      null,
+    const schemas = await store.query(
+      "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()",
     );
+    assert.equal(schemas.length, 6);
     await assert.rejects(
       store.query(
-        "INSERT INTO door.access_permissions(user_id,device_id) VALUES($1,'missing-kit')",
+        "INSERT INTO access_permissions(user_id,device_id) VALUES(?,'missing-kit')",
         [user],
       ),
       /STORAGE_UNAVAILABLE/,
@@ -787,7 +772,7 @@ test("DOOR02 direct kit ID, commands share project table; revoke preserves devic
     );
     const row = (
       await f.service.store.query(
-        "SELECT * FROM door.device_commands WHERE request_id='shared'",
+        "SELECT * FROM device_commands WHERE request_id='shared'",
       )
     )[0];
     assert.equal(row?.device_id, "kit-direct-id");
@@ -801,9 +786,7 @@ test("DOOR02 direct kit ID, commands share project table; revoke preserves devic
     assert.equal((await f.service.store.get(d.device_id))?.token_hash, null);
     assert.equal(
       (
-        await f.service.store.query(
-          "SELECT count(*) AS n FROM door.device_commands",
-        )
+        await f.service.store.query("SELECT count(*) AS n FROM device_commands")
       )[0]?.n,
       1,
     );
@@ -814,8 +797,7 @@ test("DOOR02 direct kit ID, commands share project table; revoke preserves devic
     const registered = await f.enroll(d.device_id);
     assert.notEqual(registered.token, d.token);
     assert.equal(
-      (await f.service.store.query("SELECT count(*) AS n FROM door.devices"))[0]
-        ?.n,
+      (await f.service.store.query("SELECT count(*) AS n FROM devices"))[0]?.n,
       1,
     );
   } finally {
@@ -829,7 +811,7 @@ test("DOOR03 disabled device cannot authenticate, pair or receive a new command"
     const c = await f.connect(d);
     await f.admin("pair", { device_id: d.device_id, code: c.welcome.code });
     await f.service.store.query(
-      "UPDATE door.devices SET status='disabled' WHERE id=$1",
+      "UPDATE devices SET status='disabled' WHERE id=?",
       [d.device_id],
     );
     await assert.rejects(

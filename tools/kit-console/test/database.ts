@@ -1,65 +1,41 @@
-import pg from "pg";
+import mariadb, { type Connection } from "mariadb";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { applySchema } from "../src/migrate.ts";
+import { grantRuntime } from "../src/grant-runtime.ts";
 export async function testDatabase(
-  beforeMigration?: (client: pg.Client) => Promise<void>,
+  seed?: (client: Connection) => Promise<void>,
 ) {
-  const host = process.env.KIT_TEST_PGHOST;
-  const user = process.env.KIT_TEST_PGUSER;
-  if (!host || !user)
+  const socketPath = process.env.KIT_TEST_DB_SOCKET;
+  if (!socketPath)
     throw new Error(
-      "Chạy bash scripts/test-kit-postgresql.sh để dùng cụm PostgreSQL tạm.",
+      "Chạy bash scripts/test-kit-mariadb.sh để dùng MariaDB tạm.",
     );
   const database = `kit_test_${randomUUID().replaceAll("-", "")}`;
-  const admin = new pg.Client({
-    host,
-    user,
-    database: "postgres",
-    port: 55439,
+  const client = await mariadb.createConnection({
+    socketPath,
+    user: "root",
+    multipleStatements: true,
+    bigIntAsNumber: true,
+    checkNumberRange: true,
+    timezone: "+00:00",
   });
-  await admin.connect();
   try {
-    await admin.query(`CREATE DATABASE "${database}" OWNER door_owner`);
-  } finally {
-    await admin.end();
-  }
-  const url = new URL(`postgresql://localhost/${database}`);
-  url.searchParams.set("host", host);
-  url.searchParams.set("user", user);
-  url.searchParams.set("port", "55439");
-  const connectionString = url.toString();
-  const client = new pg.Client({ connectionString });
-  await client.connect();
-  try {
-    await client.query("SET ROLE door_owner");
     await client.query(
-      readFileSync(
-        new URL(
-          "../../../database/migrations/001_initial.sql",
-          import.meta.url,
-        ),
-        "utf8",
-      ),
+      `CREATE DATABASE ${client.escapeId(database)} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`,
     );
-    if (beforeMigration) await beforeMigration(client);
-    await client.query(
-      readFileSync(
-        new URL(
-          "../../../database/migrations/002_server_devices.sql",
-          import.meta.url,
-        ),
-        "utf8",
-      ),
-    );
-    await client.query(
-      readFileSync(
-        new URL("../../../database/grants.sql", import.meta.url),
-        "utf8",
-      ),
-    );
+    await client.query(`USE ${client.escapeId(database)}`);
+    await applySchema(client);
+    await grantRuntime(client, database, "kit_test_app");
+    if (seed) await seed(client);
   } finally {
     await client.end();
   }
-  url.searchParams.set("options", "-c role=door_backend");
+  const url = new URL(`mariadb://kit_test_app@localhost/${database}`);
+  url.searchParams.set("socketPath", socketPath);
+  return url.toString();
+}
+export function ownerUrl(database: string) {
+  const url = new URL(database);
+  url.username = "root";
   return url.toString();
 }

@@ -1,5 +1,7 @@
 # Kế hoạch Wi-Fi, localhost và LCD — 12/11/2026
 
+> Phương án lịch sử: cấu hình UART trong kế hoạch này đã được thay bằng portal/WebSocket ở [kế hoạch server riêng](../plans/ke-hoach-ket-noi-server-rieng.md). Giữ làm căn cứ nghiên cứu, không dùng làm runbook hiện hành.
+
 Trạng thái: đã nghiên cứu nguồn và lập kế hoạch; chưa sao lưu bo, chưa tạo web, chưa nạp firmware, chưa kiểm thử gói tin/LCD trong công việc này. Thời lượng dưới đây là ước lượng công việc, không phải lịch đã đặt.
 
 ## Mục tiêu hôm nay
@@ -12,7 +14,7 @@ Mốc hoàn thành chỉ đạt khi có bằng chứng trên thiết bị thật
 
 ## Đã xác minh từ bộ kit
 
-Đọc source ZIP Xiaozhi 2.2.4 đã tải từ trang nhà bán, có SHA-256 trong [manifest](benchmarks/vendor-kit-files.json). Source chưa được chứng minh tạo đúng binary hiện đang chạy trên bo.
+Đọc source ZIP Xiaozhi 2.2.4 đã tải từ trang nhà bán, có SHA-256 trong [manifest](../benchmarks/vendor-kit-files.json). Source chưa được chứng minh tạo đúng binary hiện đang chạy trên bo.
 
 | Điểm tham khảo | Bằng chứng và giới hạn |
 | --- | --- |

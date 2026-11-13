@@ -15,11 +15,11 @@ Trạng thái: đặc tả dự kiến để triển khai và kiểm thử; các
 | FR-07 | Thiết bị gửi sự kiện qua MQTT; backend lưu lịch sử và dashboard hiển thị lịch sử. |
 | FR-08 | Khi mất kết nối, thiết bị tiếp tục xác thực theo dữ liệu cục bộ; lưu tạm sự kiện và gửi lại khi kết nối phục hồi. |
 
-Luồng nhận diện và cách kết hợp PIN được mô tả tại [Nhận diện và kiểm soát truy cập](nhan-dien-va-truy-cap.md). Việc đồng bộ khi ngoại tuyến cần được thiết kế và kiểm thử; MQTT không tự cung cấp hàng đợi trên thiết bị.
+Luồng nhận diện và cách kết hợp PIN được mô tả tại [Nhận diện và kiểm soát truy cập](../explanation/nhan-dien-va-truy-cap.md). Việc đồng bộ khi ngoại tuyến cần được thiết kế và kiểm thử; MQTT không tự cung cấp hàng đợi trên thiết bị.
 
 ## Dữ liệu và giao tiếp
 
-Schema 5 bảng, phân quyền và hợp đồng đồng bộ được mô tả tại [Database PostgreSQL](database.md). Schema đã có trong repository; luồng backend, MQTT và firmware vẫn cần triển khai.
+Schema 5 bảng, phân quyền và hợp đồng đồng bộ được mô tả tại [Database MariaDB](database.md). Schema đã có trong repository; luồng backend, MQTT và firmware vẫn cần triển khai.
 
 - **Người dùng:** mã định danh, quyền truy cập và thông tin quản lý cần thiết. Quy tắc cấp, thu hồi và đồng bộ quyền cần được xác định.
 - **Mẫu khuôn mặt:** vector đặc trưng liên kết với người dùng; có thể lưu nhiều mẫu hoặc tổng hợp tùy thuật toán. Đây là dữ liệu sinh trắc học cần bảo vệ.

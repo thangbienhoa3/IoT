@@ -22,3 +22,5 @@
 Thư mục `.local/` giữ dữ liệu cục bộ; không được dùng `git add -f` để đưa vào lịch sử. `.gitignore` không mã hóa hay hạn chế truy cập file: bản sao lưu thiết bị có thể chứa thông tin Wi-Fi/token và cần bảo vệ riêng. Không thêm dữ liệu thật vào báo cáo.
 
 Các script cũ (`prepare.py`, `build.sh`, `verify.py` trong `.local/face-smoke-session/`), build và log gốc được giữ làm bằng chứng lịch sử; không dùng chúng để chạy lại. Đường dẫn `/private/tmp/` trong đó mô tả lần chạy trước. Script hiện hành trong `scripts/` dùng vị trí của repository và đã tạo build mới thành công. Chuyển dữ liệu không đồng nghĩa đã kiểm thử lại trên thiết bị.
+
+[Quy ước tài liệu và chọn nội dung vào Git](../README.md#chọn-nội-dung-đưa-vào-git). Các JSON manifest ở đây được quản lý phiên bản; model/binary/log được lưu ngoài Git.

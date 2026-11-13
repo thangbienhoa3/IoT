@@ -1,6 +1,9 @@
 # Đặc tả bàn giao mã nguồn Firmware Kit Console
 
-> Bản đặc tả chi tiết bên dưới ghi mốc SQLite ngày 12/11/2026. Từ 13/11, server đã chuyển sang PostgreSQL dùng schema project `door`, ID kit trực tiếp, command trong `device_commands` và các phương thức service/store truy vấn bất đồng bộ. Cấu hình, migration, quyền, importer và cách chạy hiện hành ở [README Kit Console](../tools/kit-console/README.md); kết quả mới ở [báo cáo PostgreSQL](tests/kit-console-postgresql.md). Firmware và hợp đồng HTTP/WS giữ nguyên. Không dùng hướng dẫn runner SQLite cũ để vận hành server PostgreSQL.
+> Tài liệu lịch sử: snapshot bàn giao ngày 12/11/2026; xem [mục lục archive](README.md) để chọn nguồn hiện hành. Các cập nhật chuyển database bên dưới là ghi chú theo thời gian.
+
+> Cập nhật MariaDB: server hiện dùng driver/schema MariaDB theo [README hiện hành](../../tools/kit-console/README.md) và [báo cáo](../tests/kit-console-mariadb.md). Các mô tả SQLite/PostgreSQL bên dưới là lịch sử; firmware/API v1 giữ nguyên.
+> Bản đặc tả chi tiết bên dưới ghi mốc SQLite ngày 12/11/2026. Từ 13/11, server đã chuyển sang PostgreSQL dùng schema project `door`, ID kit trực tiếp, command trong `device_commands` và các phương thức service/store truy vấn bất đồng bộ. Cấu hình, migration, quyền, importer và cách chạy hiện hành ở [README Kit Console](../../tools/kit-console/README.md); kết quả mới ở [báo cáo PostgreSQL](../tests/kit-console-postgresql.md). Firmware và hợp đồng HTTP/WS giữ nguyên. Không dùng hướng dẫn runner SQLite cũ để vận hành server PostgreSQL.
 
 ## 0. Thông tin kiểm soát tài liệu
 
@@ -23,13 +26,13 @@ Không đồng nhất ba loại bằng chứng: đọc source xác định hành
 ### 0.1. Nguồn và thứ tự đối chiếu
 
 1. [Kế hoạch Wi-Fi ban đầu](ke-hoach-wifi-localhost-2026-11-12.md): nền tảng yêu cầu backup, Wi-Fi và xác nhận LCD.
-2. [Kế hoạch server riêng](ke-hoach-ket-noi-server-rieng.md): quyết định kiến trúc tiếp theo, portal hotspot và WebSocket thay UART bridge.
-3. [Hợp đồng Kit Console v1](kit-console-protocol.md): hợp đồng trao đổi giữa firmware và backend.
-4. [README firmware](../firmware/kit-console/README.md): build, pinout, cách hoạt động và giới hạn.
-5. [Báo cáo kiểm thử](tests/kit-console.md), [evidence](tests/kit-console-evidence.json): kết quả đã ghi nhận trước phiên bàn giao.
+2. [Kế hoạch server riêng](../plans/ke-hoach-ket-noi-server-rieng.md): quyết định kiến trúc tiếp theo, portal hotspot và WebSocket thay UART bridge.
+3. [Hợp đồng Kit Console v1](../reference/kit-console-protocol.md): hợp đồng trao đổi giữa firmware và backend.
+4. [README firmware](../../firmware/kit-console/README.md): build, pinout, cách hoạt động và giới hạn.
+5. [Báo cáo kiểm thử](../tests/kit-console.md), [evidence](../tests/kit-console-evidence.json): kết quả đã ghi nhận trước phiên bàn giao.
 6. Mã nguồn firmware là căn cứ xác định hành vi đã triển khai; khi khác tài liệu, ghi nhận chênh lệch thay vì tự coi kế hoạch đã hoàn thành.
 
-Cập nhật sau kiểm thử bo: [báo cáo phần cứng](tests/kit-console-hardware-2026-11-12.md) và [evidence](tests/kit-console-hardware-2026-11-12-evidence.json) ghi nhận backup, app thực nạp, sửa decoder font nén, Wi-Fi/ghép nối/LCD và phục hồi. Những giới hạn phần cứng trong bảng truy vết ban đầu bên dưới được bổ sung bởi báo cáo này; không suy ra các ca chưa thử đã đạt.
+Cập nhật sau kiểm thử bo: [báo cáo phần cứng](../tests/kit-console-hardware-2026-11-12.md) và [evidence](../tests/kit-console-hardware-2026-11-12-evidence.json) ghi nhận backup, app thực nạp, sửa decoder font nén, Wi-Fi/ghép nối/LCD và phục hồi. Những giới hạn phần cứng trong bảng truy vết ban đầu bên dưới được bổ sung bởi báo cáo này; không suy ra các ca chưa thử đã đạt.
 
 ### 0.2. Cách đọc cho người mới
 
@@ -1010,57 +1013,57 @@ Danh sách hash và vị trí định nghĩa được tạo sau khi soạn bản
 
 | File | Hàm | Dòng định nghĩa tại baseline |
 | --- | --- | ---: |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `now_ms()` | 63 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `random_hex()` | 64 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `field()` | 73 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `json_string()` | 77 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `post()` | 84 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `set_token()` | 94 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `set_config()` | 102 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `load()` | 110 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `stop_server()` | 126 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `send()` | 138 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `result()` | 148 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `wifi_event()` | 154 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `station_barrier()` | 166 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `connect_station()` | 175 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `portal()` | 184 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `portal_auth()` | 204 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `respond()` | 211 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `status_handler()` | 217 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `scan_handler()` | 223 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `provision_handler()` | 229 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `page_handler()` | 260 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `http_start()` | 272 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `ws_event()` | 287 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `register_device()` | 317 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `start_server()` | 350 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `handle_message()` | 379 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `update_snapshot()` | 432 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `process()` | 452 |
-| [main/app.cpp](../firmware/kit-console/main/app.cpp) | `app_main()` | 541 |
-| [main/display.cpp](../firmware/kit-console/main/display.cpp) | `transfer_callback()` | 21 |
-| [main/display.cpp](../firmware/kit-console/main/display.cpp) | `flush()` | 26 |
-| [main/display.cpp](../firmware/kit-console/main/display.cpp) | `ticks()` | 37 |
-| [main/display.cpp](../firmware/kit-console/main/display.cpp) | `display_init()` | 38 |
-| [main/display.cpp](../firmware/kit-console/main/display.cpp) | `display_text()` | 109 |
-| [main/dns.cpp](../firmware/kit-console/main/dns.cpp) | `dns_task()` | 8 |
-| [main/dns.cpp](../firmware/kit-console/main/dns.cpp) | `dns_start()` | 54 |
-| [core/config.hpp](../firmware/kit-console/core/config.hpp) | `valid_server_url()` | 5 |
-| [core/config.hpp](../firmware/kit-console/core/config.hpp) | `valid_config()` | 12 |
-| [core/frame.hpp](../firmware/kit-console/core/frame.hpp) | `feed()` | 10 |
-| [core/frame.hpp](../firmware/kit-console/core/frame.hpp) | `value()` | 24 |
-| [core/state.hpp](../firmware/kit-console/core/state.hpp) | `start()` | 15 |
-| [core/state.hpp](../firmware/kit-console/core/state.hpp) | `associated()` | 23 |
-| [core/state.hpp](../firmware/kit-console/core/state.hpp) | `got_ip()` | 27 |
-| [core/state.hpp](../firmware/kit-console/core/state.hpp) | `disconnected()` | 36 |
-| [core/state.hpp](../firmware/kit-console/core/state.hpp) | `tick()` | 46 |
-| [core/state.hpp](../firmware/kit-console/core/state.hpp) | `name()` | 64 |
-| [core/state.hpp](../firmware/kit-console/core/state.hpp) | `valid_text()` | 79 |
-| [core/state.hpp](../firmware/kit-console/core/state.hpp) | `find()` | 124 |
-| [core/state.hpp](../firmware/kit-console/core/state.hpp) | `put()` | 130 |
-| [core/state.hpp](../firmware/kit-console/core/state.hpp) | `clear()` | 139 |
-| [test/state_test.cpp](../firmware/kit-console/test/state_test.cpp) | `main()` | 6 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `now_ms()` | 63 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `random_hex()` | 64 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `field()` | 73 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `json_string()` | 77 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `post()` | 84 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `set_token()` | 94 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `set_config()` | 102 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `load()` | 110 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `stop_server()` | 126 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `send()` | 138 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `result()` | 148 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `wifi_event()` | 154 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `station_barrier()` | 166 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `connect_station()` | 175 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `portal()` | 184 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `portal_auth()` | 204 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `respond()` | 211 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `status_handler()` | 217 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `scan_handler()` | 223 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `provision_handler()` | 229 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `page_handler()` | 260 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `http_start()` | 272 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `ws_event()` | 287 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `register_device()` | 317 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `start_server()` | 350 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `handle_message()` | 379 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `update_snapshot()` | 432 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `process()` | 452 |
+| [main/app.cpp](../../firmware/kit-console/main/app.cpp) | `app_main()` | 541 |
+| [main/display.cpp](../../firmware/kit-console/main/display.cpp) | `transfer_callback()` | 21 |
+| [main/display.cpp](../../firmware/kit-console/main/display.cpp) | `flush()` | 26 |
+| [main/display.cpp](../../firmware/kit-console/main/display.cpp) | `ticks()` | 37 |
+| [main/display.cpp](../../firmware/kit-console/main/display.cpp) | `display_init()` | 38 |
+| [main/display.cpp](../../firmware/kit-console/main/display.cpp) | `display_text()` | 109 |
+| [main/dns.cpp](../../firmware/kit-console/main/dns.cpp) | `dns_task()` | 8 |
+| [main/dns.cpp](../../firmware/kit-console/main/dns.cpp) | `dns_start()` | 54 |
+| [core/config.hpp](../../firmware/kit-console/core/config.hpp) | `valid_server_url()` | 5 |
+| [core/config.hpp](../../firmware/kit-console/core/config.hpp) | `valid_config()` | 12 |
+| [core/frame.hpp](../../firmware/kit-console/core/frame.hpp) | `feed()` | 10 |
+| [core/frame.hpp](../../firmware/kit-console/core/frame.hpp) | `value()` | 24 |
+| [core/state.hpp](../../firmware/kit-console/core/state.hpp) | `start()` | 15 |
+| [core/state.hpp](../../firmware/kit-console/core/state.hpp) | `associated()` | 23 |
+| [core/state.hpp](../../firmware/kit-console/core/state.hpp) | `got_ip()` | 27 |
+| [core/state.hpp](../../firmware/kit-console/core/state.hpp) | `disconnected()` | 36 |
+| [core/state.hpp](../../firmware/kit-console/core/state.hpp) | `tick()` | 46 |
+| [core/state.hpp](../../firmware/kit-console/core/state.hpp) | `name()` | 64 |
+| [core/state.hpp](../../firmware/kit-console/core/state.hpp) | `valid_text()` | 79 |
+| [core/state.hpp](../../firmware/kit-console/core/state.hpp) | `find()` | 124 |
+| [core/state.hpp](../../firmware/kit-console/core/state.hpp) | `put()` | 130 |
+| [core/state.hpp](../../firmware/kit-console/core/state.hpp) | `clear()` | 139 |
+| [test/state_test.cpp](../../firmware/kit-console/test/state_test.cpp) | `main()` | 6 |
 
 Tổng: **51 hàm C/C++ có tên do dự án viết**, gồm entry point native test; thêm hai callback lambda trong app.cpp và sáu hàm/handler JavaScript được giải thích tại mục 7/11. Không tính các hàm của thư viện dependency.
 
