@@ -2,6 +2,7 @@
 
 - [Smoke test Espressif](esp-face-smoke.md): kết quả build và giới hạn kiểm chứng.
 - [Manifest model Espressif](esp-face-source.json): commit nguồn, dung lượng và SHA-256.
+- [Database mặt Espressif đến từng byte](esp-face-database.md): dung lượng mẫu, ảnh, bố trí file/RAM, truy vấn và giới hạn cần xử lý.
 - [Phân tích firmware nhà bán](vendor-kit.md): phiên bản thật, phân vùng, luồng camera và pinout.
 - [Manifest file nhà bán](vendor-kit-files.json): file gốc, dung lượng, SHA-256 và trang nguồn.
 - [Cách build lại](../../firmware/face-smoke/README.md).
