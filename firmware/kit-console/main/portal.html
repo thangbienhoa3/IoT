@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="vi">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Kết nối Kit</title
+  ><style>
+    body {
+      font: 16px system-ui;
+      background: #102627;
+      color: #e0f3e5;
+      margin: 0;
+    }
+    main {
+      max-width: 480px;
+      margin: 40px auto;
+      padding: 24px;
+    }
+    h1 {
+      font-size: 36px;
+    }
+    label {
+      display: block;
+      margin-top: 18px;
+    }
+    input,
+    select,
+    button {
+      box-sizing: border-box;
+      width: 100%;
+      padding: 12px;
+      font: inherit;
+      margin-top: 8px;
+      border-radius: 6px;
+      border: 1px solid #73958b;
+    }
+    button {
+      background: #bce8bd;
+      cursor: pointer;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      background: #203b3b;
+      padding: 16px;
+    }
+    small {
+      color: #afd4c9;
+    }
+  </style>
+  <main>
+    <small>ESP32-S3 · CẤU HÌNH CỤC BỘ</small>
+    <h1>Kết nối kit.</h1>
+    <p>Trang này do kit phục vụ. Không cần Internet.</p>
+    <button id="scan">Quét Wi-Fi</button
+    ><select id="networks" aria-label="Mạng Wi-Fi">
+      <option value="">Chọn mạng hoặc nhập SSID bên dưới</option>
+    </select>
+    <form id="form">
+      <label
+        >SSID<input
+          id="ssid"
+          required
+          maxlength="32"
+          autocomplete="off" /></label
+      ><label
+        >Mật khẩu Wi-Fi<input
+          id="password"
+          type="password"
+          maxlength="63"
+          autocomplete="new-password" /></label
+      ><label
+        >Địa chỉ server trên laptop<input
+          id="server"
+          placeholder="http://192.168.1.10:8080"
+          required /></label
+      ><label
+        ><input id="reset_auth" type="checkbox" style="width: auto" /> Ghép nối
+        lại (sau khi xóa đăng ký cũ trên web quản lý)</label
+      ><button>Kết nối</button>
+    </form>
+    <pre id="status" role="status">Đang đọc trạng thái...</pre>
+  </main>
+  <script>
+    const token = "__TOKEN__";
+    const $ = (id) => document.getElementById(id);
+    async function api(path, body) {
+      const r = await fetch("/api/v1/" + path, {
+        method: body ? "POST" : "GET",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Portal-Token": token,
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const data = await r.json();
+      if (!r.ok) throw Error(data.error);
+      return data;
+    }
+    $("scan").onclick = async () => {
+      try {
+        await api("wifi/scan");
+        $("status").textContent = "Đã yêu cầu quét, đang đợi kit.";
+      } catch (e) {
+        $("status").textContent = e.message;
+      }
+    };
+    $("networks").onchange = () => {
+      $("ssid").value = $("networks").value;
+    };
+    $("form").onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const r = await api("provision", {
+          ssid: $("ssid").value,
+          password: $("password").value,
+          server: $("server").value,
+          reset_auth: $("reset_auth").checked,
+        });
+        $("password").value = "";
+        $("status").textContent = "Đang thử cấu hình #" + r.attempt_id;
+      } catch (e) {
+        $("status").textContent = e.message;
+      }
+    };
+    async function poll() {
+      try {
+        const s = await api("status");
+        $("status").textContent = JSON.stringify(s, null, 2);
+        const selected = $("networks").value;
+        $("networks").replaceChildren(
+          new Option("Chọn mạng hoặc nhập SSID", ""),
+          ...(s.networks || []).map(
+            (n) => new Option(n.ssid + " (" + n.rssi + " dBm)", n.ssid),
+          ),
+        );
+        $("networks").value = selected;
+      } catch (e) {
+        $("status").textContent =
+          "Không đọc được kit. Nếu cấu hình thành công, hãy trở về Wi-Fi router và mở web quản lý trên laptop.";
+      }
+    }
+    void poll();
+    setInterval(poll, 2000);
+  </script>
+</html>

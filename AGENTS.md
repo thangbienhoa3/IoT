@@ -3,7 +3,7 @@
 ## Bối cảnh dự án
 
 - Đây là đồ án kiểm soát cửa bằng ESP32-S3, nhận diện khuôn mặt cục bộ và MQTT. Đọc [README.md](README.md) và tài liệu liên quan trong `docs/` trước khi thay đổi hành vi.
-- Hiện repository chỉ có tài liệu kế hoạch. Không coi phần cứng, firmware, backend hoặc các lệnh build và test là đã tồn tại.
+- Repository có tài liệu, schema/kiểm thử SQL, face-smoke và demo Kit Console. Đọc README và báo cáo tương ứng để biết phần đã triển khai; không coi build/host test là bằng chứng phần cứng đã hoạt động.
 - Giữ tài liệu và thông báo hướng tới người dùng bằng tiếng Việt, trừ khi yêu cầu cụ thể có quy định khác.
 
 ## Khi thay đổi
@@ -14,6 +14,8 @@
 - Không commit, push hoặc thực hiện thao tác Git khác thay đổi repository trừ khi người dùng yêu cầu.
 
 ## Quy trình dùng lại
+
+Khi làm phần Wi-Fi, portal cấu hình, kết nối server riêng hoặc web quản lý kit, đọc [kế hoạch kết nối server riêng](docs/ke-hoach-ket-noi-server-rieng.md) trước. Đối chiếu tiến độ cuối tài liệu, trạng thái repository và bằng chứng kiểm thử trước khi tiếp tục; phân biệt phần mềm đã build/test với phần cứng chưa kiểm chứng. Sau mỗi phiên triển khai, cập nhật tiến độ, quyết định mới và bước tiếp theo trong tài liệu này. Giữ nguyên pinout màn hình và loa đã ghi trong kế hoạch.
 
 Các skill của dự án được đặt tại `.agents/skills/`: `code-review`, `debug`, `testing` và `git-workflow`. Khi tạo hoặc đặt tên nhánh, chuẩn bị commit hoặc pull request theo yêu cầu, đọc [git-workflow](.agents/skills/git-workflow/SKILL.md). Codex có thể phát hiện và chọn skill phù hợp với công việc.
 

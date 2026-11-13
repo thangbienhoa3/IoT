@@ -1,0 +1,36 @@
+{
+  "name": "kit-console",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "tsx src/main.ts",
+    "build": "tsc --noEmit && vite build --config vite.config.ts",
+    "test": "tsx --test test/*.test.ts",
+    "start": "tsx src/main.ts",
+    "simulate": "tsx src/simulate.ts"
+  },
+  "dependencies": {
+    "@fastify/static": "10.1.10",
+    "@fastify/websocket": "11.2.0",
+    "fastify": "5.12.8",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "ws": "8.22.2"
+  },
+  "devDependencies": {
+    "@fontsource/noto-sans": "5.2.8",
+    "@types/node": "22.19.0",
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2",
+    "@types/ws": "8.18.1",
+    "lv_font_conv": "1.5.3",
+    "prettier": "3.6.2",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3",
+    "vite": "6.4.6"
+  }
+}

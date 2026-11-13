@@ -11,6 +11,8 @@
 
 Wi-Fi cung cấp kết nối mạng; MQTT và HTTP là các giao thức có thể chạy trên kết nối đó.
 
+Xem [nghiên cứu kit và kế hoạch Wi-Fi–localhost–LCD ngày 12/11/2026](ke-hoach-wifi-localhost-2026-11-12.md) cho phương án cấu hình ban đầu qua USB–UART, kiểm tra LAN/Internet riêng và thử gói tin hiển thị trên LCD. Đây là kế hoạch triển khai, chưa phải tính năng đã có.
+
 ## Luồng sự kiện minh họa
 
 1. ESP32-S3 nhận diện `u01`, kiểm tra quyền và điều khiển khóa nếu được phép.
@@ -33,3 +35,7 @@ Thiết bị dự kiến tiếp tục xác thực bằng mẫu và quyền đã 
 5. Thử mất mạng và khôi phục, kiểm tra xác thực cục bộ và gửi lại sự kiện nếu các chức năng này đã được triển khai.
 
 Kiểm tra trước khả năng kết nối giữa laptop và ESP32-S3: mạng của trường có thể chặn các thiết bị liên lạc trực tiếp. Router riêng giúp chủ động hơn. Dùng tài khoản và quyền MQTT phù hợp; không công khai broker hoặc dashboard khi chưa có bảo vệ.
+
+## Demo kết nối server riêng
+
+[Kit Console](../tools/kit-console/README.md) triển khai phần mềm của [kế hoạch server riêng](ke-hoach-ket-noi-server-rieng.md): hotspot/portal trên ESP32 và WebSocket tới server laptop, web quản lý ghép nối và gửi chữ LCD. Đây là mốc khác phương án UART ở kế hoạch trước; chưa tích hợp MQTT/backend cửa. Xem [bằng chứng kiểm thử](tests/kit-console.md) để phân biệt host test/build, simulator và các bước phần cứng chưa thực hiện.

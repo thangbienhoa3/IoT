@@ -1,0 +1,324 @@
+{
+  "date": "2026-11-12",
+  "session": "hardware-20261112-174545",
+  "physical_device": true,
+  "simulated": false,
+  "backup": {
+    "bytes_per_dump": 16777216,
+    "copies_read_from_device": 2,
+    "byte_identical": true,
+    "sha256": "87b0bba11f14db57c28f7125540f2437c6ae6b0bfa1c830e24dbfd5648302407",
+    "external_repository_copy_verified": true,
+    "copy_on_same_physical_disk": true,
+    "restore_tested": false,
+    "original_app": {
+      "present": true,
+      "offset": 131072,
+      "bytes": 2851632,
+      "sha256": "9bd39164de54d5ff2d0a12913bdab2037b369eef7f58cde5877d727a8540648a",
+      "checksum_valid": true,
+      "version": "2.2.4",
+      "project": "xiaozhi",
+      "idf": "v5.5.4"
+    }
+  },
+  "initial_flash": {
+    "app_written": true,
+    "offset": "0x20000",
+    "app_bytes": 1125264,
+    "app_sha256": "9c53bc2e6bd5d8a04ef32dbc07b0f749ddbccb7016587b3188c2d0a9faee962e",
+    "app_verify": true,
+    "original_prefix_0_to_0x20000_byte_identical_before_first_boot": true,
+    "bootloader_partition_otadata_nvs_preserved_at_flash_time": true,
+    "full_erase": false,
+    "restore_tested": false
+  },
+  "font_fix_flash": {
+    "offset": "0x20000",
+    "bytes": 1125968,
+    "sha256": "a1c5854417d646155ee6e94242f308eddc91712f92b431546daadd7b2cdf803a",
+    "verified": true,
+    "metadata_byte_identical_before_after_reflash": true,
+    "font_decoder_enabled": true,
+    "initial_physical_symptom": "small rectangles replacing characters",
+    "full_erase": false
+  },
+  "boot_summaries": [
+    {
+      "log": "/Users/vuquangthang/IoT/.local/kit-console/hardware-20261112-174545/first-boot-serial.log",
+      "bytes": 4258,
+      "panic": false,
+      "restart_markers": 1
+    },
+    {
+      "log": "/Users/vuquangthang/IoT/.local/kit-console/hardware-20261112-174545/font-fix-boot-serial.log",
+      "bytes": 4157,
+      "panic": false,
+      "restart_markers": 1
+    },
+    {
+      "log": "/Users/vuquangthang/IoT/.local/kit-console/hardware-20261112-174545/reboot-paired-serial.log",
+      "bytes": 4541,
+      "panic": false,
+      "restart_markers": 1
+    }
+  ],
+  "portal": {
+    "simulated": false,
+    "cases": [
+      {
+        "case": "PORTAL_HTML",
+        "http_status": 200,
+        "token_embedded": true,
+        "token_printed": false
+      },
+      {
+        "case": "PORTAL_AUTH",
+        "missing_and_wrong_token_rejected": true
+      },
+      {
+        "case": "PORTAL_STATUS",
+        "wifi": "PROVISIONING",
+        "server": "WAIT_NETWORK",
+        "free_internal": 212423,
+        "min_internal": 196687,
+        "largest_internal": 116736,
+        "free_psram": 8373048,
+        "stack_free": 5992,
+        "dropped_events": 0
+      },
+      {
+        "case": "PORTAL_INVALID_CONFIG",
+        "http_status": 400,
+        "error": "INVALID_CONFIG",
+        "wifi_config_not_changed": true
+      },
+      {
+        "case": "PORTAL_OVERSIZE",
+        "http_status": 400,
+        "error": "INVALID_LENGTH"
+      },
+      {
+        "case": "PORTAL_SCAN",
+        "http_status": 202,
+        "networks_count": 11,
+        "ssid_values_omitted": true,
+        "dropped_events": 0
+      },
+      {
+        "case": "PORTAL_DNS_A",
+        "answer": "192.168.4.1"
+      }
+    ]
+  },
+  "display_cases": [
+    {
+      "case": "HW_TEXT_VI",
+      "status": "display_flushed",
+      "request_id": "hw-63068d5cc03940308a236cb7ce4bb7a1",
+      "rtt_ms": 78.6,
+      "physical_panel_observed": false
+    },
+    {
+      "case": "HW_TEXT_128_BYTES",
+      "status": "display_flushed",
+      "rtt_ms": 1478.47,
+      "physical_panel_observed": false
+    },
+    {
+      "case": "HW_REJECT_129_BYTES_AT_BACKEND",
+      "http_status": 400,
+      "error": "INVALID_TEXT",
+      "firmware_validator_exercised": false
+    },
+    {
+      "case": "HW_DUPLICATE_AT_BACKEND",
+      "status": "display_flushed",
+      "firmware_cache_exercised": false
+    },
+    {
+      "case": "HW_CONFLICT_AT_BACKEND",
+      "http_status": 409,
+      "error": "ID_CONFLICT"
+    },
+    {
+      "case": "HW_100_DISPLAY_COMMANDS",
+      "flushed": 100,
+      "timeout": 0,
+      "p50_ms": 56.15,
+      "p95_ms": 61.15,
+      "max_ms": 158.47,
+      "measurement": "HTTP submission to terminal status observed by 20ms polling",
+      "physical_panel_observed": false
+    }
+  ],
+  "physical_lcd_confirmation": {
+    "device": "kit-f85b1b929050",
+    "request_id": "panel-67bc978d352c4c05a37280b43e0c78c5",
+    "text": "HOÀN TẤT 100/100\nXin chào Việt Nam",
+    "status": "display_flushed",
+    "physical_panel_observed": true,
+    "observed_by": "nguoi dung xac nhan trong chat",
+    "vietnamese_diacritics_readable": true
+  },
+  "paired_reboot": {
+    "case": "reboot-paired",
+    "device": "kit-f85b1b929050",
+    "paired": true,
+    "online": true,
+    "ip": "192.168.16.38",
+    "observed_after_seconds": 0.0,
+    "simulated": false
+  },
+  "server_stopped": {
+    "backend_pid_stopped": 95887,
+    "only_session_server_stopped": true,
+    "kit_lan_reachable_while_server_stopped": true,
+    "kit_http_status": 404,
+    "time_utc": 1794481672.602389,
+    "simulated": false
+  },
+  "server_restart": {
+    "case": "backend-restart",
+    "device": "kit-f85b1b929050",
+    "paired": true,
+    "online": true,
+    "ip": "192.168.16.38",
+    "observed_after_seconds": 0.0,
+    "simulated": false
+  },
+  "memory": {
+    "case": "AP_STA_WS_MEMORY",
+    "display_commands_128_bytes": 5,
+    "samples": [
+      {
+        "wifi": "LAN_READY",
+        "server": "ONLINE",
+        "free_internal": 203083,
+        "min_internal": 198355,
+        "largest_internal": 108544,
+        "free_psram": 8372880,
+        "stack_free": 4104,
+        "dropped_events": 0
+      },
+      {
+        "wifi": "LAN_READY",
+        "server": "ONLINE",
+        "free_internal": 199283,
+        "min_internal": 183607,
+        "largest_internal": 104448,
+        "free_psram": 8372880,
+        "stack_free": 4104,
+        "dropped_events": 0
+      },
+      {
+        "wifi": "LAN_READY",
+        "server": "ONLINE",
+        "free_internal": 202435,
+        "min_internal": 183607,
+        "largest_internal": 106496,
+        "free_psram": 8372880,
+        "stack_free": 4104,
+        "dropped_events": 0
+      },
+      {
+        "wifi": "LAN_READY",
+        "server": "ONLINE",
+        "free_internal": 202255,
+        "min_internal": 183607,
+        "largest_internal": 102400,
+        "free_psram": 8372880,
+        "stack_free": 4104,
+        "dropped_events": 0
+      },
+      {
+        "wifi": "LAN_READY",
+        "server": "ONLINE",
+        "free_internal": 198907,
+        "min_internal": 183607,
+        "largest_internal": 102400,
+        "free_psram": 8372880,
+        "stack_free": 4104,
+        "dropped_events": 0
+      },
+      {
+        "wifi": "LAN_READY",
+        "server": "ONLINE",
+        "free_internal": 198531,
+        "min_internal": 183607,
+        "largest_internal": 102400,
+        "free_psram": 8372880,
+        "stack_free": 4104,
+        "dropped_events": 0
+      }
+    ],
+    "min_internal_observed": 183607,
+    "largest_internal_min_sampled": 102400,
+    "max_dropped_events": 0,
+    "portal_accessible_via_STA": true,
+    "physical_panel_observed_for_each_load_text": false
+  },
+  "wifi_trial_rollback": {
+    "case": "ABSENT_WIFI_TRIAL_ROLLBACK",
+    "http_status": 202,
+    "observed_offline": true,
+    "restored_online": true,
+    "paired": true,
+    "ip": "192.168.16.38",
+    "recovery_seconds": 62.45,
+    "transitions": [
+      {
+        "elapsed_s": 0.01,
+        "online": true
+      },
+      {
+        "elapsed_s": 1.03,
+        "online": false
+      },
+      {
+        "elapsed_s": 62.45,
+        "online": true
+      }
+    ],
+    "real_credentials_read_or_printed": false,
+    "simulated": false
+  },
+  "host_checks": {
+    "core_cases_pass": 9,
+    "backend_cases_pass": 15,
+    "web_build_pass": true,
+    "firmware_build_pass": true
+  },
+  "source_sha256": {
+    "firmware/kit-console/main/app.cpp": "ecb9a0e8d972e68b01ed691891f73dcc999aa1b18c1029f2160cf5037594148f",
+    "firmware/kit-console/main/display.cpp": "be3c406848ace66fa235a740e162b8f9b85e1d8dab37fd8974ecbf4ab52ee2f3",
+    "firmware/kit-console/main/dns.cpp": "5a361a47383df30d05a3190705fb24b07fb8a8656b4e213e3a20463516847865",
+    "firmware/kit-console/main/portal.html": "9b06fd411e0f98f9b6ee953e2aaebac6f9e6f89f67f6f8de52740282d3ac3cac",
+    "firmware/kit-console/main/kit_font_vi.c": "7ea34ff0a7069726ad273f1b0014532ecfb42d1f82d07afa6b099f9b3836787a",
+    "firmware/kit-console/core/config.hpp": "cff72544a8d1c99ecdebaad46469fa3e2ee7a9838ebbe025f044ad804f67e8b9",
+    "firmware/kit-console/core/frame.hpp": "4e66bbdbac14bc46da83cafc6c4e1161528f9341807ed3206fd916d7446de4bd",
+    "firmware/kit-console/core/state.hpp": "a337b1551c475bcdf2d61b348ffc084c15bd5c84031f1fca3e1abc27eec7a202",
+    "firmware/kit-console/sdkconfig.defaults": "5bee1e5858d8774a7909cb186453c348a39b84c80f9d35eca65cca9d0f31d7c5"
+  },
+  "not_tested": [
+    "flash restore",
+    "power loss during NVS commit",
+    "all WebSocket protocol fragmentation cases",
+    "wrong real Wi-Fi password",
+    "physical router/WAN shutdown",
+    "absolute end-to-end command deadline",
+    "long-duration soak",
+    "all panel glyphs/orientations/colors",
+    "forced DMA failure",
+    "firmware cache via direct duplicate WS injection"
+  ],
+  "final_state": {
+    "device": "kit-f85b1b929050",
+    "paired": true,
+    "online": true,
+    "firmware": "0.1.0",
+    "ip": "192.168.16.38",
+    "last_seen_backend_ms": 1794482181280,
+    "server_kept_running": true
+  }
+}
