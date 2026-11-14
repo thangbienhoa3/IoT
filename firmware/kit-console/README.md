@@ -43,3 +43,21 @@ Phiên 12/11/2026 đã sao lưu hai dump toàn flash 16 MiB trùng byte/hash, gi
 Trước các lần nạp tiếp theo vẫn phải đối chiếu đúng bo, trạng thái backup, layout/security và vùng ghi. Không full erase hay ghi bootloader/partition/NVS theo lệnh flash mặc định. Backup gốc chưa được thử restore; bản sao ngoài repository hiện nằm cùng ổ vật lý.
 
 Build/host test không thay thế bằng chứng thiết bị thật. Các chức năng đã thử trên bo và phần chưa kiểm chứng như mất điện khi ghi NVS, mọi glyph/panel hoặc tải lâu dài được tách rõ trong báo cáo phần cứng; [báo cáo host](../../docs/tests/kit-console.md) giữ bằng chứng phần mềm trước khi nạp.
+
+
+### Hotspot và mật khẩu
+
+Hotspot giữ mở đến khi reboot, không tự đóng sau khi kit nhận IP router. Mật khẩu được tạo riêng một lần và lưu NVS. Trong portal `http://192.168.4.1`, có thể lưu mật khẩu mới (8–63 ký tự ASCII); mật khẩu chỉ áp dụng sau lần khởi động tiếp theo do người dùng thực hiện. Phiên hiện tại giữ mật khẩu cũ, không tự reboot. LCD hiển thị mật khẩu hiện hành khi mở portal bằng BOOT.
+
+Không stop toàn Wi-Fi khi thay cấu hình STA; tuy nhiên APSTA dùng chung radio nên thay kênh router/quét mạng vẫn cần kiểm thử trên bo. Không bảo đảm macOS không tự đổi mạng. Xem [báo cáo debug](../../docs/tests/debug-hotspot-macbook-2026-11-14.md) cho trạng thái nghiệm thu và giới hạn.
+
+
+### Phục hồi đăng ký/token
+
+Lưu Wi-Fi hoặc đổi địa chỉ server giữ nguyên token. Portal không còn ô ghép nối lại gắn với nút lưu mạng; firmware bỏ qua trường `reset_auth` từ trang cũ. Khi chuyển sang một server khác thật sự, kiểm tra đích trước khi dùng token hiện có; dùng quy trình đăng ký lại có chủ đích.
+
+- **Thử lại bằng token hiện có:** không thay token, không đổi Wi-Fi, không cần reboot.
+- **Đăng ký lại sau khi thu hồi trên server:** thu hồi đúng kit trên web quản lý trước, rồi xác nhận nút này trong portal. Chỉ thay token khi backend trả HTTP 200 và token hợp lệ; lỗi giữ nguyên token cũ. Sau thành công nhập mã ghép nối mới.
+- `ALREADY_REGISTERED`: server vẫn giữ đăng ký; không tự ghi đè. `AUTH_REJECTED`: token bị từ chối; kiểm tra server và chọn đúng thao tác trên. Lỗi mạng/server tạm thời được hiển thị riêng.
+
+Kiểm tra portal không cần bo: `node firmware/kit-console/test/portal_test.mjs`. Core: `bash scripts/kit-console.sh test-core`. Tích hợp backend cần MariaDB tạm: `bash scripts/test-kit-mariadb.sh`; không dùng database thật để chạy test.

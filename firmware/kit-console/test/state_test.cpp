@@ -1,4 +1,5 @@
 #include "config.hpp"
+#include "auth.hpp"
 #include "frame.hpp"
 #include "state.hpp"
 #include <cassert>
@@ -39,6 +40,22 @@ int main() {
     assert(!kit::valid_text(std::string("a\0b", 3)));
     assert(!kit::valid_text("\xed\xa0\x80"));
     std::cout << "FW06 UTF-8 Vietnamese accepted; 129 bytes/NUL/surrogate rejected\n";
+    kit::WifiMachine portal;
+    portal.start(0, true);
+    assert(portal.got_ip(portal.generation, 100));
+    portal.tick(3600000);
+    assert(portal.portal);
+    portal.start(3600001, true);
+    assert(portal.portal);
+    std::cout << "FW10 portal stays open after GOT_IP, 1h and configuration restart\n";
+    assert(kit::registration_error(409, "ALREADY_REGISTERED") == "ALREADY_REGISTERED");
+    assert(kit::registration_error(400, "DEVICE_DISABLED") == "DEVICE_DISABLED");
+    assert(kit::registration_error(503, "STORAGE_UNAVAILABLE") == "REGISTER_SERVER_UNAVAILABLE");
+    assert(kit::registration_error(0, "") == "REGISTER_NETWORK_ERROR");
+    assert(kit::registration_error(200, "") == "REGISTER_INVALID_RESPONSE");
+    assert(kit::registration_error(403, "") == "REGISTER_FORBIDDEN");
+    assert(kit::registration_error(404, "") == "REGISTER_HTTP_404");
+    std::cout << "FW11 distinct registration failures: conflict/disabled/server/network/invalid/forbidden/http\n";
     kit::CommandCache cache;
     cache.put("r1", "text", "received");
     cache.put("r1", "text", "display_flushed");

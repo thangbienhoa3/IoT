@@ -277,3 +277,10 @@ Người dùng yêu cầu làm trang quản trị local trước, dự kiến ch
 - Bash/PHP syntax đạt; HTTP local trả 200, Host lạ và `/setup/` trả 403. Hướng dẫn khởi động lại tại [README server](../../tools/kit-console/README.md#quản-lý-mariadb-bằng-phpmyadmin-local). Chưa cài tự chạy khi đăng nhập, chưa kiểm tra import/restore hoặc bo/LCD thật. Không thay pinout màn hình/loa, firmware hoặc NVS.
 
 Bước tiếp theo: dùng local để xem cấu trúc/dữ liệu; khi chuyển Mắt Bão cần xác minh database/quyền/WebSocket và cấu hình public theo mục 13. Không mang root mật khẩu trống/cấu hình development server lên hosting.
+
+
+## 17. Sửa portal và đăng ký/token — 14/11/2026
+
+Đã triển khai giữ hotspot đến reboot, mật khẩu AP bền vững và đổi ở boot sau (không tự ngắt phiên), giữ token khi lưu mạng/đổi IP, tách retry token và recover đăng ký. Chi tiết quyết định, nguyên nhân ứng viên và giới hạn ở [báo cáo debug](../tests/debug-hotspot-macbook-2026-11-14.md), mục 8–9. Giữ pinout LCD/loa, database thật và dữ liệu ghép nối; không commit/push.
+
+Core 11 nhóm và kiểm tra portal JavaScript đạt; build firmware/web đạt. Test MariaDB mới bị chặn bind Unix socket; chưa nghiệm thu bo sau sửa auth. Bước tiếp: chạy test tích hợp ở môi trường cho phép socket, sao lưu/nạp riêng app và kiểm tra đổi mạng/IP không mất token, thu hồi và phục hồi có xác nhận. Không tự ghi đè đăng ký bằng ID; chưa có HTTPS/WSS/cloud.
