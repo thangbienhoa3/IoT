@@ -1,4 +1,5 @@
 #include "board.hpp"
+#include "auth.hpp"
 #include "cJSON.h"
 #include "config.hpp"
 #include "driver/gpio.h"
@@ -41,7 +42,7 @@ struct Event {
     char data[1025];
     uint64_t received;
 };
-enum { associated = 1, got_ip, lost_ip, configure, scan, ws_data, ws_down, ws_connected };
+enum { associated = 1, got_ip, lost_ip, configure, scan, retry_auth, recover_auth, ws_data, ws_down, ws_connected };
 ESP_EVENT_DEFINE_BASE(KIT_BARRIER);
 SemaphoreHandle_t barrier_done;
 std::atomic<unsigned> dropped_events{0};
@@ -51,7 +52,6 @@ std::atomic<bool> portal_open{false};
 kit::WifiMachine wifi;
 kit::CommandCache cache;
 Config saved, candidate;
-bool reset_auth = false;
 bool trial = false, ap_on = false, scan_pending = false, paired = false, rejected = false;
 std::mutex snapshot_mutex;
 std::string snapshot = "{}", networks = "[]", last_error, ip, device_id, token, portal_token,
@@ -164,7 +164,10 @@ void wifi_event(void *, esp_event_base_t base, int32_t id, void *data) {
     }
 }
 void station_barrier() {
-    ESP_ERROR_CHECK(esp_wifi_stop());
+    // Disconnect only STA: stopping Wi-Fi would also disconnect portal clients.
+    auto err = esp_wifi_disconnect();
+    if (err != ESP_OK && err != ESP_ERR_WIFI_NOT_CONNECT)
+        ESP_ERROR_CHECK(err);
     ESP_ERROR_CHECK(esp_event_post(KIT_BARRIER, 0, nullptr, 0, portMAX_DELAY));
     if (xSemaphoreTake(barrier_done, pdMS_TO_TICKS(5000)) != pdTRUE)
         abort();
@@ -256,6 +259,48 @@ esp_err_t provision_handler(httpd_req_t *req) {
         return respond(req, "{\"error\":\"BUSY\"}", "503 Service Unavailable");
     return respond(req, "{\"attempt_id\":\"queued\"}", "202 Accepted");
 }
+// Save for the next boot: changing AP credentials now would evict the browser.
+esp_err_t hotspot_password_handler(httpd_req_t *req) {
+    if (!portal_auth(req))
+        return respond(req, "{\"error\":\"PORTAL_REQUIRED\"}", "403 Forbidden");
+    if (req->content_len <= 0 || req->content_len > 256)
+        return respond(req, "{\"error\":\"INVALID_LENGTH\"}", "400 Bad Request");
+    char body[257] = {};
+    int used = 0;
+    while (used < req->content_len) {
+        int n = httpd_req_recv(req, body + used, req->content_len - used);
+        if (n <= 0) return ESP_FAIL;
+        used += n;
+    }
+    auto root = cJSON_ParseWithLength(body, used);
+    auto password = field(root, "password");
+    cJSON_Delete(root);
+    bool valid = password.size() >= 8 && password.size() <= 63;
+    for (unsigned char c : password) valid = valid && c >= 32 && c <= 126;
+    if (!valid || strstr(body, "\\u0000"))
+        return respond(req, "{\"error\":\"INVALID_PASSWORD\"}", "400 Bad Request");
+    nvs_handle_t h;
+    auto err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_str(h, "ap_password", password.c_str());
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+    }
+    if (err != ESP_OK)
+        return respond(req, "{\"error\":\"STORAGE_FAILED\"}", "500 Internal Server Error");
+    return respond(req, "{\"status\":\"saved_for_next_boot\"}");
+}
+esp_err_t auth_action(httpd_req_t *req, int kind) {
+    if (!portal_auth(req))
+        return respond(req, "{\"error\":\"PORTAL_REQUIRED\"}", "403 Forbidden");
+    Event e = {};
+    e.kind = kind;
+    if (xQueueSend(events, &e, 0) != pdTRUE)
+        return respond(req, "{\"error\":\"BUSY\"}", "503 Service Unavailable");
+    return respond(req, "{\"status\":\"queued\"}", "202 Accepted");
+}
+esp_err_t retry_auth_handler(httpd_req_t *req) { return auth_action(req, retry_auth); }
+esp_err_t recover_auth_handler(httpd_req_t *req) { return auth_action(req, recover_auth); }
 extern const char portal_html[] asm("_binary_portal_html_start");
 esp_err_t page_handler(httpd_req_t *req) {
     if (!portal_open.load()) {
@@ -272,12 +317,16 @@ esp_err_t page_handler(httpd_req_t *req) {
 void http_start() {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 6144;
+    cfg.max_uri_handlers = 10;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     httpd_handle_t handle;
     ESP_ERROR_CHECK(httpd_start(&handle, &cfg));
     httpd_uri_t handlers[] = {{"/api/v1/status", HTTP_GET, status_handler, nullptr},
                               {"/api/v1/wifi/scan", HTTP_GET, scan_handler, nullptr},
                               {"/api/v1/provision", HTTP_POST, provision_handler, nullptr},
+                              {"/api/v1/hotspot/password", HTTP_POST, hotspot_password_handler, nullptr},
+                              {"/api/v1/auth/retry", HTTP_POST, retry_auth_handler, nullptr},
+                              {"/api/v1/auth/recover", HTTP_POST, recover_auth_handler, nullptr},
                               {"/*", HTTP_GET, page_handler, nullptr}};
     for (auto &h : handlers)
         ESP_ERROR_CHECK(httpd_register_uri_handler(handle, &h));
@@ -315,6 +364,7 @@ void ws_event(void *context, esp_event_base_t, int32_t id, void *value) {
     }
 }
 bool register_device() {
+    last_error = "REGISTER_NETWORK_ERROR";
     auto payload = cJSON_CreateObject();
     cJSON_AddStringToObject(payload, "device_id", device_id.c_str());
     auto body = json_string(payload);
@@ -323,22 +373,27 @@ bool register_device() {
     cfg.url = url.c_str();
     cfg.timeout_ms = 5000;
     auto h = esp_http_client_init(&cfg);
-    if (!h)
-        return false;
+    if (!h) { last_error = "REGISTER_INIT_FAILED"; return false; }
     esp_http_client_set_method(h, HTTP_METHOD_POST);
     esp_http_client_set_header(h, "Content-Type", "application/json");
     esp_http_client_set_post_field(h, body.c_str(), body.size());
     bool ok = false;
     if (esp_http_client_open(h, body.size()) == ESP_OK &&
         esp_http_client_write(h, body.c_str(), body.size()) == static_cast<int>(body.size())) {
-        esp_http_client_fetch_headers(h);
-        char response[1024] = {};
-        int length = esp_http_client_read_response(h, response, sizeof(response) - 1);
-        if (esp_http_client_get_status_code(h) == 200 && length > 0) {
-            auto root = cJSON_ParseWithLength(response, length);
+        if (esp_http_client_fetch_headers(h) >= 0) {
+            char response[1024] = {};
+            int length = esp_http_client_read_response(h, response, sizeof(response) - 1);
+            int status = esp_http_client_get_status_code(h);
+            auto root = length > 0 ? cJSON_ParseWithLength(response, length) : nullptr;
+            last_error = kit::registration_error(status, field(root, "error"));
             auto issued = field(root, "token");
-            if (issued.size() == 64) {
+            bool valid = issued.size() == 64;
+            for (unsigned char c : issued)
+                valid = valid && ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'));
+            if (status == 200 && valid) {
+                // Preserve the old token on every failed recovery attempt.
                 set_token(issued);
+                last_error.clear();
                 ok = true;
             }
             cJSON_Delete(root);
@@ -349,7 +404,11 @@ bool register_device() {
 }
 void start_server() {
     if (token.empty() && !register_device()) {
-        last_error = "REGISTER_FAILED";
+        const bool permanent = last_error == "ALREADY_REGISTERED" ||
+            last_error == "DEVICE_DISABLED" || last_error == "REGISTRY_FULL" ||
+            last_error == "REGISTER_FORBIDDEN";
+        rejected = permanent;
+        server_state = permanent ? "REGISTRATION_BLOCKED" : "RETRY_WAIT";
         return;
     }
     std::string url = std::string(saved.server);
@@ -462,8 +521,7 @@ void process(const Event &e) {
         if (wifi.got_ip(e.generation, now_ms())) {
             ip = e.data;
             if (trial) {
-                if (reset_auth || strcmp(saved.server, candidate.server) != 0)
-                    set_token("");
+                // Network/address changes must preserve the device credential.
                 set_config(candidate);
                 trial = false;
                 rejected = false;
@@ -486,9 +544,8 @@ void process(const Event &e) {
         auto root = cJSON_Parse(e.data);
         auto ssid = field(root, "ssid"), password = field(root, "password"),
              server = field(root, "server");
-        reset_auth = cJSON_IsTrue(cJSON_GetObjectItem(root, "reset_auth"));
         cJSON_Delete(root);
-        // Stop/start STA establishes an event-loop barrier before advancing the
+        // Disconnect STA and establish an event-loop barrier before advancing the
         // attempt generation.
         stop_server();
         station_barrier();
@@ -500,11 +557,27 @@ void process(const Event &e) {
         wifi.start(now_ms(), true);
         wifi_generation.store(wifi.generation);
         wifi.portal = true;
-        ESP_ERROR_CHECK(esp_wifi_start());
         connect_station(candidate);
         last_error.clear();
         break;
     }
+    case retry_auth:
+    case recover_auth:
+        if (wifi.state != kit::WifiState::lan_ready) {
+            last_error = "NETWORK_REQUIRED";
+            break;
+        }
+        stop_server();
+        if (e.kind == recover_auth && !register_device()) {
+            rejected = true;
+            server_state = "RECOVERY_BLOCKED";
+            break;
+        }
+        rejected = false;
+        server_retry = 0;
+        server_state = "CONNECTING";
+        last_error.clear();
+        break;
     case scan:
         scan_pending = true;
         break;
@@ -556,7 +629,23 @@ extern "C" void app_main() {
     device_id = id;
     boot_id = random_hex(16);
     portal_token = random_hex(24);
-    ap_password = random_hex(8);
+    {
+        nvs_handle_t h;
+        ESP_ERROR_CHECK(nvs_open(NS, NVS_READWRITE, &h));
+        char password[64] = {};
+        size_t size = sizeof(password);
+        auto err = nvs_get_str(h, "ap_password", password, &size);
+        if (err == ESP_ERR_NVS_NOT_FOUND) {
+            ap_password = random_hex(8);
+            ESP_ERROR_CHECK(nvs_set_str(h, "ap_password", ap_password.c_str()));
+            ESP_ERROR_CHECK(nvs_commit(h));
+        } else {
+            ESP_ERROR_CHECK(err);
+            ap_password = password;
+            if (ap_password.size() < 8 || ap_password.size() > 63) abort();
+        }
+        nvs_close(h);
+    }
     load();
     ESP_ERROR_CHECK(display_init() ? ESP_OK : ESP_FAIL);
     gpio_set_direction(static_cast<gpio_num_t>(board::boot), GPIO_MODE_INPUT);
@@ -598,7 +687,6 @@ extern "C" void app_main() {
             wifi.start(now, saved.ssid[0]);
             wifi_generation.store(wifi.generation);
             wifi.portal = true;
-            ESP_ERROR_CHECK(esp_wifi_start());
             if (saved.ssid[0])
                 connect_station(saved);
         }

@@ -844,3 +844,62 @@ test("DOOR03 disabled device cannot authenticate, pair or receive a new command"
     await f.close();
   }
 });
+
+test("AUTH01 duplicate registration preserves token; revoke then re-enroll restores paired connection", async () => {
+  const f = await fixture();
+  try {
+    const first = await f.enroll("auth-recovery-kit");
+    const duplicate = await f.app.inject({
+      method: "POST",
+      url: "/api/v1/register",
+      payload: { device_id: first.device_id },
+    });
+    assert.equal(duplicate.statusCode, 409);
+    assert.equal(duplicate.json().error, "ALREADY_REGISTERED");
+    await f.service.authenticate(first.device_id, first.token);
+    const old = await f.connect(first);
+    assert.equal(
+      (
+        await f.admin("pair", {
+          device_id: first.device_id,
+          code: old.welcome.code,
+        })
+      ).statusCode,
+      200,
+    );
+    assert.equal(
+      (await f.admin(`devices/${first.device_id}/reset`, {})).statusCode,
+      200,
+    );
+    await assert.rejects(
+      f.service.authenticate(first.device_id, first.token),
+      /UNAUTHORIZED/,
+    );
+    const second = await f.enroll(first.device_id);
+    assert.notEqual(second.token, first.token);
+    await assert.rejects(
+      f.service.authenticate(first.device_id, first.token),
+      /UNAUTHORIZED/,
+    );
+    const next = await f.connect(second, "boot-recovery");
+    assert.equal(next.welcome.paired, false);
+    assert.equal(
+      (
+        await f.admin("pair", {
+          device_id: second.device_id,
+          code: next.welcome.code,
+        })
+      ).statusCode,
+      200,
+    );
+    await f.service.authenticate(second.device_id, second.token);
+    evidence(
+      "AUTH01",
+      "duplicate then explicit revoke/re-enroll/pair",
+      "409 preserves credential, old revoked, new accepted",
+      { duplicate: duplicate.statusCode, recovered: true },
+    );
+  } finally {
+    await f.close();
+  }
+});

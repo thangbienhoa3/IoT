@@ -16,7 +16,7 @@ struct WifiMachine {
         ++generation;
         failures = 0;
         outage_started = now;
-        portal = !has_config;
+        portal = portal || !has_config;
         state = has_config ? WifiState::connecting : WifiState::provisioning;
         deadline = now + 60000;
     }
@@ -45,8 +45,7 @@ struct WifiMachine {
     // Returns true exactly when the adapter must issue a new connect call.
     bool tick(uint64_t now) {
         if (state == WifiState::lan_ready) {
-            if (now >= deadline)
-                portal = false;
+            // Portal stays open until reboot; router state must not evict its users.
             return false;
         }
         if (now - outage_started >= 60000)

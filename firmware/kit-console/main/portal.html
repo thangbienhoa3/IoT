@@ -74,11 +74,45 @@
           id="server"
           placeholder="http://192.168.1.10:8080"
           required /></label
-      ><label
-        ><input id="reset_auth" type="checkbox" style="width: auto" /> Ghép nối
-        lại (sau khi xóa đăng ký cũ trên web quản lý)</label
-      ><button>Kết nối</button>
+      ><button>Lưu mạng và kết nối (giữ ghép nối)</button>
     </form>
+    <p>Hotspot được giữ mở đến khi khởi động lại kit.</p>
+    <form id="hotspot">
+      <label
+        >Mật khẩu hotspot mới (8–63 ký tự ASCII)<input
+          id="ap_new"
+          type="password"
+          minlength="8"
+          maxlength="63"
+          required
+          autocomplete="new-password"
+      /></label>
+      <label
+        >Nhập lại mật khẩu<input
+          id="ap_confirm"
+          type="password"
+          required
+          autocomplete="new-password"
+      /></label>
+      <p>
+        Chỉ áp dụng ở lần khởi động tiếp theo. Kết nối hiện tại được giữ nguyên.
+        Kit không tự khởi động lại.
+      </p>
+      <button>Lưu mật khẩu cho lần khởi động tiếp theo</button>
+      <p id="ap_result" role="status"></p>
+    </form>
+    <h2>Khôi phục kết nối server</h2>
+    <p>
+      Đổi Wi-Fi/IP server giữ nguyên token. Nếu token bị từ chối, kiểm tra đúng
+      server rồi thử lại. Chỉ đăng ký lại sau khi đã thu hồi đăng ký cũ trên web
+      quản lý.
+    </p>
+    <button id="auth_retry" type="button">Thử lại bằng token hiện có</button>
+    <button id="auth_recover" type="button">
+      Đăng ký lại sau khi thu hồi trên server
+    </button>
+    <p id="auth_result" role="status"></p>
+    <p id="auth_hint" role="status"></p>
     <pre id="status" role="status">Đang đọc trạng thái...</pre>
   </main>
   <script>
@@ -115,7 +149,6 @@
           ssid: $("ssid").value,
           password: $("password").value,
           server: $("server").value,
-          reset_auth: $("reset_auth").checked,
         });
         $("password").value = "";
         $("status").textContent = "Đang thử cấu hình #" + r.attempt_id;
@@ -123,10 +156,65 @@
         $("status").textContent = e.message;
       }
     };
+    $("hotspot").onsubmit = async (e) => {
+      e.preventDefault();
+      if ($("ap_new").value !== $("ap_confirm").value) {
+        $("ap_result").textContent = "Hai mật khẩu không khớp.";
+        return;
+      }
+      try {
+        await api("hotspot/password", { password: $("ap_new").value });
+        $("ap_new").value = $("ap_confirm").value = "";
+        $("ap_result").textContent =
+          "Đã lưu. Sau khi tự khởi động lại kit, hãy kết nối bằng mật khẩu mới. Phiên hiện tại vẫn dùng mật khẩu cũ.";
+      } catch (e) {
+        $("ap_result").textContent = e.message;
+      }
+    };
+    $("auth_retry").onclick = async () => {
+      try {
+        await api("auth/retry", {});
+        $("auth_result").textContent =
+          "Đã yêu cầu thử lại, xem trạng thái bên dưới.";
+      } catch (e) {
+        $("auth_result").textContent = e.message;
+      }
+    };
+    $("auth_recover").onclick = async () => {
+      if (
+        !confirm(
+          "Bạn đã thu hồi đăng ký cũ trên đúng server? Nếu thành công, kit sẽ nhận token mới và cần ghép nối lại. Hotspot không bị tắt.",
+        )
+      )
+        return;
+      try {
+        await api("auth/recover", {});
+        $("auth_result").textContent =
+          "Đã yêu cầu đăng ký lại. Token hiện có chỉ thay khi server cấp token mới.";
+      } catch (e) {
+        $("auth_result").textContent = e.message;
+      }
+    };
+    const hints = {
+      AUTH_REJECTED:
+        "Server từ chối token. Kiểm tra địa chỉ server rồi thử lại token hiện có. Nếu đã thu hồi đăng ký, dùng nút đăng ký lại.",
+      ALREADY_REGISTERED:
+        "ID kit đã đăng ký. Server giữ nguyên đăng ký cũ. Kiểm tra đúng server; nếu mất token, thu hồi đăng ký trên web quản lý rồi đăng ký lại.",
+      REGISTER_NETWORK_ERROR:
+        "Không nhận được phản hồi đăng ký. Kiểm tra IP server, cổng 8080 và đường Wi-Fi tới LAN.",
+      REGISTER_SERVER_UNAVAILABLE:
+        "Backend/database tạm thời không sẵn sàng. Kit sẽ thử lại.",
+      DEVICE_DISABLED:
+        "Thiết bị bị vô hiệu hóa. Quản trị viên cần kiểm tra quyền trên server.",
+      NETWORK_REQUIRED: "Kit cần kết nối router và có IP trước khi thử server.",
+      REGISTER_INVALID_RESPONSE:
+        "Server trả phản hồi đăng ký không hợp lệ. Kiểm tra đúng địa chỉ/backend.",
+    };
     async function poll() {
       try {
         const s = await api("status");
         $("status").textContent = JSON.stringify(s, null, 2);
+        $("auth_hint").textContent = hints[s.error] || s.error || "";
         const selected = $("networks").value;
         $("networks").replaceChildren(
           new Option("Chọn mạng hoặc nhập SSID", ""),
