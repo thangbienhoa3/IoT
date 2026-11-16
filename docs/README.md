@@ -9,6 +9,7 @@
 | Hiểu mục tiêu, kiến trúc | [Tổng quan](explanation/tong-quan.md), [nhận diện và truy cập](explanation/nhan-dien-va-truy-cap.md), [kết nối và vận hành](explanation/ket-noi-va-van-hanh.md) |
 | Tra yêu cầu và hợp đồng hiện hành | [Đặc tả dự án](reference/dac-ta.md), [database MariaDB](reference/database.md), [giao thức Kit Console v1](reference/kit-console-protocol.md) |
 | Chạy, chuyển dữ liệu, kiểm thử | [Hướng dẫn theo tác vụ](how-to/README.md) |
+| Build CMake/Ninja và CI/CD | [Hướng dẫn](how-to/build-va-ci.md), [kế hoạch và tiến độ](plans/ke-hoach-cmake-ninja-ci-cd.md) |
 | Tiếp tục triển khai server riêng | [Kế hoạch và tiến độ](plans/ke-hoach-ket-noi-server-rieng.md); đọc mục tiến độ cuối trước khi làm |
 | Xem bằng chứng đã chạy | [Báo cáo kiểm thử](tests/README.md), [nghiên cứu và benchmark](benchmarks/README.md) |
 | Tra phương án hoặc bản bàn giao cũ | [Tài liệu lịch sử](archive/README.md) |

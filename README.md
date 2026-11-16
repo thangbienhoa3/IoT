@@ -10,6 +10,8 @@ Repository đã có schema project và web server dùng MariaDB; chỉ duy trì 
 
 ## Tài liệu
 
+[Build CMake/Ninja và CI](docs/how-to/build-va-ci.md), [kế hoạch CI/CD](docs/plans/ke-hoach-cmake-ninja-ci-cd.md): môi trường ESP-IDF 5.4.3, kiểm tra phần mềm và artifact; CD/phát hành là đề xuất, chưa tự nạp firmware.
+
 [Mục lục và quy ước tài liệu](docs/README.md) phân nhóm tài liệu hiện hành, hướng dẫn, bằng chứng và lịch sử; quy định nội dung đưa vào Git.
 
 - [Tổng quan và kiến trúc](docs/explanation/tong-quan.md): mục tiêu, thành phần và cách triển khai.

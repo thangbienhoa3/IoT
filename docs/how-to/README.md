@@ -4,6 +4,7 @@ Các lệnh vận hành được duy trì tại README của component để tr�
 
 | Tác vụ | Hướng dẫn chính |
 | --- | --- |
+| Build CMake/Ninja, chạy CI và lấy artifact | [Build và CI](build-va-ci.md) |
 | Chạy Kit Console local với MariaDB | [Chạy local](../../tools/kit-console/README.md#chạy-local) |
 | Mở trang quản trị MariaDB local | [phpMyAdmin local](../../tools/kit-console/README.md#quản-lý-mariadb-bằng-phpmyadmin-local) |
 | Cấu hình database có sẵn/hosting | [Database có sẵn/hosting](../../tools/kit-console/README.md#database-có-sẵnhosting) |

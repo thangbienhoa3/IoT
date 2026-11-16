@@ -284,3 +284,13 @@ Bước tiếp theo: dùng local để xem cấu trúc/dữ liệu; khi chuyển
 Đã triển khai giữ hotspot đến reboot, mật khẩu AP bền vững và đổi ở boot sau (không tự ngắt phiên), giữ token khi lưu mạng/đổi IP, tách retry token và recover đăng ký. Chi tiết quyết định, nguyên nhân ứng viên và giới hạn ở [báo cáo debug](../tests/debug-hotspot-macbook-2026-11-14.md), mục 8–9. Giữ pinout LCD/loa, database thật và dữ liệu ghép nối; không commit/push.
 
 Core 11 nhóm và kiểm tra portal JavaScript đạt; build firmware/web đạt. Test MariaDB mới bị chặn bind Unix socket; chưa nghiệm thu bo sau sửa auth. Bước tiếp: chạy test tích hợp ở môi trường cho phép socket, sao lưu/nạp riêng app và kiểm tra đổi mạng/IP không mất token, thu hồi và phục hồi có xác nhận. Không tự ghi đè đăng ký bằng ID; chưa có HTTPS/WSS/cloud.
+
+## 18. Chuẩn hóa build và cấu hình CI — 15/11/2026
+
+Người dùng yêu cầu thiết lập CMake/Ninja và luồng CI/CD, bắt đầu ngay; không commit/push/deploy/flash. Giữ ESP-IDF 5.4.3, từng project CMake, pinout LCD/loa và database thật.
+
+- Script nhận SDK ngoài qua `IDF_PATH`/`IDF_TOOLS_PATH`, để IDF chọn Python; build Ninja tường minh, xuất compilation database, kiểm tra artifact và metadata phiên bản/config/dependency hash.
+- Thêm workflow PR/push/thủ công: host/core/portal/web/MariaDB tạm và build hai firmware. Artifact chọn theo allowlist, face-smoke chỉ lưu metadata vì nhúng ảnh mẫu. Chưa push/chạy Actions, chưa cấu hình remote hoặc CD.
+- Local đạt core 11 nhóm, portal, TypeScript/Vite và 29/29 test MariaDB tạm; đã chạy lại được phần test tích hợp từng bị chặn ở mục 17. Hai firmware build/verify đạt; kiểm tra clean output và giới hạn được ghi trong [báo cáo](../tests/cmake-ninja-ci-2026-11-15.md).
+
+Quyết định và bước triển khai tiếp theo ở [kế hoạch CI/CD](ke-hoach-cmake-ninja-ci-cd.md), cách chạy ở [hướng dẫn build](../how-to/build-va-ci.md). Sau review và yêu cầu commit/push mới nghiệm thu runner GitHub, chốt image digest/required checks. CD/secrets/versioning là đề xuất; mọi nạp firmware và thử bo vẫn cần yêu cầu riêng. Các ca phần cứng/auth còn thiếu ở mục 17 vẫn chưa được nghiệm thu.
