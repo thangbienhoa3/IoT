@@ -1,5 +1,7 @@
 # Tổng quan và kiến trúc
 
+[Kế hoạch triển khai chính](../plans/ke-hoach-mqtt-cloud-va-nhan-dien.md) ngày 16/11/2026 chọn Web/HTTPS → Backend → MQTT Broker → ESP32, với nhận diện cục bộ. Phân biệt thiết kế đích bên dưới với bản demo Kit Console hiện đang dùng WebSocket LAN.
+
 ## Mục tiêu
 
 Xây dựng hệ thống cửa thông minh có khả năng nhận diện người đã đăng ký, kiểm tra quyền truy cập, điều khiển khóa và lưu lịch sử. Việc nhận diện và quyết định truy cập dự kiến chạy cục bộ trên ESP32-S3 để không phụ thuộc vào server trong mỗi lần mở cửa.

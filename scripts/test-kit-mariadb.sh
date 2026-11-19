@@ -3,8 +3,12 @@ set -euo pipefail
 umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MDBIN="${MARIADB_BIN:-/opt/homebrew/opt/mariadb@10.6/bin}"
-SESSION="$(mktemp -d /private/tmp/kit-console-maria.XXXXXX)"
-"$MDBIN/../scripts/mariadb-install-db" --no-defaults --datadir="$SESSION/data" --auth-root-authentication-method=normal --skip-test-db > "$SESSION/init.log" 2>&1
+INSTALL_DB="$MDBIN/mariadb-install-db"
+if [[ ! -x "$INSTALL_DB" ]]; then
+  INSTALL_DB="$MDBIN/../scripts/mariadb-install-db"
+fi
+SESSION="$(mktemp -d "${TMPDIR:-/tmp}/kit-console-maria.XXXXXX")"
+"$INSTALL_DB" --no-defaults --datadir="$SESSION/data" --auth-root-authentication-method=normal --skip-test-db > "$SESSION/init.log" 2>&1
 "$MDBIN/mariadbd" --no-defaults --datadir="$SESSION/data" --socket="$SESSION/server.sock" --pid-file="$SESSION/server.pid" --skip-networking --log-error="$SESSION/server.log" --innodb-buffer-pool-size=64M &
 DBPID=$!
 trap '"$MDBIN/mariadb-admin" --no-defaults --socket="$SESSION/server.sock" -u root shutdown >/dev/null 2>&1 || true; wait "$DBPID" || true; echo "Log/data test giữ tại: $SESSION"' EXIT

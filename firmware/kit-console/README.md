@@ -12,7 +12,7 @@ bash scripts/kit-console.sh build
 python3 scripts/verify-kit-console.py
 ```
 
-Script dùng SDK/toolchain tại `.local/face-smoke-session/`, như harness face-smoke. Cần ESP-IDF 5.4.3, Python environment và toolchain ESP32-S3 đã cài. Component Manager tải `esp_websocket_client 1.6.1`, `lvgl 9.2.2`; lockfile có hash. Không có tùy chọn flash, không mở serial.
+Script mặc định dùng SDK/toolchain tại `.local/face-smoke-session/`, hoặc nhận `IDF_PATH`/`IDF_TOOLS_PATH` ngoài repository. Cần ESP-IDF 5.4.3 và toolchain ESP32-S3 đã cài; `export.sh` tự chọn Python environment. Build gọi CMake qua `idf.py -G Ninja`, xuất `compile_commands.json` và tự verify artifact. Component Manager tải `esp_websocket_client 1.6.1`, `lvgl 9.2.2`; lockfile có hash. Không có tùy chọn flash, không mở serial. Xem [hướng dẫn build và CI](../../docs/how-to/build-va-ci.md).
 
 Artifacts, sdkconfig và log ở `.local/kit-console/`; file app là `build/kit_console.bin`. `verification.json` ghi kích thước/hash, `image-info.txt` ghi kiểm tra cấu trúc. `.bin/.elf/.map` nằm ngoài Git. File app không phải ảnh flash gộp để ghi tại offset 0.
 

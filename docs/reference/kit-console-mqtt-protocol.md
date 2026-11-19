@@ -1,0 +1,129 @@
+# Giao thức MQTT v1 cho Kit Console
+
+D2.1 đặc tả lệnh thử LCD `display.set` giữa Backend và Kit. Hai bên kết nối broker bằng MQTT 3.1.1 qua TLS. Kit dùng clean session và đăng ký lại topic khi kết nối lại.
+
+## Kết nối và Client ID
+
+Mỗi Kit và mỗi Backend worker dùng một MQTT Client ID riêng trong cùng deployment và giữ nguyên ID khi kết nối lại. Ví dụ Kit dùng `kit-01` và Backend worker dùng `backend-worker-1`. MQTTX và simulator dùng ID riêng khi thử song song, ví dụ `mqttx-kit-01` và `sim-kit-01`. Nếu hai client dùng cùng ID, broker ngắt kết nối cũ khi chấp nhận kết nối mới.
+
+## Topic và quyền
+
+Thay `{device_id}` bằng mã Kit, ví dụ `kit-01`. Mã là một cấp topic, gồm chữ ASCII, chữ số, dấu gạch ngang hoặc gạch dưới, dài 1–64 ký tự.
+
+| Topic | Backend | Kit tương ứng | QoS | Retain |
+| --- | --- | --- | --- | --- |
+| `door/v1/devices/{device_id}/commands` | Publish | Subscribe | 1 | Tắt |
+| `door/v1/devices/{device_id}/results` | Subscribe | Publish | 1 | Tắt |
+| `door/v1/devices/{device_id}/presence` | Subscribe | Publish | 1 | Bật |
+
+D2.1 chốt ba topic trong bảng cho luồng thử LCD. Các topic `events`, `event-acks` và `telemetry` thuộc các bước sau trong [kế hoạch MQTT/LCD 7 ngày](../plans/ke-hoach-mqtt-cloud-7-ngay.md).
+
+ACL gắn username đã xác thực với topic được cấp. Mỗi tài khoản Kit chỉ có quyền trên topic chính xác của mình theo bảng. Backend được cấp quyền theo các Kit phụ trách và chỉ gửi lệnh cho Kit đã claim. Từ chối các quyền ngoài bảng, kể cả đăng ký wildcard từ tài khoản Kit. Client ID và trường `device_id` trong JSON không cấp quyền.
+
+### ACL 8 rule trên EMQX Serverless (D2.2)
+
+Trong **Access Control → Client Authorization**, cấu hình các rule dưới đây cho deployment dùng cho Kit và Backend. Trong **Client Authentication**, đặt username mỗi Kit bằng `device_id` (ví dụ `kit-01`), cấp mật khẩu riêng cho từng Kit và dành tên `backend` cho Backend. Khi thêm Kit, chỉ cần tạo tài khoản xác thực. `${username}` chiếm trọn một cấp topic và được thay bằng username đã xác thực.
+
+| Thứ tự | Đối tượng | Username | Thao tác | Topic | Quyền |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Username | `backend` | Publish | `door/v1/devices/+/commands` | Allow |
+| 2 | Username | `backend` | Subscribe | `door/v1/devices/+/results` | Allow |
+| 3 | Username | `backend` | Subscribe | `door/v1/devices/+/presence` | Allow |
+| 4 | Username | `backend` | Publish & Subscribe | `#` | Deny |
+| 5 | All Users | | Subscribe | `door/v1/devices/${username}/commands` | Allow |
+| 6 | All Users | | Publish | `door/v1/devices/${username}/results` | Allow |
+| 7 | All Users | | Publish | `door/v1/devices/${username}/presence` | Allow |
+| 8 | All Users | | Publish & Subscribe | `#` | Deny |
+
+EMQX xét rule Username và Client ID trước All Users, rồi dùng rule khớp đầu tiên. Tạo các rule Allow của All Users trước rule Deny cuối. Kiểm tra rule có sẵn theo Username và Client ID trước khi áp dụng. Broker cấp cho Backend quyền trên mọi Kit theo ba topic trong bảng. Backend kiểm tra Kit thuộc phạm vi quản lý và đã claim trước khi gửi lệnh. [Tài liệu mặc định của EMQX Cloud](https://docs.emqx.com/en/cloud/latest/deployments/default_authz.html)
+
+All Users áp dụng cho mọi tài khoản đã xác thực. Tài khoản thử cũng nhận quyền trên topic mang username của nó. Dùng định dạng `device_id` ở trên và thu hồi tài khoản thử khi xong. MQTTX và simulator có thể dùng cùng tài khoản Kit khi thử cùng vai trò, với Client ID riêng cho từng kết nối.
+
+Khi nghiệm thu D2.2, kiểm tra `kit-01` subscribe topic `commands` của mình thành công, bị từ chối khi subscribe topic `commands` của `kit-02` hoặc `door/v1/devices/+/commands`, và bản tin do Kit publish vào `commands` không đến bên nhận. Dùng wildcard có tiền tố vì EMQX Cloud vốn chặn subscribe `#` đứng một mình. Kiểm tra thêm Backend bị từ chối khi subscribe `door/v1/devices/backend/commands` để xác nhận rule 4. Deployment thử đã lưu cấu hình theo username cụ thể để dùng lại tài khoản D1.1. [Báo cáo D2.2](../tests/mqtt-d2-2-2026-11-19.md) ghi các rule đã áp dụng và kết quả suite MQTT 3.1.1 trên EMQX.
+
+## Presence và LWT
+
+Kit tạo `boot_id` mới mỗi lần khởi động và giữ nguyên khi chỉ kết nối lại MQTT. Presence có năm trường bắt buộc gồm `v` (số nguyên 1), `device_id`, `boot_id`, `status` (`online` hoặc `offline`) và `timestamp` (UTC dạng `YYYY-MM-DDTHH:MM:SSZ`, hoặc `null` khi đồng hồ chưa đồng bộ).
+
+Ví dụ Kit báo online sau khi subscribe `commands` thành công:
+
+```json
+{"v":1,"device_id":"kit-01","boot_id":"boot-abc","status":"online","timestamp":"2026-11-19T07:00:00Z"}
+```
+
+Ví dụ LWT đăng ký lúc `CONNECT`, với QoS 1 và retain bật. Broker phát bản tin này khi phát hiện mất kết nối bất thường. Timestamp của LWT luôn là `null` vì payload được tạo trước khi biết thời điểm mất kết nối.
+
+```json
+{"v":1,"device_id":"kit-01","boot_id":"boot-abc","status":"offline","timestamp":null}
+```
+
+Khi chủ động ngắt, Kit gửi `offline` với QoS 1 và retain bật, đợi PUBACK rồi gửi `DISCONNECT`.
+
+Trong D2, Kit phát lại `online` mỗi **15 giây**. Backend tính độ mới theo thời gian đơn điệu kể từ lần nhận `online` trực tiếp gần nhất. Sau **45 giây** không có bản tin trực tiếp, trạng thái chuyển sang `stale` và Backend tạm dừng gửi lệnh. Khi nhận `offline` khớp phiên đang theo dõi, Backend dừng gửi ngay.
+
+Khi Backend kết nối hoặc kết nối lại, bản tin `online` retained được dùng để hiển thị trạng thái lần cuối. Backend chờ bản tin `online` trực tiếp để xác nhận phiên và bắt đầu tính thời hạn 45 giây. Ví dụ, nếu Backend nhận heartbeat trực tiếp lúc 14:00:15 và không nhận thêm, Kit chuyển sang `stale` lúc 14:01:00.
+
+Khi triển khai `telemetry`, có thể chuyển heartbeat sang topic đó với QoS 0 và tắt retain. Khi ấy, `presence` retained dùng cho các lần đổi trạng thái kết nối và Backend tính độ mới từ heartbeat telemetry khớp `boot_id`. Cách này giảm lưu lượng do QoS 1 và số lần cập nhật bản tin retained.
+
+## Lệnh display.set
+
+Backend publish lên `door/v1/devices/kit-01/commands`. Giờ trong ví dụ minh họa định dạng và cần tạo mới khi chạy thử.
+
+```json
+{
+  "v": 1,
+  "device_id": "kit-01",
+  "command_id": "lcd-001",
+  "type": "display.set",
+  "target_boot_id": "boot-abc",
+  "issued_at": "2026-11-19T07:00:00Z",
+  "expires_at": "2026-11-19T07:00:10Z",
+  "payload": {"text": "Xin chào Thắng"}
+}
+```
+
+### Giới hạn dữ liệu và bộ đệm
+
+- Payload MQTT của lệnh tối đa **1.024 byte UTF-8** trên dữ liệu JSON gốc, tính cả khoảng trắng và escape. Topic, header MQTT và byte NUL kết thúc chuỗi trong RAM nằm ngoài giới hạn này.
+- Khi ghép chunk, kiểm tra tổng độ dài ngay ở chunk đầu. Dùng vùng đệm tối đa 1.024 byte, cộng 1 byte nếu parser cần NUL kết thúc. Các chunk phải có cùng tổng độ dài và offset nối tiếp đúng số byte đã nhận. Bỏ bản tin quá giới hạn hoặc ghép lỗi. Reset trạng thái ghép khi mất kết nối hay bắt đầu bản tin mới. Chỉ parse khi đã nhận đủ và kiểm tra toàn bộ dữ liệu theo độ dài, kể cả phần sau JSON.
+- Mọi trường trong ví dụ đều bắt buộc. Trường lạ hoặc khóa trùng ở object gốc hay trong `payload` trả `invalid_command` nếu xác định được ID hợp lệ. `v` là số nguyên 1. Các mã dài 1–64 ký tự theo cùng quy tắc với `device_id`. Backend tạo `command_id` mới cho mỗi lệnh.
+- `payload.text` phải là chuỗi Unicode hợp lệ dài **1–128 byte UTF-8 sau giải mã JSON**. Từ chối chuỗi chỉ gồm khoảng trắng Unicode, surrogate lẻ và ký tự điều khiển U+0000–U+001F hoặc U+007F–U+009F, kể cả khi được escape trong JSON. Ví dụ, `Xin chào Thắng` dài 17 byte, còn 43 ký tự `ắ` dạng dựng sẵn dài 129 byte và bị từ chối.
+
+### Thời hạn lệnh
+
+- `issued_at` và `expires_at` dùng UTC dạng `YYYY-MM-DDTHH:MM:SSZ`. TTL phải thỏa `0 < expires_at - issued_at <= 30 giây`.
+- Kit chỉ xử lý khi đồng hồ đã đồng bộ và topic, thiết bị, phiên đều khớp. Chấp nhận `issued_at <= now + 2 giây` để dung sai lệch đồng hồ. Kiểm tra `now < expires_at` ngay trước khi thực thi. Dung sai 2 giây chỉ áp dụng cho `issued_at`. Ví dụ, tại 07:00:00, lệnh có `issued_at` 07:00:02 qua bước kiểm tra giờ phát. Nếu đã tới `expires_at`, kết quả là `expired`.
+
+## Kết quả
+
+Kit publish lên `door/v1/devices/kit-01/results` sau khi hoàn tất cập nhật LCD. Trong D2, simulator phát kết quả sau thao tác cập nhật mô phỏng.
+
+```json
+{
+  "v": 1,
+  "device_id": "kit-01",
+  "command_id": "lcd-001",
+  "boot_id": "boot-abc",
+  "status": "flushed",
+  "error_code": null,
+  "timestamp": "2026-11-19T07:00:01Z"
+}
+```
+
+Các trường đều bắt buộc. `device_id` và `boot_id` là mã thực tế tại Kit. `command_id` lấy từ lệnh. `status` là `flushed` hoặc `failed`. `error_code` là null khi `flushed` và là một mã lỗi trong bảng dưới khi `failed`. `timestamp` là thời điểm tạo kết quả theo dạng UTC của lệnh hoặc null khi đồng hồ Kit chưa đồng bộ.
+
+| Điều kiện | Xử lý |
+| --- | --- |
+| JSON lỗi hoặc thiếu mã lệnh hợp lệ, topic hoặc thiết bị sai | Bỏ bản tin và ghi log cục bộ |
+| Phiên bản, kiểu trường, thời gian hoặc nội dung text, trường lạ, khóa trùng hoặc TTL sai | `failed / invalid_command` |
+| Loại lệnh chưa hỗ trợ | `failed / unsupported_type` |
+| Sai phiên khởi động | `failed / wrong_boot_id` |
+| Đồng hồ chưa đồng bộ | `failed / clock_unsynced` |
+| Đã tới hoặc qua hạn | `failed / expired` |
+| ID cũ nhưng nội dung khác | `failed / duplicate_conflict` |
+| Cache chống trùng đã đầy và các mục vẫn còn hiệu lực | `failed / busy` |
+| Cập nhật LCD thất bại | `failed / display_error` |
+
+Kit ghi nhận ID và các trường đã giải mã trước khi thực thi. Với cùng ID và cùng nội dung, bản tin đến trong lúc xử lý không tạo lượt thực thi mới. Sau khi hoàn tất, Kit trả lại kết quả đã lưu. Cache D2 giữ tối đa 32 ID, gồm lệnh đang xử lý và kết quả còn hiệu lực. Giữ mục ít nhất đến hạn lệnh và đến khi xử lý xong. Khi cache đầy, từ chối lệnh mới với `busy` thay vì loại một mục còn hiệu lực.
+
+Backend kiểm tra topic, `device_id`, `command_id` và `boot_id` trước khi cập nhật trạng thái lệnh đang chờ. Chỉ nhận `flushed` hợp lệ trước timeout để đánh dấu thành công. Kết quả muộn hoặc sai phiên được ghi log. PUBACK xác nhận việc chuyển bản tin ở tầng MQTT. Trạng thái hiển thị lấy từ kết quả ứng dụng.

@@ -9,7 +9,10 @@
 | Hiểu mục tiêu, kiến trúc | [Tổng quan](explanation/tong-quan.md), [nhận diện và truy cập](explanation/nhan-dien-va-truy-cap.md), [kết nối và vận hành](explanation/ket-noi-va-van-hanh.md) |
 | Tra yêu cầu và hợp đồng hiện hành | [Đặc tả dự án](reference/dac-ta.md), [database MariaDB](reference/database.md), [giao thức Kit Console v1](reference/kit-console-protocol.md) |
 | Chạy, chuyển dữ liệu, kiểm thử | [Hướng dẫn theo tác vụ](how-to/README.md) |
-| Tiếp tục triển khai server riêng | [Kế hoạch và tiến độ](plans/ke-hoach-ket-noi-server-rieng.md); đọc mục tiến độ cuối trước khi làm |
+| Build CMake/Ninja và CI/CD | [Hướng dẫn](how-to/build-va-ci.md), [kế hoạch và tiến độ](plans/ke-hoach-cmake-ninja-ci-cd.md) |
+| Triển khai MQTT, cloud và nhận diện khuôn mặt | [Kế hoạch chính mới](plans/ke-hoach-mqtt-cloud-va-nhan-dien.md): kiến trúc, topic/ACK, phân công song song và nghiệm thu |
+| Thực hiện tuần đầu MQTT và LCD | [Kế hoạch 7 ngày](plans/ke-hoach-mqtt-cloud-7-ngay.md): 14 task, phụ thuộc, đầu ra, trạng thái và ma trận nghiệm thu; broker free không thẻ, domain Mắt Bão |
+| Tra tiến độ Kit Console và kế hoạch cloud cũ | [Sổ tiến độ cũ](plans/ke-hoach-ket-noi-server-rieng.md), [cloud/WSS cũ](plans/ke-hoach-cloud-va-nhan-dien-khuon-mat.md): đã bị thay thế, chỉ dùng để tra cứu |
 | Xem bằng chứng đã chạy | [Báo cáo kiểm thử](tests/README.md), [nghiên cứu và benchmark](benchmarks/README.md) |
 | Tra phương án hoặc bản bàn giao cũ | [Tài liệu lịch sử](archive/README.md) |
 
