@@ -1,5 +1,7 @@
 # Kế hoạch kết nối server riêng dựa trên nền kit XiaoZhi
 
+> **Kế hoạch triển khai đã được thay thế ngày 16/11/2026.** Đọc [kế hoạch MQTT, cloud và nhận diện](ke-hoach-mqtt-cloud-va-nhan-dien.md) để tiếp tục công việc. Giữ tài liệu này làm sổ tiến độ cũ, căn cứ pinout/backup và đích tương thích của các liên kết/AGENTS.md hiện có; không tiếp tục các bước cloud/WSS trực tiếp cũ. Báo cáo phần mềm/phần cứng lịch sử vẫn có giá trị theo đúng phạm vi đã thử.
+
 Ngày chốt: 12/11/2026. Phần kế hoạch ban đầu được giữ làm căn cứ thiết kế; tiến độ phần mềm ở mục 8, tiến độ sao lưu/nạp/kiểm thử bo ở mục 9 và hợp nhất schema project ở mục 11, vận hành PostgreSQL local/kit thật ở mục 12 và chuyển MariaDB ở mục 13 (mục 10 ghi phương án PostgreSQL ban đầu, đã được thay thế). Các lựa chọn SQLite trong kế hoạch ban đầu là lịch sử, đã lần lượt được thay bằng PostgreSQL rồi MariaDB ở mã hiện tại. Việc lưu kế hoạch ban đầu không tự cấp quyền ghi flash; phiên phần cứng tiếp theo được người dùng yêu cầu rõ ràng.
 
 ## 1. Mục tiêu và quyết định đã chốt
@@ -294,3 +296,37 @@ Người dùng yêu cầu thiết lập CMake/Ninja và luồng CI/CD, bắt đ�
 - Local đạt core 11 nhóm, portal, TypeScript/Vite và 29/29 test MariaDB tạm; đã chạy lại được phần test tích hợp từng bị chặn ở mục 17. Hai firmware build/verify đạt; kiểm tra clean output và giới hạn được ghi trong [báo cáo](../tests/cmake-ninja-ci-2026-11-15.md).
 
 Quyết định và bước triển khai tiếp theo ở [kế hoạch CI/CD](ke-hoach-cmake-ninja-ci-cd.md), cách chạy ở [hướng dẫn build](../how-to/build-va-ci.md). Sau review và yêu cầu commit/push mới nghiệm thu runner GitHub, chốt image digest/required checks. CD/secrets/versioning là đề xuất; mọi nạp firmware và thử bo vẫn cần yêu cầu riêng. Các ca phần cứng/auth còn thiếu ở mục 17 vẫn chưa được nghiệm thu.
+
+## 19. Kế hoạch cloud và nhận diện song song — 16/11/2026
+
+Theo yêu cầu lập kế hoạch hai hạng mục, đã đối chiếu backend, giao thức, face-smoke, báo cáo database mẫu và partition; thêm [kế hoạch cloud và nhận diện](ke-hoach-cloud-va-nhan-dien-khuon-mat.md). Có phân công bạn/Codex, phạm vi hai tác vụ phần mềm, hợp đồng đề xuất, các cổng nghiệm thu và giới hạn một board.
+
+Đây chỉ là kế hoạch: chưa triển khai auth/TLS/camera/matching, chưa deploy/flash/migration hoặc chạy lại kiểm thử. Model mới có bằng chứng build; lưu ý ID sau xóa của database ví dụ và layout face-smoke khác Kit Console. Giữ nguyên pinout LCD/loa, dữ liệu và mã hiện hành. Bước tiếp: xác định đích cloud, chốt hợp đồng chung; phần auth/backend và chuẩn bị face service có thể triển khai song song khi được tiếp tục, kiểm thử phần cứng xếp lần lượt.
+
+Người dùng tiếp tục xác nhận Premium Cloud Hosting Mắt Bão và domain `vuquangthang.xyz`. Đã bổ sung mục 9 của kế hoạch mới: đề xuất `iot.vuquangthang.xyz`, kiểm tra Node.js/WSS/một instance, deploy theo panel và database tách biệt, firmware TLS, nghiệm thu từ mạng khác và phương án dự phòng nếu hosting không đáp ứng. Tài liệu chính thức xác nhận có Node.js trên Premium Hosting; quyền/runtime/WSS trên tài khoản thật chưa được kiểm tra. Chưa sửa DNS hoặc triển khai.
+
+Kiểm tra trực tiếp tiếp theo cùng ngày: Terminal hoạt động; binary Node.js trả 22.18.0/24.6.0, selector CLI báo enabled, client MariaDB là 10.6.23 và thư mục domain tồn tại. Plugin Node.js App chưa có app, nút tạo disabled khi vào lại; nguyên nhân chưa rõ. Chi tiết và giới hạn bổ sung ở mục 9 kế hoạch cloud/face. Chưa tạo DB/app, chưa upload/deploy hay sửa cấu hình cloud; WSS/DB server/quota chưa nghiệm thu.
+
+## 20. Thay kế hoạch theo kiến trúc MQTT — 16/11/2026
+
+Người dùng yêu cầu bỏ hướng kế hoạch cũ, lập lại theo Web → Backend → MQTT Broker → ESP32. [Kế hoạch mới](ke-hoach-mqtt-cloud-va-nhan-dien.md) là nguồn triển khai chính, gồm cloud/MQTT và model khuôn mặt chạy song song, hợp đồng topic/ACK/expiry/identity, các cổng nghiệm thu và bước P0. Không còn yêu cầu Mắt Bão nhận WSS trực tiếp từ kit; cần worker MQTT/TLS outbound. Broker cloud chưa chọn; AWS IoT Core chỉ là ứng viên, không phải tài nguyên đã tạo.
+
+Chỉ sửa tài liệu và đánh dấu kế hoạch cũ hết hiệu lực; không sửa firmware/backend/DB/secrets, deploy/flash/migration hoặc thao tác Git thay đổi repository. Giữ pinout và bằng chứng cũ. Bước tiếp theo là hợp đồng MQTT + face interface và simulator/broker local; không tiếp tục checklist cloud cũ phía trên.
+
+## 21. Lưu kế hoạch MQTT/LCD 7 ngày vào dự án — 16/11/2026
+
+Theo yêu cầu người dùng, chuyển kế hoạch đã chuẩn bị cho Notion thành [kế hoạch 7 ngày trong repository](ke-hoach-mqtt-cloud-7-ngay.md): lịch đề xuất 17–23/11, 14 task/26 giờ, phụ thuộc, đầu ra, trạng thái và ma trận nghiệm thu. Notion chưa tạo được nội dung do workspace hết block miễn phí; theo dõi tuần 1 tại tài liệu mới.
+
+Ràng buộc hiện hành: broker free không nhập thẻ, không Azure IoT; đề xuất EMQX Serverless với Spend Limit = 0, kiểm tra account thực tế ở D1. Dùng domain Mắt Bão cho web/API; ưu tiên hosting hiện có, dự phòng backend/MariaDB local với domain qua named Tunnel nếu đáp ứng DNS/gói miễn phí. Tuần đầu MQTT/LCD là nền cho nhận diện cục bộ, quyền/PIN và khóa ở các mốc sau.
+
+Chỉ thêm/cập nhật tài liệu và liên kết; giữ thay đổi sẵn có, pinout LCD/loa, dữ liệu và firmware. Chưa tạo tài nguyên broker, sửa DNS, deploy/migration/flash, chạy lại test runtime hoặc nghiệm thu phần cứng; không commit/push. Bước tiếp theo: D1.1/D1.2 và ghi bằng chứng tại kế hoạch 7 ngày.
+
+## 22. Chốt đặc tả MQTT cho LCD — 19/11/2026
+
+D2.1 đã chốt [giao thức MQTT v1 cho Kit Console](../reference/kit-console-mqtt-protocol.md) gồm topic, quyền Kit/Backend, lệnh `display.set`, kết quả theo ID và phiên khởi động. Bước tiếp theo là D2.2 kiểm thử simulator và ACL thực tế trên EMQX.
+
+## 23. Simulator và đối chiếu ACL MQTT — 19/11/2026
+
+D2.2 thêm bộ thử MQTT độc lập. Logic Kit đạt 31/31 ca local. Adapter đạt 10/10 vòng cùng các ca phủ định trên broker giả lập trong bộ nhớ. Deployment EMQX vẫn ở chế độ Blacklist mặc định và các bảng ACL trống. Lượt EMQX dừng trước khi kết nối vì chưa có rule và cấu hình cục bộ. Dùng lại tài khoản D1.1 bằng rule username cụ thể để giữ device ID `kit-01`. Bước tiếp theo là chốt ACL và chạy qua EMQX/TLS trước D3.1. [Báo cáo D2.2](../tests/mqtt-d2-2-2026-11-19.md)
+
+Cập nhật cùng ngày. Đã lưu chín rule ACL trên `iot-mqtt-dev` và xác nhận tài khoản Kit-02, chỉ có quyền publish `door/v1/devices/kit-02/results`. Rule All Users chặn publish và subscribe ngoài các quyền đã cấp. Phép thử qua MQTTX/MQTT 5 đạt. EMQX chặn Kit-01 gửi lên topic kết quả của Kit-02 và Backend nhận đủ hai bản tin đối chứng từ Kit-02. Lượt chạy từ Terminal trên Mac mini sau đó đạt 10/10 vòng lệnh và kết thúc với `PASS cloud-suite` qua MQTT 3.1.1/TLS. D2.2 hoàn tất ở mức simulator và broker thật. Bước tiếp theo là D3.1 trên firmware ESP32-S3.

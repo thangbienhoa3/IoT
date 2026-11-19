@@ -10,6 +10,10 @@ Repository đã có schema project và web server dùng MariaDB; chỉ duy trì 
 
 ## Tài liệu
 
+[Kế hoạch triển khai chính: MQTT, cloud và nhận diện](docs/plans/ke-hoach-mqtt-cloud-va-nhan-dien.md), chốt ngày 16/11/2026: Web → Backend → MQTT Broker → ESP32. Thay kế hoạch cloud/WSS trực tiếp cũ; đây là thiết kế sắp triển khai, Kit Console hiện vẫn dùng WebSocket LAN.
+
+[Kế hoạch thực hiện 7 ngày: MQTT cloud và LCD](docs/plans/ke-hoach-mqtt-cloud-7-ngay.md): lịch đề xuất 17–23/11/2026, 14 task/26 giờ, broker miễn phí không cần thẻ, dùng domain Mắt Bão cho web/API và tiêu chí nghiệm thu board thật. Đây là kế hoạch tuần 1, chưa phải các tính năng đã triển khai.
+
 [Build CMake/Ninja và CI](docs/how-to/build-va-ci.md), [kế hoạch CI/CD](docs/plans/ke-hoach-cmake-ninja-ci-cd.md): môi trường ESP-IDF 5.4.3, kiểm tra phần mềm và artifact; CD/phát hành là đề xuất, chưa tự nạp firmware.
 
 [Mục lục và quy ước tài liệu](docs/README.md) phân nhóm tài liệu hiện hành, hướng dẫn, bằng chứng và lịch sử; quy định nội dung đưa vào Git.

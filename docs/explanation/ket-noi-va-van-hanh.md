@@ -1,5 +1,7 @@
 # Kết nối và vận hành
 
+Kế hoạch triển khai hiện hành: [MQTT, cloud và nhận diện](../plans/ke-hoach-mqtt-cloud-va-nhan-dien.md), thay kế hoạch cloud/WSS trực tiếp ngày 16/11/2026. Các luồng MQTT dưới đây là thiết kế; Kit Console đang chạy vẫn dùng WebSocket LAN. Tên topic hợp đồng mới sẽ theo kế hoạch hiện hành thay cho các ví dụ cũ trong trang này.
+
 ## Vai trò các giao thức
 
 | Công nghệ | Vai trò |

@@ -20,6 +20,27 @@ D2.1 chốt ba topic trong bảng cho luồng thử LCD. Các topic `events`, `e
 
 ACL gắn username đã xác thực với topic được cấp. Mỗi tài khoản Kit chỉ có quyền trên topic chính xác của mình theo bảng. Backend được cấp quyền theo các Kit phụ trách và chỉ gửi lệnh cho Kit đã claim. Từ chối các quyền ngoài bảng, kể cả đăng ký wildcard từ tài khoản Kit. Client ID và trường `device_id` trong JSON không cấp quyền.
 
+### ACL 8 rule trên EMQX Serverless (D2.2)
+
+Trong **Access Control → Client Authorization**, cấu hình các rule dưới đây cho deployment dùng cho Kit và Backend. Trong **Client Authentication**, đặt username mỗi Kit bằng `device_id` (ví dụ `kit-01`), cấp mật khẩu riêng cho từng Kit và dành tên `backend` cho Backend. Khi thêm Kit, chỉ cần tạo tài khoản xác thực. `${username}` chiếm trọn một cấp topic và được thay bằng username đã xác thực.
+
+| Thứ tự | Đối tượng | Username | Thao tác | Topic | Quyền |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Username | `backend` | Publish | `door/v1/devices/+/commands` | Allow |
+| 2 | Username | `backend` | Subscribe | `door/v1/devices/+/results` | Allow |
+| 3 | Username | `backend` | Subscribe | `door/v1/devices/+/presence` | Allow |
+| 4 | Username | `backend` | Publish & Subscribe | `#` | Deny |
+| 5 | All Users | | Subscribe | `door/v1/devices/${username}/commands` | Allow |
+| 6 | All Users | | Publish | `door/v1/devices/${username}/results` | Allow |
+| 7 | All Users | | Publish | `door/v1/devices/${username}/presence` | Allow |
+| 8 | All Users | | Publish & Subscribe | `#` | Deny |
+
+EMQX xét rule Username và Client ID trước All Users, rồi dùng rule khớp đầu tiên. Tạo các rule Allow của All Users trước rule Deny cuối. Kiểm tra rule có sẵn theo Username và Client ID trước khi áp dụng. Broker cấp cho Backend quyền trên mọi Kit theo ba topic trong bảng. Backend kiểm tra Kit thuộc phạm vi quản lý và đã claim trước khi gửi lệnh. [Tài liệu mặc định của EMQX Cloud](https://docs.emqx.com/en/cloud/latest/deployments/default_authz.html)
+
+All Users áp dụng cho mọi tài khoản đã xác thực. Tài khoản thử cũng nhận quyền trên topic mang username của nó. Dùng định dạng `device_id` ở trên và thu hồi tài khoản thử khi xong. MQTTX và simulator có thể dùng cùng tài khoản Kit khi thử cùng vai trò, với Client ID riêng cho từng kết nối.
+
+Khi nghiệm thu D2.2, kiểm tra `kit-01` subscribe topic `commands` của mình thành công, bị từ chối khi subscribe topic `commands` của `kit-02` hoặc `door/v1/devices/+/commands`, và bản tin do Kit publish vào `commands` không đến bên nhận. Dùng wildcard có tiền tố vì EMQX Cloud vốn chặn subscribe `#` đứng một mình. Kiểm tra thêm Backend bị từ chối khi subscribe `door/v1/devices/backend/commands` để xác nhận rule 4. Deployment thử đã lưu cấu hình theo username cụ thể để dùng lại tài khoản D1.1. [Báo cáo D2.2](../tests/mqtt-d2-2-2026-11-19.md) ghi các rule đã áp dụng và kết quả suite MQTT 3.1.1 trên EMQX.
+
 ## Presence và LWT
 
 Kit tạo `boot_id` mới mỗi lần khởi động và giữ nguyên khi chỉ kết nối lại MQTT. Presence có năm trường bắt buộc gồm `v` (số nguyên 1), `device_id`, `boot_id`, `status` (`online` hoặc `offline`) và `timestamp` (UTC dạng `YYYY-MM-DDTHH:MM:SSZ`, hoặc `null` khi đồng hồ chưa đồng bộ).
