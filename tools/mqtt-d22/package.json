@@ -1,0 +1,11 @@
+{
+  "name": "kit-console-mqtt-d22",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=22.13"},
+  "scripts": {
+    "test": "node --test kit.test.mjs",
+    "cloud": "node cloud.mjs"
+  },
+  "dependencies": {"mqtt": "4.3.8"}
+}
