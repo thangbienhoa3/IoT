@@ -4,6 +4,7 @@ Các file ở đây là snapshot theo phiên, cần đưa vào Git sau khi lọc
 
 | Mốc | Báo cáo | Bằng chứng máy đọc |
 | --- | --- | --- |
+| CMake/Ninja và CI, 15/11/2026 | [Build và kiểm tra local](cmake-ninja-ci-2026-11-15.md) | JSON/log local; chưa chạy GitHub Actions hoặc thử bo |
 | Debug hotspot MacBook, 14/11/2026 | [Phân tích và phương án](debug-hotspot-macbook-2026-11-14.md) | Trace tĩnh; chưa đo trên bo |
 | MariaDB, 13/11/2026 — gỡ SQLite/PostgreSQL, 28/28 test | [Dọn phần database cũ](kit-console-mariadb-cleanup-2026-11-13.md) | Log local trong báo cáo |
 | MariaDB, 13/11/2026 — mốc chuyển đổi | [Chuyển MariaDB và local](kit-console-mariadb.md) | [JSON](kit-console-mariadb-evidence.json) |

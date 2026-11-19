@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  host:
+    name: Host và MariaDB
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.23.5'
+          cache: npm
+          cache-dependency-path: tools/kit-console/package-lock.json
+      - name: Chuẩn bị kiểm thử
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes mariadb-server
+          npm ci --prefix tools/kit-console
+      - name: Kiểm tra nguồn, core và portal
+        run: |
+          git diff --check
+          bash -n scripts/idf-env.sh scripts/face-smoke.sh scripts/kit-console.sh scripts/test-kit-mariadb.sh
+          bash scripts/kit-console.sh test-core
+          node firmware/kit-console/test/portal_test.mjs
+      - name: Build web và kiểm thử database tạm
+        env:
+          MARIADB_BIN: /usr/bin
+        run: |
+          npm run build --prefix tools/kit-console
+          bash scripts/test-kit-mariadb.sh
+      - name: Chuẩn bị artifact web
+        run: |
+          mkdir -p artifacts/web
+          cp -R tools/kit-console/dist artifacts/web/dist
+          cp .local/kit-console/core-test.log artifacts/web/
+          git rev-parse HEAD > artifacts/web/revision.txt
+          find artifacts/web/dist -type f -exec sha256sum {} + > artifacts/web/SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web-${{ github.sha }}
+          path: artifacts/web/
+          if-no-files-found: error
+          retention-days: 14
+
+  firmware:
+    name: Firmware ${{ matrix.project }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: espressif/idf:v5.4.3
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [kit-console, face-smoke]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Lấy ESP-DL đúng commit (chỉ face-smoke)
+        if: matrix.project == 'face-smoke'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: espressif/esp-dl
+          ref: 512ed0b0dc5f5320f3d9ca5a5aea189803f87f31
+          path: .local/face-smoke-session/esp-dl
+          persist-credentials: false
+      - name: Build và kiểm tra artifact
+        env:
+          FIRMWARE_PROJECT: ${{ matrix.project }}
+        run: bash "scripts/$FIRMWARE_PROJECT.sh" build
+      - name: Chọn file được phép lưu
+        env:
+          FIRMWARE_PROJECT: ${{ matrix.project }}
+        run: |
+          mkdir -p artifacts/firmware
+          if [[ "$FIRMWARE_PROJECT" == kit-console ]]; then
+            cp .local/kit-console/build/kit_console.bin artifacts/firmware/
+            cp .local/kit-console/build/kit_console.elf artifacts/firmware/
+            cp .local/kit-console/verification.json artifacts/firmware/
+            cp .local/kit-console/image-info.txt artifacts/firmware/
+            cp .local/kit-console/firmware-size.log artifacts/firmware/
+            cp firmware/kit-console/partitions.csv artifacts/firmware/
+          else
+            # Binary/ELF face-smoke nhúng ảnh mặt mẫu, không upload.
+            cp .local/face-smoke-session/verification-current.json artifacts/firmware/
+            cp .local/face-smoke-session/image-info-current.txt artifacts/firmware/
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.project }}-${{ github.sha }}
+          path: artifacts/firmware/
+          if-no-files-found: error
+          retention-days: 14

@@ -4,7 +4,7 @@ import hashlib
 import json
 import struct
 import subprocess
-from pathlib import Path
+from build_context import ROOT, OUTPUT_ROOT, idf_python, build_context
 
 
 def require(condition, message):
@@ -13,15 +13,18 @@ def require(condition, message):
 
 
 def main():
-    repo = Path(__file__).resolve().parents[1]
-    local = repo / ".local/face-smoke-session"
+    repo = ROOT
+    local = OUTPUT_ROOT / "face-smoke-session"
+    source = repo / ".local/face-smoke-session"
     build = local / "build"
     binary = build / "face_model_smoke.bin"
     firmware = binary.read_bytes()
     checks = []
     manifest = json.loads((repo / "docs/benchmarks/esp-face-source.json").read_text())
+    source_revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source / "esp-dl", text=True).strip()
+    require(source_revision == manifest["commit"], "ESP-DL khac commit da ghi nhan")
     for entry in manifest["models"]:
-        model = (local / "esp-dl" / entry["path"]).read_bytes()
+        model = (source / "esp-dl" / entry["path"]).read_bytes()
         require(hashlib.sha256(model).hexdigest() == entry["sha256"], "Model khac SHA-256 da ghi nhan")
     for name, expected in (("human_face_feat", 1), ("human_face_detect", 2)):
         packed = (build / "espdl_models" / (name + ".espdl")).read_bytes()
@@ -42,14 +45,14 @@ def main():
                    "CONFIG_SPIRAM_MODE_OCT=y", "CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=240",
                    "CONFIG_ESP_CONSOLE_UART_DEFAULT=y"):
         require(option in config.splitlines(), "Cau hinh khong khop: " + option)
-    python = local / "idf-tools/python_env/idf5.4_py3.9_env/bin/python"
+    python = idf_python()
     result = subprocess.run([str(python), "-m", "esptool", "--chip", "esp32s3", "image_info",
                              "--version", "2", str(binary)], capture_output=True, text=True, check=True)
     require("Checksum:" in result.stdout and "Validation hash:" in result.stdout
             and result.stdout.count("(valid)") >= 2
             and "Chip ID: 9 (ESP32-S3)" in result.stdout, "Image header/checksum khong hop le")
     (local / "image-info-current.txt").write_text(result.stdout)
-    report = {"build_smoke": "PASS", "app_bytes": len(firmware),
+    report = {"build_smoke": "PASS", "build_context": build_context(build), "esp_dl_commit": source_revision, "app_bytes": len(firmware),
               "firmware_sha256": hashlib.sha256(firmware).hexdigest(), "checks": checks,
               "device_runtime_smoke": "NOT_RUN", "camera_test": "NOT_RUN", "flash_performed": False}
     (local / "verification-current.json").write_text(json.dumps(report, indent=2) + "\n")

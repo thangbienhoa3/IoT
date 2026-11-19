@@ -18,7 +18,7 @@ Môi trường đã được chuyển từ phiên chat vào `.local/face-smoke-s
 - ESP-IDF v5.4.3 tại `.local/face-smoke-session/esp-idf/`.
 - ESP-DL tại `.local/face-smoke-session/esp-dl/`, commit và SHA-256 model ghi trong [manifest](../../docs/benchmarks/esp-face-source.json).
 - Toolchain theo `tools/tools.json` của ESP-IDF; `IDF_TOOLS_PATH` trỏ vào `.local/face-smoke-session/idf-tools/`.
-- Môi trường Python hiện dùng `idf-tools/python_env/idf5.4_py3.9_env/`, gồm phụ thuộc IDF và Ninja. Đổi Python cần điều chỉnh đường dẫn trong script hoặc dựng lại môi trường tương ứng.
+- Môi trường Python local hiện dùng `idf-tools/python_env/idf5.4_py3.9_env/`; script mới để `export.sh` tự chọn môi trường đã cài, không cố định Python minor. Có thể dùng SDK ngoài qua `IDF_PATH`/`IDF_TOOLS_PATH`. Xem [build CMake/Ninja và CI](../../docs/how-to/build-va-ci.md).
 - Ảnh mẫu `esp-dl/examples/human_face_recognition/faces/bill1.jpg` từ ví dụ chính thức, chỉ nằm trong `.local/`. Không đưa ảnh mặt hoặc embedding vào phần được Git theo dõi.
 
 Sau khi tải SDK từ nguồn chính thức, chạy `install.sh esp32s3` với `IDF_TOOLS_PATH` như trên để dựng toolchain. Không dùng thư mục build sao chép từ máy/vị trí khác: CMake cache chứa đường dẫn tuyệt đối. Chạy script của đồ án để tạo build mới.
