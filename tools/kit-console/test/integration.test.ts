@@ -739,7 +739,7 @@ test("DOOR01 shared schema preserves UUID IDs, permissions, events and face comm
     const schemas = await store.query(
       "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()",
     );
-    assert.equal(schemas.length, 7);
+    assert.equal(schemas.length, 8);
     await assert.rejects(
       store.query(
         "INSERT INTO access_permissions(user_id,device_id) VALUES(?,'missing-kit')",

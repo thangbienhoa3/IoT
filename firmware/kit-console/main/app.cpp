@@ -44,6 +44,8 @@ kit::mqtt::Config mqtt_config, pending_mqtt_config;
 esp_netif_t *portal_ap;
 std::mutex mqtt_config_mutex;
 bool mqtt_config_changed = false;
+std::mutex test_request_mutex;
+kit::mqtt::EventCooldown test_request_cooldown;
 #else
 constexpr bool mqtt_mode = false;
 #endif
@@ -59,7 +61,7 @@ struct Event {
     char data[1025];
     uint64_t received;
 };
-enum { associated = 1, got_ip, lost_ip, configure, scan, retry_auth, recover_auth, ws_data, ws_down, ws_connected };
+enum { associated = 1, got_ip, lost_ip, configure, scan, retry_auth, recover_auth, ws_data, ws_down, ws_connected, test_device_event };
 ESP_EVENT_DEFINE_BASE(KIT_BARRIER);
 SemaphoreHandle_t barrier_done;
 std::atomic<unsigned> dropped_events{0};
@@ -328,6 +330,33 @@ esp_err_t provision_handler(httpd_req_t *req) {
     return respond(req, "{\"attempt_id\":\"queued\"}", "202 Accepted");
 }
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
+esp_err_t test_event_handler(httpd_req_t *req) {
+    if (!portal_auth(req))
+        return respond(req, "{\"error\":\"PORTAL_REQUIRED\"}", "403 Forbidden");
+    if (!mqtt_transport::online())
+        return respond(req, "{\"error\":\"MQTT_NOT_ONLINE\"}", "409 Conflict");
+    if (req->content_len > 16)
+        return respond(req, "{\"error\":\"INVALID_LENGTH\"}", "400 Bad Request");
+    char body[17] = {};
+    size_t used = 0;
+    while (used < req->content_len) {
+        const int count = httpd_req_recv(req, body + used, req->content_len - used);
+        if (count <= 0) return ESP_FAIL;
+        used += count;
+    }
+    if (used && (used != 2 || std::memcmp(body, "{}", 2) != 0))
+        return respond(req, "{\"error\":\"INVALID_REQUEST\"}", "400 Bad Request");
+    std::lock_guard<std::mutex> lock(test_request_mutex);
+    const auto now = now_ms();
+    if (!test_request_cooldown.ready(now))
+        return respond(req, "{\"error\":\"TEST_EVENT_COOLDOWN\"}", "429 Too Many Requests");
+    Event e{};
+    e.kind = test_device_event;
+    if (xQueueSend(events, &e, 0) != pdTRUE)
+        return respond(req, "{\"error\":\"BUSY\"}", "503 Service Unavailable");
+    test_request_cooldown.accepted(now);
+    return respond(req, "{\"status\":\"queued\",\"message\":\"Đã xếp yêu cầu; xem bộ đếm sự kiện và ACK Backend.\"}", "202 Accepted");
+}
 esp_err_t mqtt_config_handler(httpd_req_t *req) {
     if (!portal_auth(req))
         return respond(req, "{\"error\":\"PORTAL_REQUIRED\"}", "403 Forbidden");
@@ -432,6 +461,7 @@ void http_start() {
                               {"/api/v1/auth/recover", HTTP_POST, recover_auth_handler, nullptr},
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
                               {"/api/v1/mqtt", HTTP_POST, mqtt_config_handler, nullptr},
+                              {"/api/v1/test-event", HTTP_POST, test_event_handler, nullptr},
 #endif
                               {"/*", HTTP_GET, page_handler, nullptr}};
     for (auto &h : handlers)
@@ -613,6 +643,14 @@ void update_snapshot() {
     cJSON_AddNumberToObject(root, "mqtt_results_discarded", delivery.counters.discarded);
     cJSON_AddNumberToObject(root, "mqtt_results_delivered", delivery.counters.delivered);
     cJSON_AddNumberToObject(root, "mqtt_results_replays", delivery.counters.replays);
+    cJSON_AddNumberToObject(root, "mqtt_events_pending", delivery.events_pending);
+    cJSON_AddNumberToObject(root, "mqtt_events_created", delivery.events.created);
+    cJSON_AddNumberToObject(root, "mqtt_events_accepted", delivery.events.accepted);
+    cJSON_AddNumberToObject(root, "mqtt_events_enqueue_failed", delivery.events.enqueue_failed);
+    cJSON_AddNumberToObject(root, "mqtt_events_expired", delivery.events.expired);
+    cJSON_AddNumberToObject(root, "mqtt_events_exhausted", delivery.events.exhausted);
+    cJSON_AddNumberToObject(root, "mqtt_events_overflow", delivery.events.overflow);
+    cJSON_AddNumberToObject(root, "mqtt_events_discarded", delivery.events.discarded);
 #endif
     cJSON_AddStringToObject(root, "wifi", wifi.name());
     cJSON_AddStringToObject(root, "server", server_state.c_str());
@@ -640,6 +678,15 @@ void update_snapshot() {
                  delivery.counters.overflow, delivery.counters.discarded);
         reported_losses = losses;
     }
+    static unsigned reported_event_losses = 0;
+    const unsigned event_losses = delivery.events.expired + delivery.events.exhausted +
+                                  delivery.events.overflow + delivery.events.discarded;
+    if (event_losses != reported_event_losses) {
+        ESP_LOGW("kit_event", "Sự kiện thử chưa được xác nhận: hết tuổi=%u, hết lượt=%u, tràn=%u, đổi đích=%u",
+                 delivery.events.expired, delivery.events.exhausted,
+                 delivery.events.overflow, delivery.events.discarded);
+        reported_event_losses = event_losses;
+    }
     if (now_ms() >= next_memory_log) {
         ESP_LOGI("kit_memory", "Bộ nhớ (byte): min_internal=%u largest_internal=%u free_psram=%u "
                  "stack_free=%u mqtt_stack_free=%u; results_chờ=%u enqueue_lỗi=%u",
@@ -663,6 +710,12 @@ void process(const Event &e) {
         return;
 #endif
     switch (e.kind) {
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+    case test_device_event:
+        if (!mqtt_transport::test_event(now_ms())) last_error = "TEST_EVENT_NOT_QUEUED";
+        else last_error.clear();
+        break;
+#endif
     case associated:
         wifi.associated(e.generation);
         break;

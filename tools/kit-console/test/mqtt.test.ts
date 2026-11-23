@@ -8,7 +8,12 @@ import mariadb from "mariadb";
 import { databaseConfig } from "../src/db-config.ts";
 // @ts-expect-error Simulator JavaScript D2.2 được dùng trực tiếp trong test.
 import { createKit } from "../../mqtt-d22/kit.mjs";
-import { mqttObject, mqttText } from "../src/mqtt-protocol.ts";
+import {
+  mqttObject,
+  mqttText,
+  deviceTestEvent,
+  eventAck,
+} from "../src/mqtt-protocol.ts";
 import { mqttConfigFromEnv } from "../src/mqtt-config.ts";
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(check: () => boolean | Promise<boolean>) {
@@ -52,14 +57,21 @@ async function fixture(t: TestContext, denySubscription = false) {
     reconnectPeriod: 0,
   });
   const client = kitClient;
+  const receivedEventAcks: Record<string, unknown>[] = [];
+  client.on("message", (topic, bytes) => {
+    if (topic === "door/v1/devices/kit-01/event-acks")
+      receivedEventAcks.push(JSON.parse(bytes.toString()));
+  });
   client.on("error", () => {});
   await new Promise<void>((resolve, reject) => {
     client.once("connect", () => resolve());
     client.once("error", reject);
   });
   await new Promise<void>((resolve, reject) =>
-    client.subscribe("door/v1/devices/kit-01/commands", { qos: 1 }, (error) =>
-      error ? reject(error) : resolve(),
+    client.subscribe(
+      ["door/v1/devices/kit-01/commands", "door/v1/devices/kit-01/event-acks"],
+      { qos: 1 },
+      (error) => (error ? reject(error) : resolve()),
     ),
   );
   const kit = createKit({
@@ -159,6 +171,7 @@ async function fixture(t: TestContext, denySubscription = false) {
     });
   return {
     ...server,
+    receivedEventAcks,
     broker,
     database,
     config,
@@ -595,4 +608,190 @@ test("MQB11 offline chặn ngay cả khi queue SQL đã đầy", async (t) => {
     await owner.rollback();
     await owner.end();
   }
+});
+
+function testEvent(event_id: string, extra: Record<string, unknown> = {}) {
+  return {
+    v: 1,
+    event_id,
+    device_id: "kit-01",
+    boot_id: "boot-a",
+    type: "device.test",
+    timestamp: null,
+    payload: { source: "portal", seq: 1 },
+    ...extra,
+  };
+}
+
+test("MQE01 gửi cùng event_id 3 lần: một hàng DB, ACK sau commit và event feed có guard", async (t) => {
+  const f = await fixture(t);
+  // Không cần presence trực tiếp: sự kiện cũ có thể retry sau reconnect.
+  assert.equal(f.service.mqtt!.state("kit-01").online, false);
+  const owner = await mariadb.createConnection(
+    databaseConfig(ownerUrl(f.database)),
+  );
+  try {
+    for (let i = 1; i <= 3; ++i) {
+      await f.publish("door/v1/devices/kit-01/events", testEvent("dedup-1"));
+      await until(() => f.receivedEventAcks.length === i);
+      assert.equal(
+        (await owner.query("SELECT COUNT(*) AS n FROM device_events"))[0].n,
+        1,
+      );
+    }
+    assert.equal(f.broker.eventAcks.length, 3);
+    const ack = f.broker.eventAcks[0]!;
+    assert.equal(ack.qos, 1);
+    assert.equal(ack.retain, false);
+    assert.deepEqual(
+      Object.keys(ack.body).sort(),
+      ["v", "device_id", "event_id", "status", "timestamp"].sort(),
+    );
+    assert.equal(ack.body.status, "accepted");
+    assert.equal(ack.body.event_id, "dedup-1");
+    assert(Buffer.byteLength(JSON.stringify(ack.body)) <= 512);
+    const feed = await f.admin("devices/kit-01/events");
+    assert.equal(feed.statusCode, 200);
+    assert.equal(feed.json().events.length, 1);
+    assert.deepEqual(feed.json().events[0].payload, {
+      source: "portal",
+      seq: 1,
+    });
+    assert.equal((await f.admin("device-events")).json().events.length, 1);
+    assert.equal(
+      (await f.app.inject("/api/admin/device-events")).statusCode,
+      403,
+    );
+  } finally {
+    await owner.end();
+  }
+});
+
+test("MQE02 lỗi INSERT DB không phát event-acks và không lưu hàng", async (t) => {
+  const f = await fixture(t);
+  const owner = await mariadb.createConnection(
+    databaseConfig(ownerUrl(f.database)),
+  );
+  try {
+    await owner.query(`CREATE TRIGGER fail_device_event BEFORE INSERT ON device_events
+      FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Lỗi thử DB sự kiện'`);
+    await f.publish("door/v1/devices/kit-01/events", testEvent("db-error"));
+    await until(() =>
+      f.service.events.some((e) => e.event === "MQTT_STORAGE_ERROR"),
+    );
+    assert.equal(f.broker.eventAcks.length, 0);
+    assert.equal(f.receivedEventAcks.length, 0);
+    assert.equal(
+      (
+        await f.service.store.query("SELECT COUNT(*) AS n FROM device_events")
+      )[0]!.n,
+      0,
+    );
+  } finally {
+    await owner.end();
+  }
+});
+
+test("MQE03 commit xong mất ACK rồi retry: ACK lại, không thêm hàng DB", async (t) => {
+  const f = await fixture(t);
+  f.broker.dropEventAcks(true);
+  await f.publish("door/v1/devices/kit-01/events", testEvent("lost-ack"));
+  await until(() => f.broker.eventAcks.length === 1);
+  assert.equal(f.receivedEventAcks.length, 0);
+  assert.equal(
+    (await f.service.store.query("SELECT COUNT(*) AS n FROM device_events"))[0]!
+      .n,
+    1,
+  );
+  f.broker.dropEventAcks(false);
+  await f.publish("door/v1/devices/kit-01/events", testEvent("lost-ack"));
+  await until(() => f.receivedEventAcks.length === 1);
+  assert.equal(
+    (await f.service.store.query("SELECT COUNT(*) AS n FROM device_events"))[0]!
+      .n,
+    1,
+  );
+});
+
+test("MQE04 trùng ID khác nội dung/boot, sai topic, chưa claim hoặc retained đều không ACK", async (t) => {
+  const f = await fixture(t);
+  await f.publish("door/v1/devices/kit-01/events", testEvent("conflict"));
+  await until(() => f.receivedEventAcks.length === 1);
+  for (const extra of [
+    { boot_id: "boot-b" },
+    { timestamp: "2026-11-23T10:00:00Z" },
+    { payload: { source: "portal", seq: 2 } },
+  ])
+    await f.publish(
+      "door/v1/devices/kit-01/events",
+      testEvent("conflict", extra),
+    );
+  await f.publish("door/v1/devices/kit-02/events", testEvent("wrong-topic"));
+  await f.register("kit-02", false);
+  await f.publish(
+    "door/v1/devices/kit-02/events",
+    testEvent("unclaimed", { device_id: "kit-02" }),
+  );
+  f.broker.publish(
+    "door/v1/devices/kit-01/events",
+    testEvent("retained"),
+    true,
+  );
+  await until(() =>
+    f.service.events.some((e) => e.event === "MQTT_EVENT_REJECTED"),
+  );
+  await delay(60);
+  assert.equal(f.broker.eventAcks.length, 1);
+  assert.equal(
+    (await f.service.store.query("SELECT COUNT(*) AS n FROM device_events"))[0]!
+      .n,
+    1,
+  );
+  await f.service.store.query(
+    "UPDATE devices SET status='disabled' WHERE id='kit-01'",
+  );
+  await f.publish("door/v1/devices/kit-01/events", testEvent("disabled"));
+  await delay(40);
+  assert.equal(f.broker.eventAcks.length, 1);
+});
+
+test("MQE05 parser sự kiện chặt và ACK đúng hợp đồng giới hạn", () => {
+  const parse = (value: unknown) =>
+    deviceTestEvent(Buffer.from(JSON.stringify(value)), "kit-01");
+  assert.equal(
+    parse(testEvent("edge", { payload: { source: "uart", seq: 2147483647 } }))
+      .payload.seq,
+    2147483647,
+  );
+  for (const seq of [0, -1, 1.5, 2147483648, "1", null])
+    assert.throws(() =>
+      parse(testEvent("seq", { payload: { source: "portal", seq } })),
+    );
+  for (const source of ["face", ["portal"], null])
+    assert.throws(() =>
+      parse(testEvent("source", { payload: { source, seq: 1 } })),
+    );
+  for (const extra of [
+    { v: 2 },
+    { type: "access.granted" },
+    { event_id: "bad\n" },
+    { timestamp: "2026-02-30T10:00:00Z" },
+    { payload: { source: "portal", seq: 1, other: true } },
+  ])
+    assert.throws(() => parse(testEvent("bad", extra)));
+  const duplicate = JSON.stringify(testEvent("dup")).replace(
+    '"seq":1',
+    '"seq":1,"seq":1',
+  );
+  assert.throws(() => deviceTestEvent(Buffer.from(duplicate), "kit-01"));
+  const ack = JSON.parse(
+    eventAck("kit-01", "event-1", Date.parse("2026-11-23T10:00:00Z")),
+  );
+  assert.deepEqual(ack, {
+    v: 1,
+    device_id: "kit-01",
+    event_id: "event-1",
+    status: "accepted",
+    timestamp: "2026-11-23T10:00:00Z",
+  });
 });

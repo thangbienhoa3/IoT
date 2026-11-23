@@ -42,17 +42,20 @@ export async function applyUpgrade(client: Connection) {
     const versions = await client.query(
       "SELECT version FROM schema_migrations ORDER BY version",
     );
-    if (versions.length !== 1 || versions[0]?.version !== 1)
+    const current = versions.map((v: { version: number }) => v.version);
+    if (!["1", "1,2"].includes(current.join(",")))
       throw new Error("SCHEMA_VERSION_MISMATCH");
-    await client.query(
-      readFileSync(
-        new URL(
-          "../../../database/mariadb/002_mqtt_outbox.sql",
-          import.meta.url,
+    const remaining =
+      current.length === 1
+        ? ["002_mqtt_outbox.sql", "003_device_events.sql"]
+        : ["003_device_events.sql"];
+    for (const filename of remaining)
+      await client.query(
+        readFileSync(
+          new URL(`../../../database/mariadb/${filename}`, import.meta.url),
+          "utf8",
         ),
-        "utf8",
-      ),
-    );
+      );
   } finally {
     await client.query(
       "SELECT RELEASE_LOCK(CONCAT('kit-console:',LEFT(SHA2(DATABASE(),256),32)))",
@@ -73,10 +76,10 @@ if (
     });
     if (process.env.KIT_MIGRATION_UPGRADE === "1") await applyUpgrade(client);
     else await applySchema(client);
-    console.log("Đã áp dụng schema MariaDB phiên bản 2.");
+    console.log("Đã áp dụng schema MariaDB phiên bản 3.");
   } catch {
     console.error(
-      "Migration thất bại. Kiểm tra MariaDB >=10.6, quyền và database đích (trống để tạo mới, phiên bản 1 để nâng cấp có chủ đích). DDL có thể đã tạo một phần; không tự xóa/chạy lại.",
+      "Migration thất bại. Kiểm tra MariaDB >=10.6, quyền và database đích (trống để tạo mới, phiên bản 1/2 để nâng cấp có chủ đích). DDL có thể đã tạo một phần; không tự xóa/chạy lại.",
     );
     process.exitCode = 1;
   } finally {

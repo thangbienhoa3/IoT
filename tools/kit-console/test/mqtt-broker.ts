@@ -52,6 +52,13 @@ export async function testBroker() {
     qos: number;
     retain: boolean;
   }[] = [];
+  const eventAcks: {
+    topic: string;
+    body: Record<string, any>;
+    qos: number;
+    retain: boolean;
+  }[] = [];
+  let dropEventAcks = false;
   const backendIds: string[] = [];
   const held: { peer: Peer; id: number }[] = [];
   let holdCommands = false,
@@ -75,10 +82,10 @@ export async function testBroker() {
         }),
       );
   };
-  function broadcast(topic: string, payload: Buffer) {
+  function broadcast(topic: string, payload: Buffer, retain = false) {
     for (const peer of peers)
       if (peer.filters.some((f) => matches(f, topic)))
-        send(peer, topic, payload);
+        send(peer, topic, payload, retain);
   }
   const server = createServer(cert, (socket) => {
     const peer: Peer = { socket, id: "", filters: [], seq: 1 };
@@ -133,7 +140,15 @@ export async function testBroker() {
           socket.write(
             packet.generate({ cmd: "puback", messageId: value.messageId! }),
           );
-        broadcast(value.topic, bytes);
+        if (value.topic.endsWith("/event-acks"))
+          eventAcks.push({
+            topic: value.topic,
+            body: JSON.parse(bytes.toString()),
+            qos: value.qos,
+            retain: value.retain,
+          });
+        if (!dropEventAcks || !value.topic.endsWith("/event-acks"))
+          broadcast(value.topic, bytes);
       } else if (value.cmd === "pingreq")
         socket.write(packet.generate({ cmd: "pingresp" }));
       else if (value.cmd === "disconnect") socket.end();
@@ -149,9 +164,13 @@ export async function testBroker() {
     host: address.address,
     commands,
     backendIds,
+    eventAcks,
+    dropEventAcks: (drop: boolean) => {
+      dropEventAcks = drop;
+    },
     backendReady: () =>
       [...peers].some(
-        (p) => p.id === "backend-worker-1" && p.filters.length === 2,
+        (p) => p.id === "backend-worker-1" && p.filters.length === 3,
       ),
     hold: (value: boolean) => {
       holdCommands = value;
@@ -164,8 +183,8 @@ export async function testBroker() {
         if (!peer.socket.destroyed)
           peer.socket.write(packet.generate({ cmd: "puback", messageId: id }));
     },
-    publish: (topic: string, body: unknown) =>
-      broadcast(topic, Buffer.from(JSON.stringify(body))),
+    publish: (topic: string, body: unknown, retain = false) =>
+      broadcast(topic, Buffer.from(JSON.stringify(body)), retain),
     close: async () => {
       for (const peer of peers) peer.socket.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));

@@ -9,6 +9,8 @@ import {
   resultErrors,
   stamp,
   validStamp,
+  deviceTestEvent,
+  eventAck,
 } from "./mqtt-protocol.ts";
 import type { MqttConfig } from "./mqtt-config.ts";
 interface Presence {
@@ -26,6 +28,7 @@ export class MqttBackend {
   private timer?: ReturnType<typeof setTimeout>;
   private presences = new Map<string, Presence>();
   private pendingAcks = new Map<string, number>();
+  private pendingEventAcks = new Map<string, { deadline: number }>();
   constructor(
     private store: Store,
     private config: MqttConfig,
@@ -34,7 +37,7 @@ export class MqttBackend {
     private now = Date.now,
     private monotonic = () => performance.now(),
   ) {
-    if (store.schemaVersion !== 2)
+    if (store.schemaVersion !== 3)
       throw new Error("MQTT_SCHEMA_UPGRADE_REQUIRED");
   }
   start() {
@@ -57,7 +60,11 @@ export class MqttBackend {
     };
     const client = mqtt.connect(clientOptions);
     this.client = client;
-    const filters = ["door/v1/devices/+/results", "door/v1/devices/+/presence"];
+    const filters = [
+      "door/v1/devices/+/results",
+      "door/v1/devices/+/presence",
+      "door/v1/devices/+/events",
+    ];
     client.on("error", () => this.event("MQTT_CONNECTION_ERROR"));
     client.on("connect", () => {
       client.subscribe(filters, { qos: 1 }, (error, grants) => {
@@ -81,8 +88,60 @@ export class MqttBackend {
       if (epoch !== this.epoch || this.stopped) return;
       try {
         const { device, kind } = messageDevice(topic);
-        if (packet.qos !== 1 || (kind === "results" && packet.retain))
+        if (
+          packet.qos !== 1 ||
+          ((kind === "results" || kind === "events") && packet.retain)
+        )
           throw new Error();
+        if (kind === "events") {
+          const event = deviceTestEvent(bytes, device);
+          if (this.inbound >= 256) {
+            this.event("MQTT_QUEUE_FULL");
+            return;
+          }
+          const receivedAt = this.now();
+          ++this.inbound;
+          void this.enqueue(async () => {
+            if (epoch !== this.epoch || this.stopped) return;
+            const accepted = await this.store.recordDeviceEvent(
+              event,
+              receivedAt,
+            );
+            if (!accepted) {
+              this.event("MQTT_EVENT_REJECTED");
+              return;
+            }
+            // recordDeviceEvent chỉ trả về sau COMMIT; không ACK khi SQL thất bại.
+            if (
+              epoch !== this.epoch ||
+              this.stopped ||
+              !client.connected ||
+              !this.ready
+            )
+              return;
+            const key = `${device}:${event.event_id}`;
+            if (this.pendingEventAcks.has(key)) return;
+            if (this.pendingEventAcks.size >= 256) {
+              this.event("MQTT_EVENT_ACK_QUEUE_FULL");
+              return;
+            }
+            const pending = { deadline: this.now() + 10000 };
+            this.pendingEventAcks.set(key, pending);
+            client.publish(
+              `door/v1/devices/${device}/event-acks`,
+              eventAck(device, event.event_id, this.now()),
+              { qos: 1, retain: false },
+              (error) => {
+                if (this.pendingEventAcks.get(key) === pending)
+                  this.pendingEventAcks.delete(key);
+                if (error) this.event("MQTT_EVENT_ACK_FAILED");
+              },
+            );
+          })
+            .catch(() => this.event("MQTT_STORAGE_ERROR"))
+            .finally(() => --this.inbound);
+          return;
+        }
         const keys =
           kind === "presence"
             ? ["v", "device_id", "boot_id", "status", "timestamp"]
@@ -184,6 +243,7 @@ export class MqttBackend {
       if (epoch !== this.epoch) return;
       this.ready = false;
       this.pendingAcks.clear();
+      this.pendingEventAcks.clear();
       for (const p of this.presences.values()) p.directAt = undefined;
       // Tạo client mới khi nối lại, không phát lại outbox MQTT.js của phiên cũ.
       client.end(true);
@@ -308,13 +368,19 @@ export class MqttBackend {
   async dispatch() {
     await this.expire();
     if (
-      [...this.pendingAcks.values()].some((deadline) => this.now() >= deadline)
+      [...this.pendingAcks.values()].some(
+        (deadline) => this.now() >= deadline,
+      ) ||
+      [...this.pendingEventAcks.values()].some(
+        ({ deadline }) => this.now() >= deadline,
+      )
     ) {
       // MQTT 3.1.1 không có message expiry; bỏ client để giải phóng outbox chưa ACK.
       this.event("MQTT_PUBACK_TIMEOUT");
       this.ready = false;
       this.client?.end(true);
       this.pendingAcks.clear();
+      this.pendingEventAcks.clear();
       return;
     }
     if (!this.ready || !this.client?.connected) return;
@@ -380,5 +446,6 @@ export class MqttBackend {
     this.client?.end(true);
     this.presences.clear();
     this.pendingAcks.clear();
+    this.pendingEventAcks.clear();
   }
 }

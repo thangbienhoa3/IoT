@@ -9,6 +9,7 @@ constexpr size_t max_payload = 1024;
 
 struct Message {
     uint32_t connection = 0;
+    uint64_t received_ms = 0; // Lúc nhận đủ bản tin, độc lập thời điểm main xử lý.
     size_t length = 0;
     char bytes[max_payload];
 };
@@ -17,9 +18,10 @@ class Assembler {
   public:
     const Message *feed(std::string_view expected_topic, const char *topic, int topic_length,
                         bool retained, const char *data, int length, int offset, int total,
-                        uint32_t connection = 0);
+                        uint32_t connection = 0, uint64_t received_ms = 0);
     void reset();
     bool rejected() const { return rejected_; }
+    bool pending() const { return expected_ != 0; }
 
   private:
     Message message_{};
@@ -41,6 +43,11 @@ bool decode_config(const void *data, size_t length, Config &config);
 std::string public_config(const Config &config, bool clock_synced);
 std::string presence(std::string_view device, std::string_view boot, bool online, bool synced,
                      int64_t now);
+
+std::string device_test(std::string_view device, std::string_view boot, std::string_view event,
+                        std::string_view source, uint32_t seq, bool synced, int64_t now);
+// Trả event_id khi ACK ứng dụng hợp lệ; chuỗi rỗng nghĩa là bỏ bản tin.
+std::string event_ack(std::string_view input, std::string_view device);
 
 class Commands {
   public:

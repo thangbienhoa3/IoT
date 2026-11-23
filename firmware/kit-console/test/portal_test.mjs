@@ -92,3 +92,19 @@ assert.match(element("mqtt_result").textContent, /Đã lưu/);
 await poll();
 assert.doesNotMatch(element("status").textContent, /password|synthetic-secret/);
 console.log("PORTAL02 passed: MQTT form and token, Wi-Fi without LAN URL, write-only password");
+
+
+status = { ...status, server: "MQTT_ONLINE" };
+await poll();
+assert.equal(element("mqtt_test_section").hidden, false);
+assert.equal(element("test_event").disabled, false);
+await element("test_event").onclick();
+assert.equal(calls.at(-1).url, "/api/v1/test-event");
+assert.equal(calls.at(-1).token, "__TOKEN__");
+assert.deepEqual(calls.at(-1).body, {});
+assert.equal(element("test_event").disabled, true);
+assert.match(element("event_result").textContent, /Backend đã lưu/);
+status = { ...status, server: "MQTT_PRESENCE_PENDING" };
+await poll();
+assert.equal(element("test_event").disabled, true);
+console.log("PORTAL03 đạt: nút thử chỉ bật khi MQTT online, có token và không sửa BOOT");

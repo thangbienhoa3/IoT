@@ -89,6 +89,12 @@
       <button>Lưu cấu hình MQTT</button>
       <p id="mqtt_result" role="status"></p>
     </form>
+    <section id="mqtt_test_section" hidden>
+      <h2>Sự kiện thử thiết bị</h2>
+      <p>Chỉ thử đường truyền và lưu dữ liệu, không phải nhận diện hay cho phép mở cửa.</p>
+      <button id="test_event" type="button" disabled>Gửi sự kiện thử</button>
+      <p id="event_result" role="status"></p>
+    </section>
     <p>Hotspot được giữ mở đến khi khởi động lại kit.</p>
     <form id="hotspot">
       <label
@@ -189,6 +195,15 @@
         $("mqtt_result").textContent = e.message;
       }
     };
+    $("test_event").onclick = async () => {
+      $("test_event").disabled = true;
+      try {
+        await api("test-event", {});
+        $("event_result").textContent = "Yêu cầu đã xếp hàng. Xem bộ đếm accepted để xác nhận Backend đã lưu.";
+      } catch {
+        $("event_result").textContent = "Chưa tạo được sự kiện. Kiểm tra trạng thái MQTT, hàng đợi và chờ ít nhất một giây.";
+      }
+    };
     $("hotspot").onsubmit = async (e) => {
       e.preventDefault();
       if ($("ap_new").value !== $("ap_confirm").value) {
@@ -247,6 +262,8 @@
       try {
         const s = await api("status");
         mqtt = s.transport === "mqtt";
+        $("mqtt_test_section").hidden = !mqtt;
+        $("test_event").disabled = !mqtt || s.server !== "MQTT_ONLINE";
         $("server_field").hidden = $("ws_auth").hidden = mqtt;
         $("server").disabled = mqtt;
         $("mqtt_form").hidden = !mqtt;

@@ -32,6 +32,10 @@ export async function grantRuntime(
       insert: "command_id,target_boot_id,payload",
       update: "dispatched_at,broker_acked_at",
     },
+    device_events: {
+      insert:
+        "device_id,event_id,boot_id,event_type,occurred_at,received_at,payload",
+    },
     schema_migrations: {},
   };
   const versions = await client.query(
@@ -39,8 +43,10 @@ export async function grantRuntime(
   );
   for (const [table, permissions] of Object.entries(grants)) {
     if (
-      table === "mqtt_command_outbox" &&
-      !versions.some((v: { version: number }) => v.version === 2)
+      (table === "mqtt_command_outbox" &&
+        !versions.some((v: { version: number }) => v.version === 2)) ||
+      (table === "device_events" &&
+        !versions.some((v: { version: number }) => v.version === 3))
     )
       continue;
     const tableName = `${target}.${client.escapeId(table)}`;

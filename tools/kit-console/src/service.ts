@@ -348,6 +348,22 @@ export class KitService {
   commands() {
     return this.run(() => this.store.displayCommands());
   }
+  deviceEvents(id?: string) {
+    return this.run(async () => {
+      if (id) {
+        identifier(id);
+        const device = await this.store.get(id);
+        if (
+          !device ||
+          device.status !== "active" ||
+          !device.paired ||
+          !device.token_hash
+        )
+          throw new Error("MQTT_KIT_UNCLAIMED");
+      }
+      return this.store.deviceEvents(id);
+    });
+  }
   command(id: string, request: string) {
     return this.run(async () => {
       identifier(id);

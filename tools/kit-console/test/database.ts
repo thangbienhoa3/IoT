@@ -5,7 +5,7 @@ import { applySchema } from "../src/migrate.ts";
 import { grantRuntime } from "../src/grant-runtime.ts";
 export async function testDatabase(
   seed?: (client: Connection) => Promise<void>,
-  options: { legacySchema?: boolean } = {},
+  options: { legacySchema?: boolean; schemaVersion?: 2 } = {},
 ) {
   const socketPath = process.env.KIT_TEST_DB_SOCKET;
   if (!socketPath)
@@ -26,14 +26,25 @@ export async function testDatabase(
       `CREATE DATABASE ${client.escapeId(database)} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`,
     );
     await client.query(`USE ${client.escapeId(database)}`);
-    if (options.legacySchema)
+    await client.query("SET SESSION time_zone='+00:00'");
+    if (options.legacySchema || options.schemaVersion === 2) {
       await client.query(
         readFileSync(
           new URL("../../../database/mariadb/001_initial.sql", import.meta.url),
           "utf8",
         ),
       );
-    else await applySchema(client);
+      if (options.schemaVersion === 2)
+        await client.query(
+          readFileSync(
+            new URL(
+              "../../../database/mariadb/002_mqtt_outbox.sql",
+              import.meta.url,
+            ),
+            "utf8",
+          ),
+        );
+    } else await applySchema(client);
     await grantRuntime(client, database, "kit_test_app");
     if (seed) await seed(client);
   } finally {

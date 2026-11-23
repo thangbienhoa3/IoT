@@ -1,6 +1,6 @@
 # Giao thức MQTT v1 cho Kit Console
 
-D2.1 đặc tả lệnh thử LCD `display.set` giữa Backend và Kit. Hai bên kết nối broker bằng MQTT 3.1.1 qua TLS. Kit dùng clean session và đăng ký lại topic khi kết nối lại.
+D2.1 đặc tả lệnh thử LCD `display.set` giữa Backend và Kit; D4.2 bổ sung sự kiện thử `device.test` và xác nhận lưu DB. Hai bên kết nối broker bằng MQTT 3.1.1 qua TLS. Kit dùng clean session và đăng ký lại topic khi kết nối lại.
 
 ## Kết nối và Client ID
 
@@ -15,8 +15,10 @@ Thay `{device_id}` bằng mã Kit, ví dụ `kit-01`. Mã là một cấp topic,
 | `door/v1/devices/{device_id}/commands` | Publish | Subscribe | 1 | Tắt |
 | `door/v1/devices/{device_id}/results` | Subscribe | Publish | 1 | Tắt |
 | `door/v1/devices/{device_id}/presence` | Subscribe | Publish | 1 | Bật |
+| `door/v1/devices/{device_id}/events` | Subscribe | Publish | 1 | Tắt |
+| `door/v1/devices/{device_id}/event-acks` | Publish | Subscribe | 1 | Tắt |
 
-D2.1 chốt ba topic trong bảng cho luồng thử LCD. Các topic `events`, `event-acks` và `telemetry` thuộc các bước sau trong [kế hoạch MQTT/LCD 7 ngày](../plans/ke-hoach-mqtt-cloud-7-ngay.md).
+D2.1 chốt ba topic đầu cho luồng thử LCD; D4.2 thêm hai topic sự kiện/xác nhận. `telemetry` vẫn thuộc bước sau trong [kế hoạch MQTT/LCD 7 ngày](../plans/ke-hoach-mqtt-cloud-7-ngay.md).
 
 ACL gắn username đã xác thực với topic được cấp. Mỗi tài khoản Kit chỉ có quyền trên topic chính xác của mình theo bảng. Backend được cấp quyền theo các Kit phụ trách và chỉ gửi lệnh cho Kit đã claim. Từ chối các quyền ngoài bảng, kể cả đăng ký wildcard từ tài khoản Kit. Client ID và trường `device_id` trong JSON không cấp quyền.
 
@@ -45,7 +47,7 @@ Khi nghiệm thu D2.2, kiểm tra `kit-01` subscribe topic `commands` của mìn
 
 Kit tạo `boot_id` mới mỗi lần khởi động và giữ nguyên khi chỉ kết nối lại MQTT. Presence có năm trường bắt buộc gồm `v` (số nguyên 1), `device_id`, `boot_id`, `status` (`online` hoặc `offline`) và `timestamp` (UTC dạng `YYYY-MM-DDTHH:MM:SSZ`, hoặc `null` khi đồng hồ chưa đồng bộ).
 
-Ví dụ Kit báo online sau khi subscribe `commands` thành công:
+Firmware D4.2 chỉ báo online sau khi đăng ký cả `commands` và `event-acks` được cấp QoS 1, rồi nhận PUBACK cho presence online. Ví dụ presence:
 
 ```json
 {"v":1,"device_id":"kit-01","boot_id":"boot-abc","status":"online","timestamp":"2026-11-19T07:00:00Z"}
@@ -127,3 +129,59 @@ Các trường đều bắt buộc. `device_id` và `boot_id` là mã thực t�
 Kit ghi nhận ID và các trường đã giải mã trước khi thực thi. Với cùng ID và cùng nội dung, bản tin đến trong lúc xử lý không tạo lượt thực thi mới. Sau khi hoàn tất, Kit trả lại kết quả đã lưu. Cache D2 giữ tối đa 32 ID, gồm lệnh đang xử lý và kết quả còn hiệu lực. Giữ mục ít nhất đến hạn lệnh và đến khi xử lý xong. Khi cache đầy, từ chối lệnh mới với `busy` thay vì loại một mục còn hiệu lực.
 
 Backend kiểm tra topic, `device_id`, `command_id` và `boot_id` trước khi cập nhật trạng thái lệnh đang chờ. Chỉ nhận `flushed` hợp lệ trước timeout để đánh dấu thành công. Kết quả muộn hoặc sai phiên được ghi log. PUBACK xác nhận việc chuyển bản tin ở tầng MQTT. Trạng thái hiển thị lấy từ kết quả ứng dụng.
+
+
+## D4.2 — Sự kiện thử `device.test` và ACK sau commit
+
+Hợp đồng chốt trước khi triển khai song song Backend/firmware ngày 23/11/2026. Chỉ là sự kiện thử vận hành do người dùng kích hoạt; **không phải nhận diện khuôn mặt, access granted hoặc bằng chứng cửa mở**. Lưu vào bảng riêng `device_events` (migration 003), không chèn dữ liệu thử vào `access_events`.
+
+### Kit → Backend: events
+
+Topic `door/v1/devices/{device_id}/events`, MQTT 3.1.1, **QoS 1, retain=false**, JSON UTF-8 tối đa **1.024 byte**:
+
+```json
+{"v":1,"event_id":"boot-abc-1","device_id":"kit-01","boot_id":"boot-abc","type":"device.test","timestamp":null,"payload":{"source":"portal","seq":1}}
+```
+
+Tất cả bảy khóa gốc và hai khóa payload đều bắt buộc; không có khóa bổ sung hoặc trùng (kể cả tên khóa escape). `v` bằng số 1, `type` đúng `device.test`. `device_id`, `boot_id`, `event_id` là ASCII `[A-Za-z0-9_-]` dài 1–64, không whitespace. `timestamp` là UTC hợp lệ đúng `YYYY-MM-DDTHH:MM:SSZ` hoặc null khi Kit chưa đồng bộ giờ. `payload.source` chỉ nhận `button_short`, `portal`, `uart`; `seq` là số nguyên từ **1 đến 2.147.483.647**.
+
+Firmware hiện chọn **portal**, không triển khai button_short/uart trigger. Nút **Gửi sự kiện thử** gửi POST `/api/v1/test-event` trong hotspot có token portal; chỉ nhận khi MQTT online, cooldown tối thiểu 1 giây. HTTP chỉ xếp yêu cầu sang main task; phản hồi 202 không chứng minh event được lưu DB. Giữ nguyên thao tác BOOT giữ 3 giây mở portal, không thay pinout.
+
+Main task tạo `event_id = boot_id + '-' + seq` (boot hiện tại 32 ký tự hex), tăng seq sau khi thêm queue thành công. FIFO RAM tối đa **8 mục**, mỗi payload do firmware sinh tối đa 512 byte (trong giới hạn wire 1.024). Giữ nguyên ID/JSON/timestamp qua retry; khoảng cách **5 giây**, tối đa **10 lần enqueue** hoặc tuổi **120 giây** theo đồng hồ đơn điệu. Hết giới hạn chỉ kết luận chưa nhận xác nhận, không suy DB chưa lưu. Hết tuổi được xử lý ở tick kế tiếp trước phát lại; đổi đích kết nối bỏ queue cũ và ghi counter; **mất nguồn/reboot mất RAM outbox**. PUBACK tầng MQTT không xóa sự kiện; chỉ ACK ứng dụng hợp lệ mới xóa mục chờ. QoS 1 có thể tạo thêm bản trùng, Backend phải dedup bền DB.
+
+### Backend → Kit: event-acks
+
+Topic `door/v1/devices/{device_id}/event-acks`, **QoS 1, retain=false**, JSON UTF-8 tối đa **512 byte**:
+
+```json
+{"v":1,"device_id":"kit-01","event_id":"boot-abc-1","status":"accepted","timestamp":"2026-11-23T00:00:00Z"}
+```
+
+Đúng năm khóa bắt buộc, không khóa lạ/trùng; `status` chỉ `accepted`, timestamp UTC hợp lệ và **không null** do Backend tạo. Kit đối chiếu topic, QoS/retain, device ID, event ID đang pending và toàn bộ schema; ACK sai/trùng cho mục đã hoàn tất không được tăng accepted lần hai. Thời điểm nhận đủ frame được giữ kèm queue, để ACK tới trước hạn vẫn được chấp nhận khi main xử lý muộn do LCD; sau đó mới quét tuổi theo thời gian tick hiện tại. ACK không có boot_id vì event ID phải duy nhất theo thiết bị qua các boot. ID/correlation không thay xác thực TLS/ACL.
+
+Backend chỉ nhận events đúng topic/device và kit trong registry active/claimed (`paired=1`, token_hash còn). Không bắt buộc presence tươi khi nhận sự kiện retry; freshness vẫn bắt buộc cho lệnh điều khiển D4.1. JSON/UTF-8 lỗi, retain, sai QoS/type/version/schema hoặc sai định danh bị bỏ, chỉ log mã an toàn.
+
+**Transaction và dedup:** khóa duy nhất `(device_id,event_id)`. Bản mới INSERT và COMMIT thành công rồi mới publish event-acks. Bản trùng chỉ được ACK lại nếu boot/type/timestamp/source/seq giống bản đã commit; không thêm hàng thứ hai. Trùng ID nhưng khác nội dung là conflict, không ACK. DB lỗi/rollback tuyệt đối không phát ACK ứng dụng. Mất kết nối hoặc mất ACK sau commit được phục hồi bằng lần retry cùng ID: vẫn một hàng, Backend ACK lại. Thời điểm `received_at` của hàng đầu không bị retry ghi đè.
+
+Backend giới hạn 256 ACK chưa PUBACK, timeout 10 giây rồi đóng client để không giữ outbox MQTT.js vô hạn. ACK không có outbox bền riêng; nguồn retry là queue Kit và bản ghi event bền DB. Runtime chỉ SELECT/INSERT `device_events`, không UPDATE/DELETE; migration/ghi dữ liệu chỉ được thử trên MariaDB fixture trong phiên triển khai.
+
+### ACL D4.2 cần cấp trước khi thử EMQX
+
+**Đề xuất, chưa áp dụng/xác minh trên EMQX thật trong phiên D4.2.** Bốn quyền mới: Backend subscribe events/publish event-acks; mỗi Kit publish events của mình/subscribe event-acks của mình. Đặt các Allow trước Deny tương ứng; giữ tất cả quyền LCD/presence và chặn ngoài phạm vi. Bảng 12 rule tổng quát thay cho mẫu 8 rule D2.2 khi nâng D4.2:
+
+| Thứ tự | Đối tượng | Username | Thao tác | Topic | Quyền |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Username | `backend` | Publish | `door/v1/devices/+/commands` | Allow |
+| 2 | Username | `backend` | Subscribe | `door/v1/devices/+/results` | Allow |
+| 3 | Username | `backend` | Subscribe | `door/v1/devices/+/presence` | Allow |
+| 4 | Username | `backend` | Subscribe | `door/v1/devices/+/events` | Allow |
+| 5 | Username | `backend` | Publish | `door/v1/devices/+/event-acks` | Allow |
+| 6 | Username | `backend` | Publish & Subscribe | `#` | Deny |
+| 7 | All Users | | Subscribe | `door/v1/devices/${username}/commands` | Allow |
+| 8 | All Users | | Subscribe | `door/v1/devices/${username}/event-acks` | Allow |
+| 9 | All Users | | Publish | `door/v1/devices/${username}/results` | Allow |
+| 10 | All Users | | Publish | `door/v1/devices/${username}/presence` | Allow |
+| 11 | All Users | | Publish | `door/v1/devices/${username}/events` | Allow |
+| 12 | All Users | | Publish & Subscribe | `#` | Deny |
+
+Deployment D2.2 đã dùng chín rule với username cụ thể; cần đối chiếu rule Username/Client ID đang có trước khi thêm quyền, không thay/xóa mù quáng theo số dòng mẫu. Kit không được publish event-acks hoặc events của Kit khác; Backend không được giả events của Kit. Thử cả trường hợp cho phép và từ chối, kiểm SUBACK QoS1, cùng đối chứng nhận bản tin. Nếu chưa cấp quyền mới, Backend/firmware mới phải failclosed ở subscribe; không bỏ kiểm SUBACK để vượt ACL.

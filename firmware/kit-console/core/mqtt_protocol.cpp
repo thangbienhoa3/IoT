@@ -9,12 +9,13 @@ void Assembler::reset() {
     memset(message_.bytes, 0, message_.length);
     message_.length = 0;
     message_.connection = 0;
+    message_.received_ms = 0;
     expected_ = 0;
 }
 
 const Message *Assembler::feed(std::string_view expected_topic, const char *topic, int topic_length,
                                bool retained, const char *data, int length, int offset, int total,
-                               uint32_t connection) {
+                               uint32_t connection, uint64_t received_ms) {
     rejected_ = false;
     if (offset == 0 && (topic || !expected_)) {
         reset();
@@ -38,6 +39,7 @@ const Message *Assembler::feed(std::string_view expected_topic, const char *topi
     message_.length += length;
     if (message_.length != expected_) return nullptr;
     expected_ = 0;
+    message_.received_ms = received_ms;
     return &message_;
 }
 
@@ -449,5 +451,35 @@ std::string Commands::receive(std::string_view input, std::string_view device,
     else
         free->result = result(display(text.c_str()) ? nullptr : "display_error");
     return free->result;
+}
+
+std::string device_test(std::string_view device, std::string_view boot, std::string_view event,
+                        std::string_view source, uint32_t seq, bool synced, int64_t now) {
+    if (!id(device) || !id(boot) || !id(event) || seq == 0 || seq > 2147483647U ||
+        (source != "button_short" && source != "portal" && source != "uart")) return {};
+    const auto at = timestamp(synced, now);
+    int64_t parsed;
+    if (at != "null" && (at.size() != 22 || !instant(std::string_view(at).substr(1, 20), parsed))) return {};
+    const auto body = "{\"v\":1,\"event_id\":" + quote(event) + ",\"device_id\":" + quote(device) +
+        ",\"boot_id\":" + quote(boot) + ",\"type\":\"device.test\",\"timestamp\":" + at +
+        ",\"payload\":{\"source\":" + quote(source) + ",\"seq\":" + std::to_string(seq) + "}}";
+    return body.size() <= max_payload ? body : std::string{};
+}
+
+std::string event_ack(std::string_view input, std::string_view device) {
+    if (input.empty() || input.size() > 512 || !valid_string(input, false, false)) return {};
+    constexpr std::array<std::string_view, 5> keys = {"v", "device_id", "event_id", "status", "timestamp"};
+    std::array<std::string_view, keys.size()> fields{};
+    bool valid = true;
+    if (!Json(input).object([&](std::string_view key, std::string_view raw) {
+        const auto index = std::find(keys.begin(), keys.end(), key) - keys.begin();
+        if (static_cast<size_t>(index) >= fields.size() || !fields[index].empty()) valid = false;
+        else fields[index] = raw;
+    }) || !valid || fields[0] != "1" || decode(fields[1]) != device ||
+        !id(device) || decode(fields[3]) != "accepted") return {};
+    int64_t epoch;
+    const auto event = decode(fields[2]);
+    if (!id(event) || !instant(decode(fields[4]), epoch)) return {};
+    return event;
 }
 } // namespace kit::mqtt

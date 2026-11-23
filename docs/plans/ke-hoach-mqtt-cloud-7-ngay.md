@@ -148,11 +148,11 @@ Thời lượng: 4 giờ. Phụ thuộc: D2.2; nghiệm thu board dùng D3.2.
 
 #### D4.2 — Nhận sự kiện do board phát và kiểm tra lỗi DB
 
-- Trạng thái: Chưa bắt đầu
+- Trạng thái ngày 23/11/2026: **Đã triển khai và kiểm chứng local/host; chưa nghiệm thu bo thật.** Hai worker Backend/firmware hoàn tất và đã cross-check chỉ đọc theo hợp đồng chốt trước.
 - Dự trù: 1.5 giờ
 - Thực hiện: Board phát device.test thủ công qua thao tác thử được chọn không xung đột nút BOOT/portal, hoặc UART test command; backend dedup event_id, commit DB rồi event-acks. Không giả là face recognized/access granted. Nếu schema access_events không hợp, thêm bảng/kiểu sự kiện riêng qua migration thử. Queue event hữu hạn, ghi chính sách retry/outbox.
 - Đầu ra và tiêu chí hoàn tất: Một sự kiện thật từ board hiện trong DB; gửi trùng 3 lần chỉ lưu một bản. DB lỗi không ACK lưu thành công; commit xong mất ACK rồi retry vẫn không ghi trùng. Nêu rõ outbox RAM chỉ retry trong phiên; bảo toàn qua mất nguồn là mốc sau nếu chưa làm.
-- Bằng chứng: Chưa có. Điền đường dẫn báo cáo/video/log sau khi thực hiện.
+- Bằng chứng: [Báo cáo D4.2](../tests/mqtt-d4-2-2026-11-23.md): 47/47 test MariaDB, host firmware và hai build ESP-IDF đạt; dedup/DB lỗi/mất ACK sau commit đã có test. Dùng bảng device_events riêng qua migration 003, trigger portal, FIFO RAM 8 sự kiện/5 giây/10 lần/120 giây. Còn cấp ACL events/event-acks trên EMQX và nạp app-only có kiểm soát để nghiệm thu sự kiện thật.
 
 ### 2026-11-21 — Web Console gửi lệnh và nhận kết quả
 

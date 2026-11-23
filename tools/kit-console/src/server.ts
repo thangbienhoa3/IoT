@@ -104,6 +104,13 @@ export async function createServer(options: {
       "/api/admin/devices/:id/reset",
       async (req) => service.revoke(req.params.id),
     );
+    app.get("/api/admin/device-events", async () => ({
+      events: await service.deviceEvents(),
+    }));
+    app.get<{ Params: { id: string } }>(
+      "/api/admin/devices/:id/events",
+      async (req) => ({ events: await service.deviceEvents(req.params.id) }),
+    );
     app.post("/api/admin/pair", async (req) => service.pair(req.body));
     app.post<{ Params: { id: string } }>(
       "/api/admin/devices/:id/display",

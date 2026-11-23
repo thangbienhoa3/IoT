@@ -88,3 +88,16 @@ Lưu Wi-Fi hoặc đổi địa chỉ server giữ nguyên token. Portal không 
 - `ALREADY_REGISTERED`: server vẫn giữ đăng ký; không tự ghi đè. `AUTH_REJECTED`: token bị từ chối; kiểm tra server và chọn đúng thao tác trên. Lỗi mạng/server tạm thời được hiển thị riêng.
 
 Kiểm tra portal không cần bo: `node firmware/kit-console/test/portal_test.mjs`. Toàn bộ host test firmware: `bash firmware/kit-console/test/run-host.sh`. Tích hợp backend cần MariaDB tạm: `bash scripts/test-kit-mariadb.sh`; không dùng database thật để chạy test.
+
+
+## D4.2 — Sự kiện thử `device.test`
+
+Bản MQTT thêm nút **Gửi sự kiện thử** trong portal hotspot, chỉ bật khi `MQTT_ONLINE`. Endpoint `POST /api/v1/test-event` dùng token portal và giới hạn truy cập AP như cấu hình MQTT; chỉ nhận body rỗng hoặc `{}`. HTTP chỉ xếp yêu cầu vào queue; main task tạo sự kiện khi còn online. Có khoảng chờ tối thiểu một giây giữa các yêu cầu được nhận, và giữa các sự kiện được tạo. Không sửa nút BOOT giữ 3 giây mở portal, không thêm GPIO hoặc hành vi mở khóa. Nút thử chỉ kiểm chứng đường truyền/lưu dữ liệu, không phải nhận diện hay cấp quyền.
+
+- Event phát QoS 1, retain tắt trên `door/v1/devices/{device_id}/events`, source `portal`. `event_id` ghép boot ngẫu nhiên của phiên và seq tăng từ 1; timestamp có thể null trước đồng bộ giờ. Seq chỉ tăng khi sự kiện được thêm thành công, tối đa 2.147.483.647. Payload/ID/timestamp giữ nguyên khi retry.
+- Outbox RAM tĩnh giữ tối đa 8 sự kiện (mỗi JSON được sinh tối đa 512 byte, nằm trong giới hạn wire 1.024 byte). Chỉ phát đầu FIFO; mỗi 5 giây thử enqueue lại, tối đa 10 lượt kể cả enqueue lỗi hoặc tuổi 120 giây. Giữ pending qua reconnect cùng đích, không đặt lại lịch retry; đổi hostname/device/username thì bỏ và tăng counter. Không có lưu bền NVS: mất nguồn mất outbox.
+- PUBACK không xóa pending. Chỉ ACK ứng dụng hợp lệ <=512 byte, đúng topic/device/event ID, status `accepted` và UTC hợp lệ mới xóa đầu FIFO. Bỏ khóa lạ/trùng, retain/QoS sai và frame lỗi. ACK trùng không tăng accepted lần hai. MQTT QoS 1 vẫn có thể tạo bản trùng; backend phải dedup và chỉ ACK sau commit.
+- Một SUBSCRIBE chứa `commands` và `event-acks`, bắt buộc SUBACK có đủ hai grant QoS 1; sau đó vẫn chờ presence PUBACK như D3 mới báo online. Nếu ACL cloud chưa cấp quyền `event-acks`, Kit sẽ retry và không online. Hai bộ ghép mảnh cùng hai queue PSRAM hữu hạn tách lệnh và ACK; callback không vẽ LCD hoặc sửa outbox sự kiện.
+- Status có `mqtt_events_pending`, `mqtt_events_created`, `mqtt_events_accepted`, `mqtt_events_enqueue_failed`, `mqtt_events_expired`, `mqtt_events_exhausted`, `mqtt_events_overflow`, `mqtt_events_discarded`. Hết tuổi/lượt nghĩa là chưa nhận xác nhận, không chứng minh Backend chưa lưu nếu ACK bị mất. HTTP 202 chỉ xác nhận xếp yêu cầu, xem accepted và event feed Backend để xác minh lưu DB.
+
+Host test bao phủ JSON/ACK, retry mất ACK, giới hạn queue/tuổi/lượt, SUBACK thiếu/hạ QoS, cooldown và ACK xen giữa mảnh lệnh; kiểm thử portal xác minh token/nút chỉ bật online. Chưa flash, mở serial hoặc kiểm chứng D4.2 trên EMQX/ESP32-S3 thật trong phiên triển khai.

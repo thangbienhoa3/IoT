@@ -4,6 +4,8 @@ import mariadb from "mariadb";
 import { Store } from "../src/store.ts";
 import { databaseConfig } from "../src/db-config.ts";
 import { applySchema, applyUpgrade } from "../src/migrate.ts";
+import { grantRuntime } from "../src/grant-runtime.ts";
+import { createServer } from "../src/server.ts";
 import { testDatabase, ownerUrl } from "./database.ts";
 
 test("MA01 project constraints, append-only events and immutable command/device fields", async () => {
@@ -178,7 +180,7 @@ test("MA07 migration refuses nonempty database and preserves devices and command
   }
 });
 
-test("MA08 nâng v1→v2 giữ dữ liệu và constraints, từ chối khi runtime giữ lock", async () => {
+test("MA08 nâng v1→v3 giữ dữ liệu và constraints, từ chối khi runtime giữ lock", async () => {
   const database = await testDatabase(
     async (db) => {
       await db.query(
@@ -217,7 +219,7 @@ test("MA08 nâng v1→v2 giữ dữ liệu và constraints, từ chối khi runt
           "SELECT version FROM schema_migrations ORDER BY version",
         )
       ).map((v: { version: number }) => v.version),
-      [1, 2],
+      [1, 2, 3],
     );
     await assert.rejects(applyUpgrade(owner), /SCHEMA_VERSION_MISMATCH/);
     await assert.rejects(
@@ -226,6 +228,88 @@ test("MA08 nâng v1→v2 giữ dữ liệu và constraints, từ chối khi runt
     );
   } finally {
     await store.close();
+    await owner.end();
+  }
+});
+
+test("MA09 nâng v2→v3 giữ outbox/lịch sử, runtime chỉ SELECT/INSERT device_events", async () => {
+  const database = await testDatabase(
+    async (db) => {
+      await db.query(
+        "INSERT INTO devices(id,name) VALUES('upgrade-event','Kit thử')",
+      );
+      await db.query(`INSERT INTO device_commands(device_id,request_id,command_type,display_text,status,created_at,expires_at)
+      VALUES('upgrade-event','old-command','display_text','Chữ thử','pending','2026-01-01','2026-01-02')`);
+      await db.query(`INSERT INTO mqtt_command_outbox(command_id,target_boot_id,payload)
+      SELECT id,'old-boot','{}' FROM device_commands WHERE device_id='upgrade-event'`);
+    },
+    { schemaVersion: 2 },
+  );
+  const v2 = await Store.open(database);
+  assert.equal(v2.schemaVersion, 2);
+  assert.deepEqual(await v2.deviceEvents(), []);
+  await v2.close();
+  await assert.rejects(
+    createServer({
+      database,
+      mqtt: {
+        host: "localhost",
+        port: 8883,
+        username: "synthetic",
+        password: "synthetic-test-only",
+        clientId: "backend-worker-1",
+      },
+    }),
+    /MQTT_SCHEMA_UPGRADE_REQUIRED/,
+  );
+  const owner = await mariadb.createConnection({
+    ...databaseConfig(ownerUrl(database)),
+    multipleStatements: true,
+  });
+  try {
+    const before = await owner.query("SELECT * FROM mqtt_command_outbox");
+    const history = await owner.query("SELECT * FROM device_commands");
+    await applyUpgrade(owner);
+    assert.deepEqual(
+      await owner.query("SELECT * FROM mqtt_command_outbox"),
+      before,
+    );
+    assert.deepEqual(
+      await owner.query("SELECT * FROM device_commands"),
+      history,
+    );
+    await grantRuntime(
+      owner,
+      String(databaseConfig(database).database),
+      "kit_test_app",
+    );
+    const v3 = await Store.open(database);
+    try {
+      assert.equal(v3.schemaVersion, 3);
+      await v3.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
+        VALUES('upgrade-event','evt-1','boot-1','device.test','{"source":"uart","seq":1}')`);
+      await assert.rejects(
+        v3.query("UPDATE device_events SET payload='{}'"),
+        /STORAGE_UNAVAILABLE/,
+      );
+      await assert.rejects(
+        v3.query("DELETE FROM device_events"),
+        /STORAGE_UNAVAILABLE/,
+      );
+      await assert.rejects(
+        v3.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
+        VALUES('upgrade-event','evt-1','boot-1','device.test','{}')`),
+        /STORAGE_UNAVAILABLE/,
+      );
+      await assert.rejects(
+        v3.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
+        VALUES('upgrade-event','evt-2','boot-1','access.granted','{}')`),
+        /STORAGE_UNAVAILABLE/,
+      );
+    } finally {
+      await v3.close();
+    }
+  } finally {
     await owner.end();
   }
 });
