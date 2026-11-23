@@ -140,11 +140,11 @@ Thời lượng: 4 giờ. Phụ thuộc: D2.2; nghiệm thu board dùng D3.2.
 
 #### D4.1 — Thêm MQTT adapter và trạng thái lệnh
 
-- Trạng thái: Chưa bắt đầu
+- Trạng thái ngày 23/11/2026: **Đã triển khai và kiểm chứng local** với broker TLS giả lập, simulator D2.2 và MariaDB tạm; chưa nghiệm thu EMQX/bo thật.
 - Dự trù: 2.5 giờ
 - Thực hiện: Fastify nhận API có auth/ownership, kiểm tra kit online mới/boot_id rồi tạo lệnh + outbox trong transaction, dispatcher publish theo deadline. Subscribe results/presence; match topic, kit, command_id, boot_id và payload. Dùng command_id duy nhất; deadline LCD đề xuất 10 s, không replay sau restart. Chạy một worker trước.
 - Đầu ra và tiêu chí hoàn tất: API → broker → simulator/board → DB cập nhật pending/sent/flushed/failed/timed_out theo ánh xạ schema đã chốt. PUBACK không làm lệnh thành công. Restart dispatcher không gửi lại lệnh hết hạn. Migration chỉ chạy DB thử riêng sau kiểm tra và backup.
-- Bằng chứng: Chưa có. Điền đường dẫn báo cáo/video/log sau khi thực hiện.
+- Bằng chứng: [Báo cáo D4.1 và giới hạn nghiệm thu](../tests/mqtt-d4-1-2026-11-23.md). Ánh xạ API `flushed`/`timed_out` sang DB `acknowledged`/`expired`; migration 002 thêm outbox, giữ nguyên 001. Giữ quản trị loopback và claim hiện có; ownership nhiều người dùng thuộc D5.2.
 
 #### D4.2 — Nhận sự kiện do board phát và kiểm tra lỗi DB
 

@@ -1,0 +1,384 @@
+import type { ConnectionOptions } from "node:tls";
+import mqtt, { type MqttClient, type IClientOptions } from "mqtt";
+import { Store } from "./store.ts";
+import { identifier } from "./protocol.ts";
+import {
+  messageDevice,
+  mqttObject,
+  mqttText,
+  resultErrors,
+  stamp,
+  validStamp,
+} from "./mqtt-protocol.ts";
+import type { MqttConfig } from "./mqtt-config.ts";
+interface Presence {
+  boot: string;
+  status: "online" | "offline";
+  directAt?: number;
+}
+export class MqttBackend {
+  private client?: MqttClient;
+  private ready = false;
+  private stopped = false;
+  private failures = 0;
+  private epoch = 0;
+  private inbound = 0;
+  private timer?: ReturnType<typeof setTimeout>;
+  private presences = new Map<string, Presence>();
+  private pendingAcks = new Map<string, number>();
+  constructor(
+    private store: Store,
+    private config: MqttConfig,
+    private enqueue: <T>(operation: () => Promise<T>) => Promise<T>,
+    private event: (event: string) => void,
+    private now = Date.now,
+    private monotonic = () => performance.now(),
+  ) {
+    if (store.schemaVersion !== 2)
+      throw new Error("MQTT_SCHEMA_UPGRADE_REQUIRED");
+  }
+  start() {
+    if (this.stopped) return;
+    const epoch = ++this.epoch;
+    const clientOptions: IClientOptions & ConnectionOptions = {
+      protocol: "mqtts",
+      host: this.config.host,
+      port: this.config.port,
+      servername: this.config.host,
+      ca: this.config.ca,
+      username: this.config.username,
+      password: this.config.password,
+      clientId: this.config.clientId,
+      rejectUnauthorized: true,
+      protocolVersion: 4,
+      clean: true,
+      reconnectPeriod: 0,
+      connectTimeout: 6000,
+    };
+    const client = mqtt.connect(clientOptions);
+    this.client = client;
+    const filters = ["door/v1/devices/+/results", "door/v1/devices/+/presence"];
+    client.on("error", () => this.event("MQTT_CONNECTION_ERROR"));
+    client.on("connect", () => {
+      client.subscribe(filters, { qos: 1 }, (error, grants) => {
+        if (epoch !== this.epoch || this.stopped) return;
+        if (
+          error ||
+          grants?.length !== filters.length ||
+          filters.some(
+            (topic) => !grants.some((g) => g.topic === topic && g.qos === 1),
+          )
+        ) {
+          this.event("MQTT_SUBSCRIPTION_REJECTED");
+          client.end(true);
+          return;
+        }
+        this.ready = true;
+        this.failures = 0;
+      });
+    });
+    client.on("message", (topic, bytes, packet) => {
+      if (epoch !== this.epoch || this.stopped) return;
+      try {
+        const { device, kind } = messageDevice(topic);
+        if (packet.qos !== 1 || (kind === "results" && packet.retain))
+          throw new Error();
+        const keys =
+          kind === "presence"
+            ? ["v", "device_id", "boot_id", "status", "timestamp"]
+            : [
+                "v",
+                "device_id",
+                "boot_id",
+                "command_id",
+                "status",
+                "error_code",
+                "timestamp",
+              ];
+        const value = mqttObject(bytes, keys);
+        if (
+          value.v !== 1 ||
+          value.device_id !== device ||
+          !validStamp(value.timestamp)
+        )
+          throw new Error();
+        const boot = identifier(value.boot_id);
+        if (kind === "presence") {
+          if (value.status !== "online" && value.status !== "offline")
+            throw new Error();
+          // Xác nhận thời điểm nhận trực tiếp bằng đồng hồ đơn điệu, trước SQL await.
+          this.presence(device, boot, value.status, packet.retain);
+          if (value.status === "online" && !packet.retain) {
+            if (this.inbound >= 256) {
+              this.event("MQTT_QUEUE_FULL");
+              return;
+            }
+            const receivedAt = this.now();
+            ++this.inbound;
+            void this.enqueue(async () => {
+              if (epoch !== this.epoch) return;
+              await this.store.query(
+                `UPDATE devices SET last_seen_at=? WHERE id=? AND status='active'
+                AND paired=1 AND token_hash IS NOT NULL`,
+                [new Date(receivedAt), device],
+              );
+            })
+              .catch(() => this.event("MQTT_STORAGE_ERROR"))
+              .finally(() => --this.inbound);
+          }
+          return;
+        }
+        const command = identifier(value.command_id);
+        if (
+          (value.status !== "flushed" && value.status !== "failed") ||
+          (value.status === "flushed"
+            ? value.error_code !== null || value.timestamp === null
+            : typeof value.error_code !== "string" ||
+              !resultErrors.has(value.error_code))
+        )
+          throw new Error();
+        if (this.inbound >= 256) {
+          this.event("MQTT_QUEUE_FULL");
+          return;
+        }
+        ++this.inbound;
+        void this.enqueue(async () => {
+          if (epoch !== this.epoch) return;
+          await this.expire();
+          const row = (
+            await this.store.query(
+              `SELECT c.status,o.target_boot_id,o.dispatched_at
+            FROM device_commands c JOIN mqtt_command_outbox o ON o.command_id=c.id
+            WHERE c.id=? AND c.device_id=? AND c.command_type='display_text'`,
+              [command, device],
+            )
+          )[0];
+          if (
+            !row ||
+            row.target_boot_id !== boot ||
+            !row.dispatched_at ||
+            !["pending", "sent"].includes(row.status)
+          ) {
+            this.event("MQTT_RESULT_IGNORED");
+            return;
+          }
+          await this.store.query(
+            `UPDATE device_commands SET status=?,error_code=?,acknowledged_at=?
+            WHERE id=? AND status IN ('pending','sent') AND expires_at>?`,
+            [
+              value.status === "flushed" ? "acknowledged" : "failed",
+              value.error_code,
+              value.status === "flushed" ? new Date(this.now()) : null,
+              command,
+              new Date(this.now()),
+            ],
+          );
+        })
+          .catch(() => this.event("MQTT_STORAGE_ERROR"))
+          .finally(() => --this.inbound);
+      } catch {
+        this.event("MQTT_MESSAGE_REJECTED");
+      }
+    });
+    client.on("close", () => {
+      if (epoch !== this.epoch) return;
+      this.ready = false;
+      this.pendingAcks.clear();
+      for (const p of this.presences.values()) p.directAt = undefined;
+      // Tạo client mới khi nối lại, không phát lại outbox MQTT.js của phiên cũ.
+      client.end(true);
+      if (!this.stopped) {
+        const delay = Math.min(30000, 1000 * 2 ** Math.min(this.failures++, 5));
+        this.timer = setTimeout(() => this.start(), delay);
+        this.timer.unref();
+      }
+    });
+  }
+  private presence(
+    device: string,
+    boot: string,
+    status: "online" | "offline",
+    retained: boolean,
+  ) {
+    const prior = this.presences.get(device);
+    if (!prior && this.presences.size >= 1000) return;
+    if (status === "offline") {
+      if (!prior || prior.boot === boot)
+        this.presences.set(device, { boot, status });
+    } else if (!retained) {
+      // Giới hạn bộ nhớ cả khi broker nhận nhiều mã thiết bị không thuộc registry.
+      this.presences.set(device, { boot, status, directAt: this.monotonic() });
+    } else if (!prior) this.presences.set(device, { boot, status });
+  }
+  state(device: string) {
+    const p = this.presences.get(device);
+    const online =
+      !!p &&
+      p.status === "online" &&
+      p.directAt !== undefined &&
+      this.monotonic() - p.directAt < 45000 &&
+      this.ready &&
+      !!this.client?.connected;
+    return {
+      online,
+      boot_id: p?.boot,
+      presence: online
+        ? "online"
+        : p?.status === "offline"
+          ? "offline"
+          : p?.directAt !== undefined
+            ? "stale"
+            : "unconfirmed",
+    };
+  }
+  private async active(device: string) {
+    const d = await this.store.get(device);
+    return !!d && d.status === "active" && !!d.paired && !!d.token_hash;
+  }
+  async create(device: string, request: string, input: unknown) {
+    const content = mqttText(input);
+    return this.store.transaction(async () => {
+      if (!(await this.active(device))) throw new Error("MQTT_KIT_UNCLAIMED");
+      const prior = await this.store.displayCommand(device, request);
+      if (prior) {
+        if (prior.text !== content) throw new Error("ID_CONFLICT");
+        return prior;
+      }
+      const live = this.state(device);
+      if (!live.online) throw new Error("MQTT_OFFLINE");
+      const counts = await this.store.query(
+        `SELECT COUNT(*) AS total,
+        SUM(device_id=?) AS per_device FROM device_commands
+        WHERE status IN ('pending','sent') AND expires_at>?`,
+        [device, new Date(this.now())],
+      );
+      if (
+        Number(counts[0]?.total) >= 256 ||
+        Number(counts[0]?.per_device) >= 64
+      )
+        throw new Error("QUEUE_FULL");
+      const issued = Math.floor(this.now() / 1000) * 1000;
+      await this.store.query(
+        `INSERT INTO device_commands(device_id,request_id,command_type,display_text,status,created_at,expires_at)
+        VALUES(?,?,'display_text',?,'pending',?,?)`,
+        [device, request, content, new Date(issued), new Date(issued + 10000)],
+      );
+      const id = (
+        await this.store.query(
+          "SELECT id FROM device_commands WHERE device_id=? AND request_id=?",
+          [device, request],
+        )
+      )[0]!.id;
+      const payload = JSON.stringify({
+        v: 1,
+        device_id: device,
+        command_id: id,
+        type: "display.set",
+        target_boot_id: live.boot_id,
+        issued_at: stamp(issued),
+        expires_at: stamp(issued + 10000),
+        payload: { text: content },
+      });
+      if (Buffer.byteLength(payload) > 1024)
+        throw new Error("MQTT_PAYLOAD_TOO_LARGE");
+      await this.store.query(
+        "INSERT INTO mqtt_command_outbox(command_id,target_boot_id,payload) VALUES(?,?,?)",
+        [id, live.boot_id, payload],
+      );
+      return (await this.store.displayCommand(device, request))!;
+    });
+  }
+  async revoke(device: string) {
+    // Cùng transaction thu hồi claim: lệnh cũ không sống lại khi kit được ghép nối lại.
+    await this.store.query(
+      `UPDATE device_commands c JOIN mqtt_command_outbox o ON o.command_id=c.id
+      SET c.status='failed',c.error_code='REVOKED',c.acknowledged_at=NULL
+      WHERE c.device_id=? AND c.status IN ('pending','sent')`,
+      [device],
+    );
+  }
+  async expire() {
+    await this.store.query(
+      `UPDATE device_commands c JOIN mqtt_command_outbox o ON o.command_id=c.id
+      SET c.status='expired',c.error_code=NULL,c.acknowledged_at=NULL
+      WHERE c.status IN ('pending','sent') AND c.expires_at<=?`,
+      [new Date(this.now())],
+    );
+  }
+  async dispatch() {
+    await this.expire();
+    if (
+      [...this.pendingAcks.values()].some((deadline) => this.now() >= deadline)
+    ) {
+      // MQTT 3.1.1 không có message expiry; bỏ client để giải phóng outbox chưa ACK.
+      this.event("MQTT_PUBACK_TIMEOUT");
+      this.ready = false;
+      this.client?.end(true);
+      this.pendingAcks.clear();
+      return;
+    }
+    if (!this.ready || !this.client?.connected) return;
+    const rows = await this.store.query(
+      `SELECT c.id,c.device_id,o.target_boot_id,CAST(o.payload AS CHAR) AS payload
+      FROM device_commands c JOIN mqtt_command_outbox o ON o.command_id=c.id
+      WHERE c.status='pending' AND c.expires_at>? AND o.dispatched_at IS NULL
+      ORDER BY c.created_at,c.id LIMIT 32`,
+      [new Date(this.now())],
+    );
+    for (const row of rows) {
+      const live = this.state(row.device_id);
+      if (!live.online || live.boot_id !== row.target_boot_id) continue;
+      if (!(await this.active(row.device_id))) continue;
+      await this.store.query(
+        `UPDATE mqtt_command_outbox SET dispatched_at=? WHERE command_id=? AND dispatched_at IS NULL`,
+        [new Date(this.now()), row.id],
+      );
+      // Kiểm tra lại sau SQL await; publish một lần, không tự replay lệnh đã phát.
+      const fresh = this.state(row.device_id);
+      const deadline = Date.parse(JSON.parse(row.payload).expires_at);
+      if (
+        !fresh.online ||
+        fresh.boot_id !== row.target_boot_id ||
+        this.now() >= deadline
+      )
+        continue;
+      const client = this.client!;
+      const epoch = this.epoch;
+      this.pendingAcks.set(row.id, deadline);
+      client.publish(
+        `door/v1/devices/${row.device_id}/commands`,
+        row.payload,
+        { qos: 1, retain: false },
+        (error) => {
+          this.pendingAcks.delete(row.id);
+          if (this.stopped || epoch !== this.epoch) return;
+          void this.enqueue(async () => {
+            await this.expire();
+            if (error) {
+              this.event("MQTT_PUBLISH_FAILED");
+              return;
+            }
+            await this.store.query(
+              "UPDATE mqtt_command_outbox SET broker_acked_at=? WHERE command_id=?",
+              [new Date(this.now()), row.id],
+            );
+            await this.store.query(
+              `UPDATE device_commands SET status=IF(status='pending','sent',status),sent_at=COALESCE(sent_at,?)
+            WHERE id=?`,
+              [new Date(this.now()), row.id],
+            );
+          }).catch(() => this.event("MQTT_STORAGE_ERROR"));
+        },
+      );
+    }
+  }
+  close() {
+    this.stopped = true;
+    this.ready = false;
+    ++this.epoch;
+    if (this.timer) clearTimeout(this.timer);
+    this.client?.end(true);
+    this.presences.clear();
+    this.pendingAcks.clear();
+  }
+}

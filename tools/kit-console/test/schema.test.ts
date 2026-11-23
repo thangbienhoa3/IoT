@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import mariadb from "mariadb";
 import { Store } from "../src/store.ts";
 import { databaseConfig } from "../src/db-config.ts";
-import { applySchema } from "../src/migrate.ts";
+import { applySchema, applyUpgrade } from "../src/migrate.ts";
 import { testDatabase, ownerUrl } from "./database.ts";
 
 test("MA01 project constraints, append-only events and immutable command/device fields", async () => {
@@ -169,8 +169,63 @@ test("MA07 migration refuses nonempty database and preserves devices and command
     const commands = await owner.query("SELECT * FROM device_commands");
     await assert.rejects(applySchema(owner), /TARGET_NOT_EMPTY/);
     assert.deepEqual(await owner.query("SELECT * FROM devices"), devices);
-    assert.deepEqual(await owner.query("SELECT * FROM device_commands"), commands);
+    assert.deepEqual(
+      await owner.query("SELECT * FROM device_commands"),
+      commands,
+    );
   } finally {
+    await owner.end();
+  }
+});
+
+test("MA08 nâng v1→v2 giữ dữ liệu và constraints, từ chối khi runtime giữ lock", async () => {
+  const database = await testDatabase(
+    async (db) => {
+      await db.query(
+        "INSERT INTO devices(id,name) VALUES('legacy-mqtt','Kit cũ')",
+      );
+    },
+    { legacySchema: true },
+  );
+  const store = await Store.open(database);
+  await store.insertDisplay(
+    "legacy-mqtt",
+    "history",
+    "Chữ Việt",
+    123,
+    5000,
+    "display_flushed",
+  );
+  const owner = await mariadb.createConnection({
+    ...databaseConfig(ownerUrl(database)),
+    multipleStatements: true,
+  });
+  try {
+    await assert.rejects(applyUpgrade(owner), /SERVER_ALREADY_RUNNING/);
+    await store.close();
+    const devices = await owner.query("SELECT * FROM devices");
+    const commands = await owner.query("SELECT * FROM device_commands");
+    await applyUpgrade(owner);
+    assert.deepEqual(await owner.query("SELECT * FROM devices"), devices);
+    assert.deepEqual(
+      await owner.query("SELECT * FROM device_commands"),
+      commands,
+    );
+    assert.deepEqual(
+      (
+        await owner.query(
+          "SELECT version FROM schema_migrations ORDER BY version",
+        )
+      ).map((v: { version: number }) => v.version),
+      [1, 2],
+    );
+    await assert.rejects(applyUpgrade(owner), /SCHEMA_VERSION_MISMATCH/);
+    await assert.rejects(
+      owner.query(`INSERT INTO device_commands(device_id,command_type,request_id,display_text,status,created_at,expires_at)
+      VALUES('legacy-mqtt','display_text','invalid','x','flushed','2026-01-01','2026-01-02')`),
+    );
+  } finally {
+    await store.close();
     await owner.end();
   }
 });

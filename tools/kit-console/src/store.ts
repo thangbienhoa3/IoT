@@ -26,10 +26,13 @@ export class StorageError extends Error {
   }
 }
 export class Store {
-  private constructor(private readonly client: Connection) {}
+  private constructor(
+    private readonly client: Connection,
+    readonly schemaVersion: number,
+  ) {}
   static async open(
     connectionString?: string,
-    options: { recoverPending?: boolean } = {},
+    options: { recoverPending?: boolean; now?: () => number } = {},
   ) {
     const client = await mariadb.createConnection(
       databaseConfig(connectionString),
@@ -45,13 +48,33 @@ export class Store {
       const version = await client.query(
         "SELECT version FROM schema_migrations ORDER BY version",
       );
-      if (version.length !== 1 || version[0]?.version !== 1)
+      if (
+        version[0]?.version !== 1 ||
+        version.length > 2 ||
+        (version.length === 2 && version[1]?.version !== 2)
+      )
         throw new Error("SCHEMA_VERSION_MISMATCH");
       if (options.recoverPending !== false)
         await client.query(
-          "UPDATE device_commands SET status='failed',error_code='INTERRUPTED' WHERE command_type='display_text' AND status IN ('sent','received')",
+          "UPDATE device_commands SET status='failed',error_code='INTERRUPTED' WHERE command_type='display_text' AND status IN ('sent','received')" +
+            (version.length === 2
+              ? " AND NOT EXISTS(SELECT 1 FROM mqtt_command_outbox o WHERE o.command_id=device_commands.id)"
+              : ""),
         );
-      return new Store(client);
+      if (options.recoverPending !== false && version.length === 2) {
+        const restartAt = new Date(options.now?.() ?? Date.now())
+          .toISOString()
+          .slice(0, 23)
+          .replace("T", " ");
+        await client.execute(
+          `UPDATE device_commands c JOIN mqtt_command_outbox o ON o.command_id=c.id
+          SET c.status=IF(c.expires_at<=?,'expired','failed'),
+              c.error_code=IF(c.expires_at<=?,NULL,'INTERRUPTED')
+          WHERE c.status IN ('pending','sent') AND o.dispatched_at IS NOT NULL`,
+          [restartAt, restartAt],
+        );
+      }
+      return new Store(client, version.length);
     } catch (error) {
       await client.end().catch(() => {});
       throw error;
@@ -95,14 +118,24 @@ export class Store {
       throw error;
     }
   }
-  private commandSelect = `SELECT device_id,request_id,display_text AS text,
+  private get commandSelect() {
+    const mqtt = this.schemaVersion === 2;
+    return `SELECT device_id,request_id,display_text AS text,
+    ${
+      mqtt
+        ? `CASE WHEN EXISTS(SELECT 1 FROM mqtt_command_outbox o WHERE o.command_id=device_commands.id)
+      THEN CASE status WHEN 'acknowledged' THEN 'flushed' WHEN 'expired' THEN 'timed_out' ELSE status END ELSE`
+        : ""
+    }
     CASE WHEN status='acknowledged' THEN 'display_flushed'
       WHEN status='expired' THEN 'timeout'
       WHEN status='failed' AND error_code='INTERRUPTED' THEN 'interrupted'
       WHEN status='failed' AND error_code='DISCONNECTED' THEN 'disconnected'
-      ELSE status END AS status,
+      ELSE status END ${mqtt ? "END" : ""} AS status,
+    id AS command_id,error_code,sent_at,acknowledged_at,expires_at,
     TIMESTAMPDIFF(MICROSECOND,'1970-01-01',created_at) DIV 1000 AS created
     FROM device_commands WHERE command_type='display_text'`;
+  }
   async displayCommands() {
     return this.query<Command>(
       this.commandSelect +

@@ -2,7 +2,7 @@ import mariadb, { type Connection } from "mariadb";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { databaseConfig } from "./db-config.ts";
-export async function applySchema(client: Connection) {
+async function requireMariaDB(client: Connection) {
   const version = String(
     (await client.query("SELECT VERSION() AS version"))[0].version,
   );
@@ -14,6 +14,9 @@ export async function applySchema(client: Connection) {
     (Number(parts[1]) === 10 && Number(parts[2]) < 6)
   )
     throw new Error("MARIADB_10_6_REQUIRED");
+}
+export async function applySchema(client: Connection) {
+  await requireMariaDB(client);
   const tables = await client.query(
     "SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()",
   );
@@ -26,6 +29,35 @@ export async function applySchema(client: Connection) {
       "utf8",
     ),
   );
+  await applyUpgrade(client);
+}
+export async function applyUpgrade(client: Connection) {
+  await requireMariaDB(client);
+  // Dùng cùng named lock với runtime; không nâng schema lúc backend đang chạy.
+  const lock = await client.query(
+    "SELECT GET_LOCK(CONCAT('kit-console:',LEFT(SHA2(DATABASE(),256),32)),0) AS locked",
+  );
+  if (lock[0]?.locked !== 1) throw new Error("SERVER_ALREADY_RUNNING");
+  try {
+    const versions = await client.query(
+      "SELECT version FROM schema_migrations ORDER BY version",
+    );
+    if (versions.length !== 1 || versions[0]?.version !== 1)
+      throw new Error("SCHEMA_VERSION_MISMATCH");
+    await client.query(
+      readFileSync(
+        new URL(
+          "../../../database/mariadb/002_mqtt_outbox.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  } finally {
+    await client.query(
+      "SELECT RELEASE_LOCK(CONCAT('kit-console:',LEFT(SHA2(DATABASE(),256),32)))",
+    );
+  }
 }
 if (
   process.argv[1] &&
@@ -39,11 +71,12 @@ if (
       ),
       multipleStatements: true,
     });
-    await applySchema(client);
-    console.log("Đã tạo schema MariaDB phiên bản 1 trong database trống.");
+    if (process.env.KIT_MIGRATION_UPGRADE === "1") await applyUpgrade(client);
+    else await applySchema(client);
+    console.log("Đã áp dụng schema MariaDB phiên bản 2.");
   } catch {
     console.error(
-      "Migration thất bại. Kiểm tra MariaDB >=10.6, quyền và database đích trống. DDL có thể đã tạo một phần; không tự xóa/chạy lại.",
+      "Migration thất bại. Kiểm tra MariaDB >=10.6, quyền và database đích (trống để tạo mới, phiên bản 1 để nâng cấp có chủ đích). DDL có thể đã tạo một phần; không tự xóa/chạy lại.",
     );
     process.exitCode = 1;
   } finally {

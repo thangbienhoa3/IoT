@@ -1,3 +1,5 @@
+import { MqttBackend } from "./mqtt-backend.ts";
+import type { MqttConfig } from "./mqtt-config.ts";
 import { randomInt } from "node:crypto";
 import { Store, type Command } from "./store.ts";
 import { hash, secret, identifier, text, record, VERSION } from "./protocol.ts";
@@ -24,7 +26,22 @@ export class KitService {
     readonly store: Store,
     readonly now = Date.now,
     readonly commandMs = 5000,
-  ) {}
+    mqttConfig?: MqttConfig,
+    monotonic?: () => number,
+  ) {
+    if (mqttConfig) {
+      this.mqtt = new MqttBackend(
+        store,
+        mqttConfig,
+        (op) => this.run(op),
+        (event) => this.event("mqtt", event),
+        now,
+        monotonic,
+      );
+      this.mqtt.start();
+    }
+  }
+  readonly mqtt?: MqttBackend;
   // One process owns this database (Store holds a session advisory lock).
   // Serialize complete operations, including WS frames/timers, across SQL awaits.
   private run<T>(operation: () => Promise<T>): Promise<T> {
@@ -137,6 +154,11 @@ export class KitService {
       );
   }
   attach(id: string, token: string, socket: WebSocket) {
+    // Không nhận hai transport điều khiển cùng lúc trong chế độ MQTT.
+    if (this.mqtt) {
+      socket.close(1008, "MQTT_MODE");
+      return;
+    }
     // Install listeners synchronously: frames may arrive immediately after upgrade.
     this.sockets.add(socket);
     let c: Connection | undefined;
@@ -272,10 +294,13 @@ export class KitService {
   revoke(id: string) {
     return this.run(async () => {
       identifier(id);
-      await this.store.query(
-        "UPDATE devices SET token_hash=NULL,paired=0,code_hash='',expires=0,attempts=0 WHERE id=?",
-        [id],
-      );
+      await this.store.transaction(async () => {
+        await this.store.query(
+          "UPDATE devices SET token_hash=NULL,paired=0,code_hash='',expires=0,attempts=0 WHERE id=?",
+          [id],
+        );
+        if (this.mqtt) await this.mqtt.revoke(id);
+      });
       const c = this.connections.get(id);
       if (c) {
         c.socket.close(1008, "REVOKED");
@@ -287,6 +312,7 @@ export class KitService {
   }
   sweep() {
     return this.run(async () => {
+      if (this.mqtt) await this.mqtt.dispatch();
       for (const [id, c] of this.connections) {
         const d = await this.store.get(id);
         if (
@@ -309,21 +335,37 @@ export class KitService {
       );
       return devices.map((d) => ({
         ...d,
+        ...(this.mqtt ? this.mqtt.state(String(d.id)) : {}),
         online:
           d.status === "active" &&
           !!d.paired &&
-          this.connections.has(String(d.id)),
+          (this.mqtt
+            ? this.mqtt.state(String(d.id)).online
+            : this.connections.has(String(d.id))),
       }));
     });
   }
   commands() {
     return this.run(() => this.store.displayCommands());
   }
+  command(id: string, request: string) {
+    return this.run(async () => {
+      identifier(id);
+      identifier(request);
+      const d = await this.store.get(id);
+      if (!d || d.status !== "active" || !d.paired || !d.token_hash)
+        throw new Error("MQTT_KIT_UNCLAIMED");
+      const command = await this.store.displayCommand(id, request);
+      if (!command) throw new Error("COMMAND_NOT_FOUND");
+      return command;
+    });
+  }
   display(id: string, input: unknown) {
     return this.run(async () => {
       identifier(id);
       const body = record(input);
       const request = identifier(body.request_id);
+      if (this.mqtt) return this.mqtt.create(id, request, body.text);
       const content = text(body.text);
       const prior = await this.store.displayCommand(id, request);
       if (prior) {
@@ -376,6 +418,7 @@ export class KitService {
   }
   async close() {
     this.stopped = true;
+    this.mqtt?.close();
     await this.tail;
     for (const timer of this.helloTimers) clearTimeout(timer);
     for (const p of this.pending.values()) clearTimeout(p.timer);

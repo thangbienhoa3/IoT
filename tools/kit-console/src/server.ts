@@ -1,3 +1,4 @@
+import type { MqttConfig } from "./mqtt-config.ts";
 import Fastify from "fastify";
 import websocket from "@fastify/websocket";
 import serveStatic from "@fastify/static";
@@ -11,13 +12,24 @@ export async function createServer(options: {
   now?: () => number;
   commandMs?: number;
   webRoot?: string;
+  mqtt?: MqttConfig;
+  monotonic?: () => number;
 }) {
   const app = Fastify({ logger: false, bodyLimit: 4096 });
-  const service = new KitService(
-    await Store.open(options.database),
-    options.now,
-    options.commandMs,
-  );
+  const store = await Store.open(options.database, { now: options.now });
+  let service: KitService;
+  try {
+    service = new KitService(
+      store,
+      options.now,
+      options.commandMs,
+      options.mqtt,
+      options.monotonic,
+    );
+  } catch (error) {
+    await store.close();
+    throw error;
+  }
   let interval: ReturnType<typeof setInterval> | undefined;
   app.addHook("onClose", async () => {
     if (interval) clearInterval(interval);
@@ -36,13 +48,19 @@ export async function createServer(options: {
         .code(
           message === "UNAUTHORIZED"
             ? 401
-            : error instanceof StorageError || message === "SERVER_STOPPED"
-              ? 503
-              : ["OFFLINE", "ID_CONFLICT", "ALREADY_REGISTERED"].includes(
-                    message,
-                  )
-                ? 409
-                : 400,
+            : message === "COMMAND_NOT_FOUND"
+              ? 404
+              : error instanceof StorageError || message === "SERVER_STOPPED"
+                ? 503
+                : [
+                      "OFFLINE",
+                      "ID_CONFLICT",
+                      "ALREADY_REGISTERED",
+                      "MQTT_OFFLINE",
+                      "MQTT_KIT_UNCLAIMED",
+                    ].includes(message)
+                  ? 409
+                  : 400,
         )
         .send({
           error:
@@ -51,6 +69,12 @@ export async function createServer(options: {
               : /^[A-Z_]+$/.test(message)
                 ? message
                 : "INVALID_REQUEST",
+          ...(message.startsWith("MQTT_")
+            ? {
+                message:
+                  "Không thể gửi lệnh MQTT. Kiểm tra kit đã ghép nối, heartbeat mới và cấu hình kết nối.",
+              }
+            : {}),
         });
     });
     app.addHook("onRequest", async (req, reply) => {
@@ -85,6 +109,10 @@ export async function createServer(options: {
       "/api/admin/devices/:id/display",
       async (req) => service.display(req.params.id, req.body),
     );
+    app.get<{ Params: { id: string; request: string } }>(
+      "/api/admin/devices/:id/commands/:request",
+      async (req) => service.command(req.params.id, req.params.request),
+    );
     app.post("/api/v1/register", async (req) => {
       return service.register(req.body);
     });
@@ -117,11 +145,20 @@ export async function createServer(options: {
     );
     const webRoot = options.webRoot ?? resolve(import.meta.dirname, "../dist");
     if (existsSync(webRoot)) await app.register(serveStatic, { root: webRoot });
-    interval = setInterval(() => {
-      void service
-        .sweep()
-        .catch(() => service.event("server", "STORAGE_ERROR"));
-    }, 1000);
+    let sweeping = false;
+    interval = setInterval(
+      () => {
+        if (sweeping) return;
+        sweeping = true;
+        void service
+          .sweep()
+          .catch(() => service.event("server", "STORAGE_ERROR"))
+          .finally(() => {
+            sweeping = false;
+          });
+      },
+      options.mqtt ? 100 : 1000,
+    );
     interval.unref();
     return { app, service };
   } catch (error) {

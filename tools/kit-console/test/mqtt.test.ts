@@ -1,0 +1,598 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import mqtt, { type MqttClient } from "mqtt";
+import { createServer } from "../src/server.ts";
+import { testDatabase, ownerUrl } from "./database.ts";
+import { testBroker } from "./mqtt-broker.ts";
+import mariadb from "mariadb";
+import { databaseConfig } from "../src/db-config.ts";
+// @ts-expect-error Simulator JavaScript D2.2 được dùng trực tiếp trong test.
+import { createKit } from "../../mqtt-d22/kit.mjs";
+import { mqttObject, mqttText } from "../src/mqtt-protocol.ts";
+import { mqttConfigFromEnv } from "../src/mqtt-config.ts";
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until(check: () => boolean | Promise<boolean>) {
+  for (let i = 0; i < 300; ++i) {
+    if (await check()) return;
+    await delay(10);
+  }
+  throw new Error("Hết thời gian chờ kiểm thử MQTT");
+}
+async function fixture(t: TestContext, denySubscription = false) {
+  const broker = await testBroker();
+  if (denySubscription) broker.deny();
+  let app: Awaited<ReturnType<typeof createServer>> | undefined;
+  let kitClient: MqttClient | undefined;
+  t.after(async () => {
+    await app?.app.close();
+    kitClient?.end(true);
+    await broker.close();
+  });
+  let now = Math.floor(Date.now() / 1000) * 1000,
+    mono = 0,
+    flushes = 0,
+    auto = false;
+  const database = await testDatabase();
+  const config = {
+    host: "localhost",
+    port: broker.port,
+    clientId: "backend-worker-1",
+    username: "backend-test",
+    password: "synthetic-test-only",
+    ca: broker.ca,
+  };
+  kitClient = mqtt.connect({
+    protocol: "mqtts",
+    host: "localhost",
+    port: broker.port,
+    ca: broker.ca,
+    rejectUnauthorized: true,
+    clientId: "sim-kit-01",
+    protocolVersion: 4,
+    reconnectPeriod: 0,
+  });
+  const client = kitClient;
+  client.on("error", () => {});
+  await new Promise<void>((resolve, reject) => {
+    client.once("connect", () => resolve());
+    client.once("error", reject);
+  });
+  await new Promise<void>((resolve, reject) =>
+    client.subscribe("door/v1/devices/kit-01/commands", { qos: 1 }, (error) =>
+      error ? reject(error) : resolve(),
+    ),
+  );
+  const kit = createKit({
+    device: "kit-01",
+    boot: "boot-a",
+    now: () => now,
+    synced: () => true,
+    flush: () => {
+      ++flushes;
+    },
+  });
+  client.on("message", (topic, bytes) => {
+    if (auto)
+      void kit.receive(topic, bytes).then((result: unknown) => {
+        if (result)
+          client.publish(
+            "door/v1/devices/kit-01/results",
+            JSON.stringify(result),
+            { qos: 1 },
+          );
+      });
+  });
+  const publish = (topic: string, value: unknown, retain = false) =>
+    new Promise<void>((resolve, reject) =>
+      client.publish(
+        topic,
+        JSON.stringify(value),
+        { qos: 1, retain },
+        (error) => (error ? reject(error) : resolve()),
+      ),
+    );
+  const heartbeat = () =>
+    publish("door/v1/devices/kit-01/presence", kit.presence("online"), true);
+  await heartbeat(); // Retained tồn tại trước khi Backend subscribe.
+  app = await createServer({
+    database,
+    mqtt: config,
+    now: () => now,
+    monotonic: () => mono,
+  });
+  const server = app;
+  const token = (await server.app.inject("/api/admin/session")).json().token;
+  const admin = async (path: string, payload?: unknown) =>
+    server.app.inject({
+      method: payload === undefined ? "GET" : "POST",
+      url: `/api/admin/${path}`,
+      headers: { "x-admin-token": token, "content-type": "application/json" },
+      payload: payload === undefined ? undefined : JSON.stringify(payload),
+    });
+  const register = async (device = "kit-01", pair = true) => {
+    const registration = (
+      await server.app.inject({
+        method: "POST",
+        url: "/api/v1/register",
+        payload: { device_id: device },
+      })
+    ).json();
+    if (pair)
+      assert.equal(
+        (await admin("pair", { device_id: device, code: registration.code }))
+          .statusCode,
+        200,
+      );
+  };
+  await register();
+  if (denySubscription)
+    await until(() =>
+      server.service.events.some(
+        (e) => e.event === "MQTT_SUBSCRIPTION_REJECTED",
+      ),
+    );
+  else
+    await until(
+      () => server.service.mqtt!.state("kit-01").boot_id === "boot-a",
+    );
+  const send = (
+    request: string,
+    text: unknown = "Xin chào Việt Nam",
+    device = "kit-01",
+  ) => admin(`devices/${device}/display`, { request_id: request, text });
+  const command = (request: string) =>
+    server.service.store.displayCommand("kit-01", request);
+  const result = (
+    id: string,
+    extra: Record<string, unknown> = {},
+    topicDevice = "kit-01",
+  ) =>
+    publish(`door/v1/devices/${topicDevice}/results`, {
+      v: 1,
+      device_id: "kit-01",
+      boot_id: "boot-a",
+      command_id: id,
+      status: "flushed",
+      error_code: null,
+      timestamp: new Date(now).toISOString().replace(".000Z", "Z"),
+      ...extra,
+    });
+  return {
+    ...server,
+    broker,
+    database,
+    config,
+    admin,
+    send,
+    command,
+    result,
+    publish,
+    register,
+    enableSimulator: () => {
+      auto = true;
+    },
+    flushes: () => flushes,
+    heartbeat: async () => {
+      await heartbeat();
+      await until(() => server.service.mqtt!.state("kit-01").online);
+    },
+    advance: (ms: number) => {
+      now += ms;
+      mono += ms;
+    },
+    now: () => now,
+  };
+}
+
+test("MQB01 API → transaction/outbox → broker TLS/simulator D2.2 → flushed; PUBACK chỉ sent", async (t) => {
+  const f = await fixture(t);
+  assert.equal((await f.send("retained-only")).statusCode, 409);
+  await f.heartbeat();
+  f.broker.hold(true);
+  const response = await f.send("first", "Xin cha\u0300o Việt Nam");
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().status, "pending");
+  const id = response.json().command_id;
+  await until(() => f.broker.commands.length === 1);
+  assert.equal((await f.command("first"))?.status, "pending");
+  assert.equal(f.broker.commands[0]!.qos, 1);
+  assert.equal(f.broker.commands[0]!.retain, false);
+  const outbox = (
+    await f.service.store.query(
+      "SELECT command_id,CAST(payload AS CHAR) AS payload FROM mqtt_command_outbox WHERE command_id=?",
+      [id],
+    )
+  )[0]!;
+  assert.equal(JSON.parse(outbox.payload).payload.text, "Xin chào Việt Nam");
+  assert.equal(JSON.parse(outbox.payload).target_boot_id, "boot-a");
+  assert.equal(
+    Date.parse(JSON.parse(outbox.payload).expires_at) -
+      Date.parse(JSON.parse(outbox.payload).issued_at),
+    10000,
+  );
+  assert(Buffer.byteLength(outbox.payload) <= 1024);
+  f.broker.release();
+  await until(async () => (await f.command("first"))?.status === "sent");
+  assert.equal(
+    (
+      await f.service.store.query(
+        "SELECT acknowledged_at FROM device_commands WHERE id=?",
+        [id],
+      )
+    )[0]!.acknowledged_at,
+    null,
+  );
+  await f.result(id);
+  await until(async () => (await f.command("first"))?.status === "flushed");
+  assert.equal(
+    (
+      await f.service.store.query(
+        "SELECT status FROM device_commands WHERE id=?",
+        [id],
+      )
+    )[0]!.status,
+    "acknowledged",
+  );
+  const status = await f.admin("devices/kit-01/commands/first");
+  assert.equal(status.json().status, "flushed");
+  assert(!status.body.includes("synthetic-test-only"));
+  f.broker.hold(false);
+  f.enableSimulator();
+  assert.equal((await f.send("simulated")).statusCode, 200);
+  await until(async () => (await f.command("simulated"))?.status === "flushed");
+  assert.equal(f.flushes(), 1);
+  const snapshot = (await f.admin("devices")).json();
+  assert.equal(snapshot.devices[0].online, true);
+  assert(!JSON.stringify(snapshot).includes("synthetic-test-only"));
+});
+
+test("MQB02 results sai topic/boot/schema, failed, trùng và kết quả muộn không đảo trạng thái", async (t) => {
+  const f = await fixture(t);
+  await f.heartbeat();
+  const id = (await f.send("negative")).json().command_id;
+  await until(async () => (await f.command("negative"))?.status === "sent");
+  await f.result(id, { boot_id: "wrong-boot" });
+  await f.result(id, {}, "kit-02");
+  await f.result(id, { error_code: "not_valid" });
+  await delay(50);
+  assert.equal((await f.command("negative"))?.status, "sent");
+  await f.result(id, { status: "failed", error_code: "display_error" });
+  await until(async () => (await f.command("negative"))?.status === "failed");
+  const failed = await f.admin("devices/kit-01/commands/negative");
+  assert.equal(failed.json().error_code, "display_error");
+  await f.result(id);
+  await delay(40);
+  assert.equal((await f.command("negative"))?.status, "failed");
+  const timeoutId = (await f.send("deadline")).json().command_id;
+  await until(async () => (await f.command("deadline"))?.status === "sent");
+  f.advance(10000);
+  await f.service.sweep();
+  assert.equal((await f.command("deadline"))?.status, "timed_out");
+  await f.result(timeoutId);
+  await delay(40);
+  assert.equal((await f.command("deadline"))?.status, "timed_out");
+  assert.equal(
+    (
+      await f.service.store.query(
+        "SELECT status FROM device_commands WHERE id=?",
+        [timeoutId],
+      )
+    )[0]!.status,
+    "expired",
+  );
+});
+
+test("MQB03 retained/stale/offline, auth/claim/disabled và chuẩn hóa text", async (t) => {
+  const f = await fixture(t);
+  assert.equal((await f.send("retained")).statusCode, 409);
+  await f.heartbeat();
+  assert.equal((await f.send("live")).statusCode, 200);
+  f.advance(45000);
+  assert.equal(f.service.mqtt!.state("kit-01").presence, "stale");
+  assert.equal((await f.send("stale")).statusCode, 409);
+  await f.heartbeat();
+  await f.publish("door/v1/devices/kit-01/presence", {
+    v: 1,
+    device_id: "kit-01",
+    boot_id: "old-boot",
+    status: "offline",
+    timestamp: null,
+  });
+  await delay(20);
+  assert.equal(f.service.mqtt!.state("kit-01").online, true);
+  await f.publish("door/v1/devices/kit-01/presence", {
+    v: 1,
+    device_id: "kit-01",
+    boot_id: "boot-a",
+    status: "offline",
+    timestamp: null,
+  });
+  await until(() => !f.service.mqtt!.state("kit-01").online);
+  assert.equal((await f.send("offline")).statusCode, 409);
+  await f.heartbeat();
+  for (const text of [
+    "",
+    "\u00a0\u3000",
+    "x\n",
+    "x\u007f",
+    "\ud800",
+    "ế".repeat(43),
+  ])
+    assert.equal((await f.send("bad-text", text)).statusCode, 400);
+  assert.equal(
+    (
+      await f.app.inject({
+        method: "POST",
+        url: "/api/admin/devices/kit-01/display",
+        payload: { request_id: "forbidden", text: "x" },
+        headers: { "x-admin-token": "wrong-admin" },
+      })
+    ).statusCode,
+    403,
+  );
+  assert.equal(
+    (
+      await f.app.inject({
+        method: "POST",
+        url: "/api/admin/devices/kit-01/display",
+        headers: { host: "foreign.example" },
+        payload: { request_id: "foreign", text: "x" },
+      })
+    ).statusCode,
+    403,
+  );
+  await f.register("kit-02", false);
+  assert.equal((await f.send("other", "x", "kit-02")).statusCode, 409);
+  await f.service.store.query(
+    "UPDATE devices SET status='disabled' WHERE id='kit-01'",
+  );
+  assert.equal((await f.send("disabled")).statusCode, 409);
+  await f.service.store.query(
+    "UPDATE devices SET status='active' WHERE id='kit-01'",
+  );
+  const revokedId = (await f.send("revoked-command")).json().command_id;
+  assert.equal((await f.admin("devices/kit-01/reset", {})).statusCode, 200);
+  assert.equal((await f.command("revoked-command"))?.status, "failed");
+  assert.equal(
+    (await f.admin("devices/kit-01/commands/revoked-command")).statusCode,
+    409,
+  );
+  assert.equal(
+    (
+      await f.service.store.query(
+        "SELECT error_code FROM device_commands WHERE id=?",
+        [revokedId],
+      )
+    )[0]!.error_code,
+    "REVOKED",
+  );
+  await f.result(revokedId);
+  await delay(40);
+  assert.equal((await f.command("revoked-command"))?.status, "failed");
+  assert.equal((await f.send("after-revoke")).statusCode, 409);
+});
+
+test("MQB04 rollback outbox lỗi giữ transaction nguyên tử; runtime không sửa payload", async (t) => {
+  const f = await fixture(t);
+  await f.heartbeat();
+  // DDL chỉ trên database fixture mới. Ép INSERT outbox thất bại để kiểm tra rollback.
+  const owner = await mariadb.createConnection({
+    ...databaseConfig(ownerUrl(f.database)),
+    multipleStatements: true,
+  });
+  t.after(() => owner.end());
+  await owner.query(`CREATE TRIGGER reject_outbox BEFORE INSERT ON mqtt_command_outbox
+    FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Lỗi giả lập test'`);
+  assert.equal((await f.send("rollback")).statusCode, 503);
+  assert.equal(
+    (
+      await f.service.store.query(
+        "SELECT * FROM device_commands WHERE request_id='rollback'",
+      )
+    ).length,
+    0,
+  );
+  assert.equal(
+    (await f.service.store.query("SELECT * FROM mqtt_command_outbox")).length,
+    0,
+  );
+  assert.equal(f.broker.commands.length, 0);
+  await assert.rejects(
+    f.service.store.query("UPDATE mqtt_command_outbox SET payload='{}'"),
+    /STORAGE_UNAVAILABLE/,
+  );
+  await assert.rejects(
+    f.service.store.query("DELETE FROM mqtt_command_outbox"),
+    /STORAGE_UNAVAILABLE/,
+  );
+});
+
+test("MQB05 restart không replay lệnh hết hạn hoặc đã phát; duplicate không thêm outbox", async (t) => {
+  const f = await fixture(t);
+  await f.heartbeat();
+  const first = await f.send("restart");
+  await until(async () => (await f.command("restart"))?.status === "sent");
+  const duplicate = await f.send("restart");
+  assert.equal(duplicate.json().command_id, first.json().command_id);
+  assert.equal((await f.send("restart", "Khác")).statusCode, 409);
+  assert.equal(
+    (await f.service.store.query("SELECT * FROM mqtt_command_outbox")).length,
+    1,
+  );
+  f.advance(10000);
+  await f.app.close();
+  const restarted = await createServer({
+    database: f.database,
+    mqtt: f.config,
+    now: f.now,
+  });
+  t.after(() => restarted.app.close());
+  await until(
+    () => restarted.service.mqtt!.state("kit-01").boot_id === "boot-a",
+  );
+  assert.equal(restarted.service.mqtt!.state("kit-01").online, false);
+  await f.publish(
+    "door/v1/devices/kit-01/presence",
+    {
+      v: 1,
+      device_id: "kit-01",
+      boot_id: "boot-a",
+      status: "online",
+      timestamp: null,
+    },
+    true,
+  );
+  await until(() => restarted.service.mqtt!.state("kit-01").online);
+  await restarted.service.sweep();
+  await delay(100);
+  assert.equal(f.broker.commands.length, 1);
+  assert.equal(
+    (await restarted.service.store.displayCommand("kit-01", "restart"))?.status,
+    "timed_out",
+  );
+});
+
+test("MQB06 parser chặt, UTF-8 lỗi/khóa trùng và cấu hình TLS an toàn", () => {
+  assert.throws(() => mqttObject(Buffer.from('{"v":1,"\\u0076":1}'), ["v"]));
+  assert.throws(() => mqttObject(Buffer.from([0xff]), ["v"]));
+  assert.throws(() => mqttObject(Buffer.from(" ".repeat(1025)), []));
+  assert.equal(mqttText("a\u0300"), "à");
+  assert.equal(mqttConfigFromEnv({}), undefined);
+  assert.throws(() =>
+    mqttConfigFromEnv({ KIT_MQTT_ENABLED: "1", KIT_MQTT_HOST: "mqtts://bad" }),
+  );
+});
+
+test("MQB07 SUBACK QoS 0 bị từ chối, chưa cho gửi lệnh", async (t) => {
+  const f = await fixture(t, true);
+  await f.publish(
+    "door/v1/devices/kit-01/presence",
+    {
+      v: 1,
+      device_id: "kit-01",
+      boot_id: "boot-a",
+      status: "online",
+      timestamp: null,
+    },
+    true,
+  );
+  assert.equal((await f.send("denied-subscription")).statusCode, 409);
+  assert.equal(f.broker.commands.length, 0);
+});
+
+test("MQB08 TLS sai hostname hoặc không có CA bị từ chối", async (t) => {
+  const broker = await testBroker();
+  t.after(() => broker.close());
+  for (const wrongHost of [false, true]) {
+    const client = mqtt.connect({
+      protocol: "mqtts",
+      host: wrongHost ? broker.host : "localhost",
+      port: broker.port,
+      rejectUnauthorized: true,
+      reconnectPeriod: 0,
+      connectTimeout: 1000,
+      ...(wrongHost ? { ca: broker.ca } : {}),
+    });
+    await new Promise<void>((resolve, reject) => {
+      client.once("connect", () => {
+        client.end(true);
+        reject(new Error("TLS không được phép chấp nhận"));
+      });
+      client.once("error", (error: Error & { code?: string }) => {
+        client.end(true);
+        try {
+          if (wrongHost)
+            assert.equal(error.code, "ERR_TLS_CERT_ALTNAME_INVALID");
+          else
+            assert(
+              [
+                "DEPTH_ZERO_SELF_SIGNED_CERT",
+                "SELF_SIGNED_CERT_IN_CHAIN",
+              ].includes(error.code ?? ""),
+            );
+          resolve();
+        } catch (failure) {
+          reject(failure);
+        }
+      });
+    });
+  }
+});
+
+test("MQB09 timeout PUBACK đóng outbox MQTT.js, reconnect không phát lại lệnh hết hạn", async (t) => {
+  const f = await fixture(t);
+  await f.heartbeat();
+  f.broker.hold(true);
+  const id = (await f.send("no-puback")).json().command_id;
+  await until(() => f.broker.commands.length === 1);
+  f.advance(10000);
+  await f.service.sweep();
+  assert.equal((await f.command("no-puback"))?.status, "timed_out");
+  assert(f.service.events.some((e) => e.event === "MQTT_PUBACK_TIMEOUT"));
+  await until(() => f.broker.backendIds.length >= 2 && f.broker.backendReady());
+  await f.heartbeat();
+  await f.service.sweep();
+  assert.equal(f.broker.commands.length, 1);
+  assert(f.broker.backendIds.every((id) => id === "backend-worker-1"));
+  await f.result(id);
+  await delay(40);
+  assert.equal((await f.command("no-puback"))?.status, "timed_out");
+});
+
+test("MQB10 results tới trước PUBACK vẫn giữ flushed sau callback publish", async (t) => {
+  const f = await fixture(t);
+  await f.heartbeat();
+  f.broker.hold(true);
+  const id = (await f.send("early-result")).json().command_id;
+  await until(() => f.broker.commands.length === 1);
+  await f.result(id);
+  await until(
+    async () => (await f.command("early-result"))?.status === "flushed",
+  );
+  f.broker.release();
+  await until(
+    async () =>
+      !!(
+        await f.service.store.query(
+          "SELECT sent_at FROM device_commands WHERE id=?",
+          [id],
+        )
+      )[0]!.sent_at,
+  );
+  assert.equal((await f.command("early-result"))?.status, "flushed");
+});
+
+test("MQB11 offline chặn ngay cả khi queue SQL đã đầy", async (t) => {
+  const f = await fixture(t);
+  await f.heartbeat();
+  const owner = await mariadb.createConnection(
+    databaseConfig(ownerUrl(f.database)),
+  );
+  try {
+    await owner.beginTransaction();
+    await owner.query("SELECT id FROM devices WHERE id='kit-01' FOR UPDATE");
+    for (let i = 0; i < 260; ++i)
+      await f.publish("door/v1/devices/kit-01/presence", {
+        v: 1,
+        device_id: "kit-01",
+        boot_id: "boot-a",
+        status: "online",
+        timestamp: null,
+      });
+    await until(() =>
+      f.service.events.some((e) => e.event === "MQTT_QUEUE_FULL"),
+    );
+    await f.publish("door/v1/devices/kit-01/presence", {
+      v: 1,
+      device_id: "kit-01",
+      boot_id: "boot-a",
+      status: "offline",
+      timestamp: null,
+    });
+    await until(() => f.service.mqtt!.state("kit-01").presence === "offline");
+    assert.equal(f.service.mqtt!.state("kit-01").online, false);
+  } finally {
+    await owner.rollback();
+    await owner.end();
+  }
+});

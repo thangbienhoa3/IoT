@@ -10,7 +10,11 @@ export function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 export function identifier(value: unknown): string {
-  if (typeof value !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(value))
+  if (
+    typeof value !== "string" ||
+    !/^[a-zA-Z0-9_-]{1,64}$/.test(value) ||
+    /\s/u.test(value)
+  )
     throw new Error("INVALID_ID");
   return value;
 }
