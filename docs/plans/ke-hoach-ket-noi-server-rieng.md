@@ -346,3 +346,10 @@ Portal trên bo báo `LAN_READY`, `MQTT_ONLINE`, `clock_synced: true` và `mqtt_
 MQTTX nhận heartbeat trực tiếp và `flushed` cho `lcd-001` trên tài khoản Backend. Người dùng xác nhận LCD hiển thị. Bộ D3.2 đạt 1/20 lệnh tiếng Việt, còn 19 lệnh, reconnect, `expired` và `clock_unsynced`.
 
 Lượt tự động qua MQTTX khi người dùng vắng mặt hoàn thành đối chiếu `flushed` cho toàn bộ 20 lệnh. Lệnh quá hạn kiểm tra trên kết nối hiện tại trả `failed / expired`. Bằng chứng trực quan vẫn là 1/20. Chờ người dùng để đối chiếu phần LCD còn thiếu và thử reconnect Wi-Fi.
+
+
+## 25. Xử lý lỗi và chuẩn bị số đo D3 — 23/11/2026
+
+Đã bổ sung state machine chờ PUBACK đúng msg_id/generation cho presence, deadline 10 giây và heartbeat 15 giây; chỉ ACK hợp lệ reset backoff. Results được giữ đến PUBACK trong FIFO tĩnh 8 mục, retry tối đa 10 lần/60 giây, giữ payload qua reconnect cùng đích; khi đầy tạm ngừng lấy lệnh LCD mới. Hết tuổi/lượt/tràn/đổi đích có bộ đếm và log. Thêm log bộ nhớ mỗi 30 giây, stack MQTT trong status, công cụ ghi UART không chủ động reset và công cụ đo mốc client publish/result để tính RTT. Host test và build cả MQTT/TLS lẫn WebSocket mặc định với ESP-IDF 5.4.3 đạt; không flash hoặc chạy phép đo trên bo.
+
+Đã đối chiếu hai log UART cũ: 6 POWERON ở lượt đầu, 1 ở lượt đối chứng; chưa có bằng chứng đo điện/DTR/RTS để kết luận nguyên nhân. [Cập nhật D3 và checklist thực nghiệm](../tests/mqtt-d3-2-2026-11-20.md#cập-nhật-xử-lý-d3-trên-mã-nguồn--23112026) phân tách phần đã kiểm chứng trên host và phần còn thiếu trên ESP32-S3. D3.2 vẫn PARTIAL. Bước tiếp theo: chuẩn bị nạp app-only qua quy trình bảo toàn vùng flash, ghi UART liên tục, đo baseline bộ nhớ/RTT, rồi thử reconnect/nghẽn outbox và cô lập nguồn/cáp/serial. Giữ nguyên pinout LCD/loa; không commit/push trong phiên.

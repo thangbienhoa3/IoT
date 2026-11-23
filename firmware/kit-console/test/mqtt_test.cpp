@@ -1,5 +1,6 @@
 #include "config.hpp"
 #include "mqtt_protocol.hpp"
+#include "mqtt_delivery.hpp"
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -246,6 +247,131 @@ void cache_test() {
         R"({"v":1,"device_id":"kit-01","boot_id":"boot-abc","status":"online","timestamp":"2026-11-20T07:00:00Z"})");
     std::cout << "MQTT05 cache 32 ID, replay, conflict, busy, flushed, display_error và presence\n";
 }
+void presence_delivery_test() {
+    PresenceDelivery presence;
+    presence.begin(1, 100);
+    assert(presence.due(100));
+    presence.sent(10, 100);
+    assert(!presence.online()); // MQTT_PRESENCE_PENDING dù enqueue thành công.
+    assert(!presence.ack({1, 9, 101}));
+    assert(!presence.ack({3, 10, 101}));
+    assert(!presence.online());
+    assert(presence.ack({1, 10, 102}));
+    assert(presence.online() && !presence.timed_out(15100));
+    assert(!presence.due(15099) && presence.due(15100));
+    presence.sent(11, 15100);
+    assert(presence.online()); // Heartbeat chậm nhẹ không làm tụt online.
+    assert(!presence.ack({1, 10, 15101}));
+    assert(!presence.timed_out(25099));
+    assert(presence.timed_out(25100));
+    assert(!presence.ack({1, 11, 25100}));
+    presence.begin(3, 26000); // Disconnect/reconnect bỏ trạng thái phiên cũ.
+    presence.sent(11, 26000); // Cùng msg_id nhưng generation mới.
+    assert(!presence.ack({1, 11, 26001}) && !presence.online());
+    assert(presence.ack({3, 11, 26002}) && presence.online());
+    presence.begin(5, 0);
+    presence.sent(-1, 0);
+    assert(!presence.due(999) && presence.due(1000));
+    presence.sent(-2, 1000);
+    assert(presence.timed_out(10000));
+    presence.begin(7, 0);
+    presence.sent(20, 0);
+    assert(presence.ack({7, 20, 1}));
+    presence.sent(0, 15000);
+    assert(presence.online() && !presence.timed_out(24999));
+    presence.sent(-1, 16000);
+    assert(presence.timed_out(25000)); // Lỗi enqueue lặp không dời deadline.
+    std::cout << "MQTT06 presence chờ PUBACK, ACK cũ, generation, heartbeat và timeout\n";
+}
+
+void results_delivery_test() {
+    PendingResults pending;
+    Commands kit;
+    clock_at();
+    flush_ok = true;
+    flushes = 0;
+    const auto original = receive(kit, command());
+    assert(flushes == 1);
+    assert(pending.push(original, 0));
+    assert(pending.due(0) == original);
+    pending.sent(-2, 1, 0); // Outbox đầy sau khi LCD đã cập nhật.
+    assert(pending.counters.enqueue_failed == 1 && pending.size() == 1);
+    assert(pending.due(249).empty() && pending.due(250) == original);
+    pending.sent(44, 1, 250);
+    assert(pending.due(251).empty());
+    pending.ack({3, 44, 252});
+    pending.ack({1, 43, 252});
+    assert(pending.size() == 1);
+    pending.ack({1, 44, 253});
+    assert(pending.size() == 0 && pending.counters.delivered == 1 && flushes == 1);
+
+    assert(pending.push(original, 1000));
+    pending.sent(-1, 1, 1000);
+    pending.disconnected(); // Giữ cả kết quả chưa enqueue qua reconnect.
+    assert(pending.due(1001) == original);
+    pending.sent(45, 3, 1001);
+    pending.disconnected(); // Giữ cả kết quả enqueue nhưng chưa PUBACK.
+    assert(pending.counters.replays == 1 && pending.due(1002) == original);
+    pending.ack({3, 45, 1002}); // ACK trước reconnect không còn hợp lệ.
+    assert(pending.size() == 1);
+    pending.sent(45, 5, 1002);
+    pending.ack({3, 45, 1003});
+    assert(pending.size() == 1);
+    pending.ack({5, 45, 1003});
+    assert(pending.size() == 0);
+
+    assert(pending.push(original, 2000));
+    for (unsigned i = 0; i < PendingResults::max_attempts; ++i) {
+        const auto now = 2000 + i * PendingResults::retry_ms;
+        assert(pending.due(now) == original);
+        pending.sent(-1, 5, now);
+    }
+    assert(pending.due(2000 + PendingResults::max_attempts * PendingResults::retry_ms).empty());
+    assert(pending.size() == 0 && pending.counters.exhausted == 1);
+    for (size_t i = 0; i < PendingResults::capacity; ++i) assert(pending.push(original, 5000));
+    assert(pending.full() && !pending.push(original, 5000));
+    assert(pending.counters.overflow == 1);
+    pending.disconnected();
+    pending.expire(5000 + PendingResults::lifetime_ms);
+    assert(!pending.full() && pending.size() == 0);
+    assert(pending.counters.expired == PendingResults::capacity);
+    assert(!pending.push(std::string(PendingResults::max_result + 1, 'x'), 70000));
+    assert(pending.push(original, 70000));
+    pending.sent(46, 7, 70000);
+    assert(pending.due(79999).empty());
+    assert(pending.due(80000) == original); // Không PUBACK: retry có giới hạn.
+    pending.sent(47, 7, 80000);
+    pending.discard();
+    assert(pending.size() == 0 && pending.counters.discarded == 1);
+    // Kết quả đầu sẵn sàng ngay ở thời điểm push, kết quả sau không vượt đầu FIFO.
+    assert(pending.push("first", 90000));
+    assert(pending.due(90000) == "first");
+    pending.sent(50, 9, 90000);
+    assert(pending.push("second", 90001));
+    assert(pending.due(90001).empty());
+    pending.ack({9, 50, 90002});
+    assert(pending.due(90002) == "second");
+    pending.sent(-1, 9, 90002);
+    assert(pending.push("third", 90003));
+    assert(pending.due(90003).empty());
+    assert(pending.due(90252) == "second");
+    pending.sent(51, 9, 90252);
+    pending.ack({9, 51, 90253});
+    assert(pending.due(90253) == "third");
+    // Không cần gọi due() hay publish để cập nhật hết tuổi trong lúc chờ kết nối.
+    pending.expire(150003);
+    assert(pending.size() == 0);
+    assert(pending.counters.expired == PendingResults::capacity + 1);
+    // ACK đúng hạn được xử lý trước lượt quét TTL của tick đến muộn.
+    const auto delivered_before = pending.counters.delivered;
+    assert(pending.push("acked", 160000));
+    pending.sent(52, 9, 160000);
+    pending.ack({9, 52, 219999});
+    pending.expire(220000);
+    assert(pending.size() == 0 && pending.counters.delivered == delivered_before + 1);
+    assert(pending.counters.expired == PendingResults::capacity + 1);
+    std::cout << "MQTT07 results giữ payload gốc, retry, PUBACK, reconnect, tràn và giới hạn\n";
+}
 } // namespace
 
 int main() {
@@ -254,4 +380,6 @@ int main() {
     schema_test();
     deadlines_test();
     cache_test();
+    presence_delivery_test();
+    results_delivery_test();
 }

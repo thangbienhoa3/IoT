@@ -1,4 +1,5 @@
 #include "board.hpp"
+#include "esp_log.h"
 #include "sdkconfig.h"
 #ifndef CONFIG_KIT_TRANSPORT_MQTT
 #include "auth.hpp"
@@ -154,11 +155,12 @@ void load() {
 #endif
     nvs_close(h);
 }
-void stop_server(bool network_available = false) {
+void stop_server(bool network_available = false, bool reset_backoff = false) {
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
-    mqtt_transport::stop(network_available);
+    mqtt_transport::stop(network_available, reset_backoff);
 #else
     (void)network_available;
+    (void)reset_backoff;
     ++server_generation;
     if (client) {
         esp_websocket_client_stop(client);
@@ -601,6 +603,16 @@ void update_snapshot() {
     const auto config = kit::mqtt::public_config(mqtt_config, mqtt_transport::clock_synced());
     cJSON_AddRawToObject(root, "mqtt", config.c_str());
     cJSON_AddNumberToObject(root, "mqtt_dropped", mqtt_transport::dropped());
+    const auto delivery = mqtt_transport::diagnostics();
+    cJSON_AddNumberToObject(root, "mqtt_stack_free", delivery.mqtt_stack_free);
+    cJSON_AddNumberToObject(root, "mqtt_results_pending", delivery.pending);
+    cJSON_AddNumberToObject(root, "mqtt_results_enqueue_failed", delivery.counters.enqueue_failed);
+    cJSON_AddNumberToObject(root, "mqtt_results_expired", delivery.counters.expired);
+    cJSON_AddNumberToObject(root, "mqtt_results_exhausted", delivery.counters.exhausted);
+    cJSON_AddNumberToObject(root, "mqtt_results_overflow", delivery.counters.overflow);
+    cJSON_AddNumberToObject(root, "mqtt_results_discarded", delivery.counters.discarded);
+    cJSON_AddNumberToObject(root, "mqtt_results_delivered", delivery.counters.delivered);
+    cJSON_AddNumberToObject(root, "mqtt_results_replays", delivery.counters.replays);
 #endif
     cJSON_AddStringToObject(root, "wifi", wifi.name());
     cJSON_AddStringToObject(root, "server", server_state.c_str());
@@ -608,13 +620,36 @@ void update_snapshot() {
     cJSON_AddStringToObject(root, "error", last_error.c_str());
     cJSON_AddNumberToObject(root, "attempt_id", wifi.generation);
     cJSON_AddNumberToObject(root, "dropped_events", dropped_events.load());
-    cJSON_AddNumberToObject(root, "largest_internal",
-                            heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
-    cJSON_AddNumberToObject(root, "free_psram", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-    cJSON_AddNumberToObject(root, "stack_free", uxTaskGetStackHighWaterMark(nullptr));
+    const auto largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    const auto psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    const auto stack = uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t);
+    const auto minimum = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    cJSON_AddNumberToObject(root, "largest_internal", largest);
+    cJSON_AddNumberToObject(root, "free_psram", psram);
+    cJSON_AddNumberToObject(root, "stack_free", stack);
     cJSON_AddNumberToObject(root, "free_internal", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
-    cJSON_AddNumberToObject(root, "min_internal",
-                            heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(root, "min_internal", minimum);
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+    static uint64_t next_memory_log = 0;
+    static unsigned reported_losses = 0;
+    const unsigned losses = delivery.counters.expired + delivery.counters.exhausted +
+                            delivery.counters.overflow + delivery.counters.discarded;
+    if (losses != reported_losses) {
+        ESP_LOGW("kit_mqtt", "Results không giao được: hết tuổi=%u, hết lượt=%u, tràn=%u, đổi đích=%u",
+                 delivery.counters.expired, delivery.counters.exhausted,
+                 delivery.counters.overflow, delivery.counters.discarded);
+        reported_losses = losses;
+    }
+    if (now_ms() >= next_memory_log) {
+        ESP_LOGI("kit_memory", "Bộ nhớ (byte): min_internal=%u largest_internal=%u free_psram=%u "
+                 "stack_free=%u mqtt_stack_free=%u; results_chờ=%u enqueue_lỗi=%u",
+                 static_cast<unsigned>(minimum), static_cast<unsigned>(largest),
+                 static_cast<unsigned>(psram), static_cast<unsigned>(stack),
+                 delivery.mqtt_stack_free, static_cast<unsigned>(delivery.pending),
+                 delivery.counters.enqueue_failed);
+        next_memory_log = now_ms() + 30000;
+    }
+#endif
     cJSON_AddItemToObject(root, "networks", cJSON_Parse(networks.c_str()));
     auto value = json_string(root);
     std::lock_guard<std::mutex> lock(snapshot_mutex);
@@ -874,7 +909,7 @@ extern "C" void app_main() {
             }
         }
         if (config_changed)
-            stop_server(wifi.state == kit::WifiState::lan_ready);
+            stop_server(wifi.state == kit::WifiState::lan_ready, true);
         if (wifi.state == kit::WifiState::lan_ready)
             server_state = mqtt_transport::tick(mqtt_config, boot_id, now_ms());
 #else

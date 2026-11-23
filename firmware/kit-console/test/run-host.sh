@@ -10,3 +10,4 @@ flags=(-std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recov
     "$kit_dir/core/mqtt_protocol.cpp" -o "$out/mqtt-test"
 "$out/mqtt-test"
 node "$kit_dir/test/portal_test.mjs"
+node --test "$kit_dir/../../tools/mqtt-d22/measure-board.test.mjs"
