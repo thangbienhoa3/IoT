@@ -128,11 +128,11 @@ Thời lượng: 4 giờ. Phụ thuộc: D2.1, D2.2.
 
 #### D3.2 — Nạp app và thử MQTTX → LCD → results
 
-- Trạng thái: Chưa bắt đầu
+- Trạng thái ngày 20/11/2026: **Đã nạp app và đạt `lcd-001` trên màn hình thật.** `verify_flash` tại `0x20000` và SHA-256 vùng bảo vệ đạt. Lượt UART đối chứng 45 giây không ghi nhận boot lặp hay panic. Portal báo `LAN_READY`, `MQTT_ONLINE` và `clock_synced: true`. MQTTX nhận heartbeat của Kit và `flushed` cho `lcd-001`. Người dùng xác nhận LCD đã hiển thị. Chưa xác định nguyên nhân sáu lượt `POWERON` trong phép thử đầu.
 - Dự trù: 1.5 giờ
 - Thực hiện: Trước nạp: đối chiếu bo/partition/backup và security state, chỉ nạp app vào offset đã kiểm chứng của bo; không ghi layout face-smoke, không erase NVS. Gửi 20 lệnh tiếng Việt, quan sát LCD; board phát results sau render/flush thành công. Tắt Wi-Fi rồi khôi phục, ghi thời gian reconnect.
 - Đầu ra và tiêu chí hoàn tất: Video/ảnh LCD thật + UART + 20 command_id khớp. Sau reconnect không hiện lại chữ quá hạn. Đồng hồ chưa sync thì từ chối lệnh deadline. Build thành công hoặc ACK flushed đơn lẻ không thay cho quan sát panel.
-- Bằng chứng: Chưa có. Điền đường dẫn báo cáo/video/log sau khi thực hiện.
+- Bằng chứng: [Báo cáo D3.2 ngày 20/11/2026](../tests/mqtt-d3-2-2026-11-20.md). MQTTX nhận đủ 20/20 kết quả `flushed`. LCD được xác nhận trực tiếp 1/20. Đã nhận `failed / expired` trên kết nối hiện tại. Còn đối chiếu trực quan 19 nội dung, reconnect Wi-Fi, `expired` sau reconnect và `clock_unsynced`.
 
 ### 2026-11-20 — Backend MQTT và lưu kết quả MariaDB
 
@@ -140,19 +140,19 @@ Thời lượng: 4 giờ. Phụ thuộc: D2.2; nghiệm thu board dùng D3.2.
 
 #### D4.1 — Thêm MQTT adapter và trạng thái lệnh
 
-- Trạng thái: Chưa bắt đầu
+- Trạng thái ngày 23/11/2026: **Đã triển khai và kiểm chứng local** với broker TLS giả lập, simulator D2.2 và MariaDB tạm; chưa nghiệm thu EMQX/bo thật.
 - Dự trù: 2.5 giờ
 - Thực hiện: Fastify nhận API có auth/ownership, kiểm tra kit online mới/boot_id rồi tạo lệnh + outbox trong transaction, dispatcher publish theo deadline. Subscribe results/presence; match topic, kit, command_id, boot_id và payload. Dùng command_id duy nhất; deadline LCD đề xuất 10 s, không replay sau restart. Chạy một worker trước.
 - Đầu ra và tiêu chí hoàn tất: API → broker → simulator/board → DB cập nhật pending/sent/flushed/failed/timed_out theo ánh xạ schema đã chốt. PUBACK không làm lệnh thành công. Restart dispatcher không gửi lại lệnh hết hạn. Migration chỉ chạy DB thử riêng sau kiểm tra và backup.
-- Bằng chứng: Chưa có. Điền đường dẫn báo cáo/video/log sau khi thực hiện.
+- Bằng chứng: [Báo cáo D4.1 và giới hạn nghiệm thu](../tests/mqtt-d4-1-2026-11-23.md). Ánh xạ API `flushed`/`timed_out` sang DB `acknowledged`/`expired`; migration 002 thêm outbox, giữ nguyên 001. Giữ quản trị loopback và claim hiện có; ownership nhiều người dùng thuộc D5.2.
 
 #### D4.2 — Nhận sự kiện do board phát và kiểm tra lỗi DB
 
-- Trạng thái: Chưa bắt đầu
+- Trạng thái ngày 23/11/2026: **Đã triển khai và kiểm chứng local/host; chưa nghiệm thu bo thật.** Hai worker Backend/firmware hoàn tất và đã cross-check chỉ đọc theo hợp đồng chốt trước.
 - Dự trù: 1.5 giờ
 - Thực hiện: Board phát device.test thủ công qua thao tác thử được chọn không xung đột nút BOOT/portal, hoặc UART test command; backend dedup event_id, commit DB rồi event-acks. Không giả là face recognized/access granted. Nếu schema access_events không hợp, thêm bảng/kiểu sự kiện riêng qua migration thử. Queue event hữu hạn, ghi chính sách retry/outbox.
 - Đầu ra và tiêu chí hoàn tất: Một sự kiện thật từ board hiện trong DB; gửi trùng 3 lần chỉ lưu một bản. DB lỗi không ACK lưu thành công; commit xong mất ACK rồi retry vẫn không ghi trùng. Nêu rõ outbox RAM chỉ retry trong phiên; bảo toàn qua mất nguồn là mốc sau nếu chưa làm.
-- Bằng chứng: Chưa có. Điền đường dẫn báo cáo/video/log sau khi thực hiện.
+- Bằng chứng: [Báo cáo D4.2](../tests/mqtt-d4-2-2026-11-23.md): 47/47 test MariaDB, host firmware và hai build ESP-IDF đạt; dedup/DB lỗi/mất ACK sau commit đã có test. Dùng bảng device_events riêng qua migration 003, trigger portal, FIFO RAM 8 sự kiện/5 giây/10 lần/120 giây. Còn cấp ACL events/event-acks trên EMQX và nạp app-only có kiểm soát để nghiệm thu sự kiện thật.
 
 ### 2026-11-21 — Web Console gửi lệnh và nhận kết quả
 

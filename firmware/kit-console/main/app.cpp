@@ -1,20 +1,24 @@
 #include "board.hpp"
+#include "esp_log.h"
+#include "sdkconfig.h"
+#ifndef CONFIG_KIT_TRANSPORT_MQTT
 #include "auth.hpp"
+#include "esp_http_client.h"
+#include "esp_websocket_client.h"
+#include "frame.hpp"
+#endif
 #include "cJSON.h"
 #include "config.hpp"
 #include "driver/gpio.h"
 #include "esp_app_desc.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
-#include "esp_http_client.h"
 #include "esp_http_server.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_random.h"
 #include "esp_timer.h"
-#include "esp_websocket_client.h"
 #include "esp_wifi.h"
-#include "frame.hpp"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -22,6 +26,10 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "state.hpp"
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+#include "lwip/sockets.h"
+#include "mqtt_transport.hpp"
+#endif
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -30,6 +38,17 @@
 #include <string>
 namespace {
 constexpr const char *NS = "kit_console";
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+constexpr bool mqtt_mode = true;
+kit::mqtt::Config mqtt_config, pending_mqtt_config;
+esp_netif_t *portal_ap;
+std::mutex mqtt_config_mutex;
+bool mqtt_config_changed = false;
+std::mutex test_request_mutex;
+kit::mqtt::EventCooldown test_request_cooldown;
+#else
+constexpr bool mqtt_mode = false;
+#endif
 struct Config {
     char ssid[33] = {};
     char password[64] = {};
@@ -42,23 +61,29 @@ struct Event {
     char data[1025];
     uint64_t received;
 };
-enum { associated = 1, got_ip, lost_ip, configure, scan, retry_auth, recover_auth, ws_data, ws_down, ws_connected };
+enum { associated = 1, got_ip, lost_ip, configure, scan, retry_auth, recover_auth, ws_data, ws_down, ws_connected, test_device_event };
 ESP_EVENT_DEFINE_BASE(KIT_BARRIER);
 SemaphoreHandle_t barrier_done;
 std::atomic<unsigned> dropped_events{0};
 QueueHandle_t events;
-std::atomic<uint32_t> wifi_generation{0}, server_generation{0};
+std::atomic<uint32_t> wifi_generation{0};
 std::atomic<bool> portal_open{false};
 kit::WifiMachine wifi;
-kit::CommandCache cache;
 Config saved, candidate;
-bool trial = false, ap_on = false, scan_pending = false, paired = false, rejected = false;
+bool trial = false, ap_on = false, scan_pending = false;
 std::mutex snapshot_mutex;
-std::string snapshot = "{}", networks = "[]", last_error, ip, device_id, token, portal_token,
-            ap_password, session, boot_id;
+std::string snapshot = "{}", networks = "[]", last_error, ip, device_id, portal_token,
+            ap_password, boot_id;
+uint64_t button_at = 0;
+#ifndef CONFIG_KIT_TRANSPORT_MQTT
+std::atomic<uint32_t> server_generation{0};
+kit::CommandCache cache;
+bool paired = false, rejected = false;
+std::string token, session;
 esp_websocket_client_handle_t client = nullptr;
-uint64_t server_retry = 0, heartbeat_at = 0, server_seen = 0, button_at = 0;
+uint64_t server_retry = 0, heartbeat_at = 0, server_seen = 0;
 unsigned server_failures = 0;
+#endif
 std::string server_state = "WAIT_NETWORK";
 uint64_t now_ms() { return esp_timer_get_time() / 1000; }
 std::string random_hex(size_t bytes) {
@@ -91,6 +116,7 @@ void post(int kind, const char *data = "", int reason = 0) {
     if (xQueueSend(events, &e, 0) != pdTRUE)
         ++dropped_events;
 }
+#ifndef CONFIG_KIT_TRANSPORT_MQTT
 void set_token(const std::string &value) {
     nvs_handle_t h;
     ESP_ERROR_CHECK(nvs_open(NS, NVS_READWRITE, &h));
@@ -99,6 +125,7 @@ void set_token(const std::string &value) {
     nvs_close(h);
     token = value;
 }
+#endif
 void set_config(const Config &cfg) {
     nvs_handle_t h;
     ESP_ERROR_CHECK(nvs_open(NS, NVS_READWRITE, &h));
@@ -117,13 +144,25 @@ void load() {
     saved.ssid[32] = 0;
     saved.password[63] = 0;
     saved.server[127] = 0;
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+    kit::mqtt::Config stored;
+    n = sizeof(stored);
+    if (nvs_get_blob(h, kit::mqtt::config_key, &stored, &n) == ESP_OK)
+        kit::mqtt::decode_config(&stored, n, mqtt_config);
+#else
     char t[65] = {};
     n = sizeof(t);
     if (nvs_get_str(h, "token", t, &n) == ESP_OK)
         token = t;
+#endif
     nvs_close(h);
 }
-void stop_server() {
+void stop_server(bool network_available = false, bool reset_backoff = false) {
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+    mqtt_transport::stop(network_available, reset_backoff);
+#else
+    (void)network_available;
+    (void)reset_backoff;
     ++server_generation;
     if (client) {
         esp_websocket_client_stop(client);
@@ -133,8 +172,10 @@ void stop_server() {
     session.clear();
     paired = false;
     cache.clear();
+#endif
     server_state = "WAIT_NETWORK";
 }
+#ifndef CONFIG_KIT_TRANSPORT_MQTT
 void send(const char *type, cJSON *payload = nullptr) {
     if (!payload)
         payload = cJSON_CreateObject();
@@ -151,6 +192,7 @@ void result(const std::string &id, const char *status) {
     cJSON_AddStringToObject(p, "status", status);
     send("command.result", p);
 }
+#endif
 void wifi_event(void *, esp_event_base_t base, int32_t id, void *data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED)
         post(associated);
@@ -204,9 +246,37 @@ void portal(bool enabled) {
     ap_on = enabled;
     portal_open.store(enabled);
 }
+bool portal_access(httpd_req_t *req) {
+    if (!portal_open.load())
+        return false;
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+    // Issue the portal token only on the address of the setup hotspot.
+    esp_netif_ip_info_t ap_ip{};
+    sockaddr_storage local{};
+    socklen_t length = sizeof(local);
+    if (esp_netif_get_ip_info(portal_ap, &ap_ip) != ESP_OK ||
+        getsockname(httpd_req_to_sockfd(req), reinterpret_cast<sockaddr *>(&local), &length) != 0)
+        return false;
+    if (local.ss_family == AF_INET)
+        return reinterpret_cast<const sockaddr_in *>(&local)->sin_addr.s_addr == ap_ip.ip.addr;
+#if CONFIG_LWIP_IPV6
+    if (local.ss_family == AF_INET6) {
+        const auto &address = reinterpret_cast<const sockaddr_in6 *>(&local)->sin6_addr;
+        const uint8_t mapped_prefix[] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+        return memcmp(address.s6_addr, mapped_prefix, sizeof(mapped_prefix)) == 0 &&
+               memcmp(address.s6_addr + sizeof(mapped_prefix), &ap_ip.ip.addr,
+                      sizeof(ap_ip.ip.addr)) == 0;
+    }
+#endif
+    return false;
+#else
+    (void)req;
+    return true;
+#endif
+}
 bool portal_auth(httpd_req_t *req) {
     char supplied[80] = {};
-    return portal_open.load() &&
+    return portal_access(req) &&
            httpd_req_get_hdr_value_str(req, "X-Portal-Token", supplied, sizeof(supplied)) ==
                ESP_OK &&
            portal_token == supplied;
@@ -247,7 +317,7 @@ esp_err_t provision_handler(httpd_req_t *req) {
     auto ssid = field(root, "ssid"), password = field(root, "password"),
          server = field(root, "server");
     bool valid =
-        root && kit::valid_config(ssid, password, server) && strstr(body, "\\u0000") == nullptr;
+        root && kit::valid_config(ssid, password, server, !mqtt_mode) && strstr(body, "\\u0000") == nullptr;
     cJSON_Delete(root);
     if (!valid)
         return respond(req, "{\"error\":\"INVALID_CONFIG\"}", "400 Bad Request");
@@ -259,6 +329,66 @@ esp_err_t provision_handler(httpd_req_t *req) {
         return respond(req, "{\"error\":\"BUSY\"}", "503 Service Unavailable");
     return respond(req, "{\"attempt_id\":\"queued\"}", "202 Accepted");
 }
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+esp_err_t test_event_handler(httpd_req_t *req) {
+    if (!portal_auth(req))
+        return respond(req, "{\"error\":\"PORTAL_REQUIRED\"}", "403 Forbidden");
+    if (!mqtt_transport::online())
+        return respond(req, "{\"error\":\"MQTT_NOT_ONLINE\"}", "409 Conflict");
+    if (req->content_len > 16)
+        return respond(req, "{\"error\":\"INVALID_LENGTH\"}", "400 Bad Request");
+    char body[17] = {};
+    size_t used = 0;
+    while (used < req->content_len) {
+        const int count = httpd_req_recv(req, body + used, req->content_len - used);
+        if (count <= 0) return ESP_FAIL;
+        used += count;
+    }
+    if (used && (used != 2 || std::memcmp(body, "{}", 2) != 0))
+        return respond(req, "{\"error\":\"INVALID_REQUEST\"}", "400 Bad Request");
+    std::lock_guard<std::mutex> lock(test_request_mutex);
+    const auto now = now_ms();
+    if (!test_request_cooldown.ready(now))
+        return respond(req, "{\"error\":\"TEST_EVENT_COOLDOWN\"}", "429 Too Many Requests");
+    Event e{};
+    e.kind = test_device_event;
+    if (xQueueSend(events, &e, 0) != pdTRUE)
+        return respond(req, "{\"error\":\"BUSY\"}", "503 Service Unavailable");
+    test_request_cooldown.accepted(now);
+    return respond(req, "{\"status\":\"queued\",\"message\":\"Đã xếp yêu cầu; xem bộ đếm sự kiện và ACK Backend.\"}", "202 Accepted");
+}
+esp_err_t mqtt_config_handler(httpd_req_t *req) {
+    if (!portal_auth(req))
+        return respond(req, "{\"error\":\"PORTAL_REQUIRED\"}", "403 Forbidden");
+    if (req->content_len == 0 || req->content_len > 6144)
+        return respond(req, "{\"error\":\"INVALID_LENGTH\"}", "400 Bad Request");
+    std::string body(req->content_len, '\0');
+    size_t used = 0;
+    while (used < body.size()) {
+        const int count = httpd_req_recv(req, body.data() + used, body.size() - used);
+        if (count <= 0) return ESP_FAIL;
+        used += count;
+    }
+    kit::mqtt::Config candidate;
+    if (!kit::mqtt::parse_config(body, candidate))
+        return respond(req, "{\"error\":\"INVALID_MQTT_CONFIG\"}", "400 Bad Request");
+    nvs_handle_t h;
+    auto err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_blob(h, kit::mqtt::config_key, &candidate, sizeof(candidate));
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+    }
+    if (err != ESP_OK)
+        return respond(req, "{\"error\":\"STORAGE_FAILED\"}", "500 Internal Server Error");
+    {
+        std::lock_guard<std::mutex> lock(mqtt_config_mutex);
+        pending_mqtt_config = candidate;
+        mqtt_config_changed = true;
+    }
+    return respond(req, "{\"status\":\"saved\"}");
+}
+#endif
 // Save for the next boot: changing AP credentials now would evict the browser.
 esp_err_t hotspot_password_handler(httpd_req_t *req) {
     if (!portal_auth(req))
@@ -293,6 +423,8 @@ esp_err_t hotspot_password_handler(httpd_req_t *req) {
 esp_err_t auth_action(httpd_req_t *req, int kind) {
     if (!portal_auth(req))
         return respond(req, "{\"error\":\"PORTAL_REQUIRED\"}", "403 Forbidden");
+    if (mqtt_mode)
+        return respond(req, "{\"error\":\"WEBSOCKET_DISABLED\"}", "409 Conflict");
     Event e = {};
     e.kind = kind;
     if (xQueueSend(events, &e, 0) != pdTRUE)
@@ -303,7 +435,7 @@ esp_err_t retry_auth_handler(httpd_req_t *req) { return auth_action(req, retry_a
 esp_err_t recover_auth_handler(httpd_req_t *req) { return auth_action(req, recover_auth); }
 extern const char portal_html[] asm("_binary_portal_html_start");
 esp_err_t page_handler(httpd_req_t *req) {
-    if (!portal_open.load()) {
+    if (!portal_access(req)) {
         httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Portal closed");
         return ESP_OK;
     }
@@ -327,10 +459,15 @@ void http_start() {
                               {"/api/v1/hotspot/password", HTTP_POST, hotspot_password_handler, nullptr},
                               {"/api/v1/auth/retry", HTTP_POST, retry_auth_handler, nullptr},
                               {"/api/v1/auth/recover", HTTP_POST, recover_auth_handler, nullptr},
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+                              {"/api/v1/mqtt", HTTP_POST, mqtt_config_handler, nullptr},
+                              {"/api/v1/test-event", HTTP_POST, test_event_handler, nullptr},
+#endif
                               {"/*", HTTP_GET, page_handler, nullptr}};
     for (auto &h : handlers)
         ESP_ERROR_CHECK(httpd_register_uri_handler(handle, &h));
 }
+#ifndef CONFIG_KIT_TRANSPORT_MQTT
 // WebSocket library invokes callbacks on its own task. Only the queue crosses
 // into the owner task.
 void ws_event(void *context, esp_event_base_t, int32_t id, void *value) {
@@ -488,21 +625,78 @@ void handle_message(const Event &e) {
     }
     cJSON_Delete(root);
 }
+#endif
 void update_snapshot() {
     auto root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "transport", mqtt_mode ? "mqtt" : "websocket");
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+    const auto config = kit::mqtt::public_config(mqtt_config, mqtt_transport::clock_synced());
+    cJSON_AddRawToObject(root, "mqtt", config.c_str());
+    cJSON_AddNumberToObject(root, "mqtt_dropped", mqtt_transport::dropped());
+    const auto delivery = mqtt_transport::diagnostics();
+    cJSON_AddNumberToObject(root, "mqtt_stack_free", delivery.mqtt_stack_free);
+    cJSON_AddNumberToObject(root, "mqtt_results_pending", delivery.pending);
+    cJSON_AddNumberToObject(root, "mqtt_results_enqueue_failed", delivery.counters.enqueue_failed);
+    cJSON_AddNumberToObject(root, "mqtt_results_expired", delivery.counters.expired);
+    cJSON_AddNumberToObject(root, "mqtt_results_exhausted", delivery.counters.exhausted);
+    cJSON_AddNumberToObject(root, "mqtt_results_overflow", delivery.counters.overflow);
+    cJSON_AddNumberToObject(root, "mqtt_results_discarded", delivery.counters.discarded);
+    cJSON_AddNumberToObject(root, "mqtt_results_delivered", delivery.counters.delivered);
+    cJSON_AddNumberToObject(root, "mqtt_results_replays", delivery.counters.replays);
+    cJSON_AddNumberToObject(root, "mqtt_events_pending", delivery.events_pending);
+    cJSON_AddNumberToObject(root, "mqtt_events_created", delivery.events.created);
+    cJSON_AddNumberToObject(root, "mqtt_events_accepted", delivery.events.accepted);
+    cJSON_AddNumberToObject(root, "mqtt_events_enqueue_failed", delivery.events.enqueue_failed);
+    cJSON_AddNumberToObject(root, "mqtt_events_expired", delivery.events.expired);
+    cJSON_AddNumberToObject(root, "mqtt_events_exhausted", delivery.events.exhausted);
+    cJSON_AddNumberToObject(root, "mqtt_events_overflow", delivery.events.overflow);
+    cJSON_AddNumberToObject(root, "mqtt_events_discarded", delivery.events.discarded);
+#endif
     cJSON_AddStringToObject(root, "wifi", wifi.name());
     cJSON_AddStringToObject(root, "server", server_state.c_str());
     cJSON_AddStringToObject(root, "ip", ip.c_str());
     cJSON_AddStringToObject(root, "error", last_error.c_str());
     cJSON_AddNumberToObject(root, "attempt_id", wifi.generation);
     cJSON_AddNumberToObject(root, "dropped_events", dropped_events.load());
-    cJSON_AddNumberToObject(root, "largest_internal",
-                            heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
-    cJSON_AddNumberToObject(root, "free_psram", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-    cJSON_AddNumberToObject(root, "stack_free", uxTaskGetStackHighWaterMark(nullptr));
+    const auto largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    const auto psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    const auto stack = uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t);
+    const auto minimum = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    cJSON_AddNumberToObject(root, "largest_internal", largest);
+    cJSON_AddNumberToObject(root, "free_psram", psram);
+    cJSON_AddNumberToObject(root, "stack_free", stack);
     cJSON_AddNumberToObject(root, "free_internal", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
-    cJSON_AddNumberToObject(root, "min_internal",
-                            heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(root, "min_internal", minimum);
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+    static uint64_t next_memory_log = 0;
+    static unsigned reported_losses = 0;
+    const unsigned losses = delivery.counters.expired + delivery.counters.exhausted +
+                            delivery.counters.overflow + delivery.counters.discarded;
+    if (losses != reported_losses) {
+        ESP_LOGW("kit_mqtt", "Results không giao được: hết tuổi=%u, hết lượt=%u, tràn=%u, đổi đích=%u",
+                 delivery.counters.expired, delivery.counters.exhausted,
+                 delivery.counters.overflow, delivery.counters.discarded);
+        reported_losses = losses;
+    }
+    static unsigned reported_event_losses = 0;
+    const unsigned event_losses = delivery.events.expired + delivery.events.exhausted +
+                                  delivery.events.overflow + delivery.events.discarded;
+    if (event_losses != reported_event_losses) {
+        ESP_LOGW("kit_event", "Sự kiện thử chưa được xác nhận: hết tuổi=%u, hết lượt=%u, tràn=%u, đổi đích=%u",
+                 delivery.events.expired, delivery.events.exhausted,
+                 delivery.events.overflow, delivery.events.discarded);
+        reported_event_losses = event_losses;
+    }
+    if (now_ms() >= next_memory_log) {
+        ESP_LOGI("kit_memory", "Bộ nhớ (byte): min_internal=%u largest_internal=%u free_psram=%u "
+                 "stack_free=%u mqtt_stack_free=%u; results_chờ=%u enqueue_lỗi=%u",
+                 static_cast<unsigned>(minimum), static_cast<unsigned>(largest),
+                 static_cast<unsigned>(psram), static_cast<unsigned>(stack),
+                 delivery.mqtt_stack_free, static_cast<unsigned>(delivery.pending),
+                 delivery.counters.enqueue_failed);
+        next_memory_log = now_ms() + 30000;
+    }
+#endif
     cJSON_AddItemToObject(root, "networks", cJSON_Parse(networks.c_str()));
     auto value = json_string(root);
     std::lock_guard<std::mutex> lock(snapshot_mutex);
@@ -511,9 +705,17 @@ void update_snapshot() {
 void process(const Event &e) {
     if ((e.kind == associated || e.kind == lost_ip) && e.generation != wifi_generation.load())
         return;
+#ifndef CONFIG_KIT_TRANSPORT_MQTT
     if (e.kind >= ws_data && e.generation != server_generation.load())
         return;
+#endif
     switch (e.kind) {
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+    case test_device_event:
+        if (!mqtt_transport::test_event(now_ms())) last_error = "TEST_EVENT_NOT_QUEUED";
+        else last_error.clear();
+        break;
+#endif
     case associated:
         wifi.associated(e.generation);
         break;
@@ -524,10 +726,14 @@ void process(const Event &e) {
                 // Network/address changes must preserve the device credential.
                 set_config(candidate);
                 trial = false;
+#ifndef CONFIG_KIT_TRANSPORT_MQTT
                 rejected = false;
+#endif
             }
             last_error.clear();
+#ifndef CONFIG_KIT_TRANSPORT_MQTT
             server_retry = 0;
+#endif
             server_state = "CONNECTING";
         }
         break;
@@ -547,12 +753,13 @@ void process(const Event &e) {
         cJSON_Delete(root);
         // Disconnect STA and establish an event-loop barrier before advancing the
         // attempt generation.
-        stop_server();
+        stop_server(wifi.state == kit::WifiState::lan_ready);
         station_barrier();
         candidate = {};
         snprintf(candidate.ssid, sizeof(candidate.ssid), "%s", ssid.c_str());
         snprintf(candidate.password, sizeof(candidate.password), "%s", password.c_str());
-        snprintf(candidate.server, sizeof(candidate.server), "%s", server.c_str());
+        snprintf(candidate.server, sizeof(candidate.server), "%s",
+                 mqtt_mode ? saved.server : server.c_str());
         trial = true;
         wifi.start(now_ms(), true);
         wifi_generation.store(wifi.generation);
@@ -561,6 +768,10 @@ void process(const Event &e) {
         last_error.clear();
         break;
     }
+    case scan:
+        scan_pending = true;
+        break;
+#ifndef CONFIG_KIT_TRANSPORT_MQTT
     case retry_auth:
     case recover_auth:
         if (wifi.state != kit::WifiState::lan_ready) {
@@ -577,9 +788,6 @@ void process(const Event &e) {
         server_retry = 0;
         server_state = "CONNECTING";
         last_error.clear();
-        break;
-    case scan:
-        scan_pending = true;
         break;
     case ws_data:
         handle_message(e);
@@ -608,6 +816,7 @@ void process(const Event &e) {
         server_retry = now_ms() + std::min(30000U, 1000U << std::min(server_failures++, 5U)) +
                        (esp_random() % 251);
         break;
+#endif
     }
 }
 } // namespace
@@ -627,7 +836,6 @@ extern "C" void app_main() {
     snprintf(id, sizeof(id), "kit-%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4],
              mac[5]);
     device_id = id;
-    boot_id = random_hex(16);
     portal_token = random_hex(24);
     {
         nvs_handle_t h;
@@ -647,6 +855,9 @@ extern "C" void app_main() {
         nvs_close(h);
     }
     load();
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+    mqtt_transport::init();
+#endif
     ESP_ERROR_CHECK(display_init() ? ESP_OK : ESP_FAIL);
     gpio_set_direction(static_cast<gpio_num_t>(board::boot), GPIO_MODE_INPUT);
     gpio_set_pull_mode(static_cast<gpio_num_t>(board::boot), GPIO_PULLUP_ONLY);
@@ -659,7 +870,11 @@ extern "C" void app_main() {
         KIT_BARRIER, ESP_EVENT_ANY_ID,
         [](void *, esp_event_base_t, int32_t, void *) { xSemaphoreGive(barrier_done); }, nullptr));
     esp_netif_create_default_wifi_sta();
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+    portal_ap = esp_netif_create_default_wifi_ap();
+#else
     esp_netif_create_default_wifi_ap();
+#endif
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
@@ -667,6 +882,7 @@ extern "C" void app_main() {
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event, nullptr));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
+    boot_id = random_hex(16);
     wifi.start(now_ms(), saved.ssid[0]);
     wifi_generation.store(wifi.generation);
     if (saved.ssid[0])
@@ -734,6 +950,22 @@ extern "C" void app_main() {
                 networks = json_string(list);
             }
         }
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+        bool config_changed;
+        {
+            std::lock_guard<std::mutex> lock(mqtt_config_mutex);
+            config_changed = mqtt_config_changed;
+            if (config_changed) {
+                mqtt_config = pending_mqtt_config;
+                pending_mqtt_config = {};
+                mqtt_config_changed = false;
+            }
+        }
+        if (config_changed)
+            stop_server(wifi.state == kit::WifiState::lan_ready, true);
+        if (wifi.state == kit::WifiState::lan_ready)
+            server_state = mqtt_transport::tick(mqtt_config, boot_id, now_ms());
+#else
         if (wifi.state == kit::WifiState::lan_ready && !rejected) {
             if (!client && now >= server_retry) {
                 start_server();
@@ -750,6 +982,7 @@ extern "C" void app_main() {
                 heartbeat_at = now + 10000;
             }
         }
+#endif
         update_snapshot();
     }
 }

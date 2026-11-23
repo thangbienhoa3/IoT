@@ -28,9 +28,27 @@ export async function grantRuntime(
         "device_id,user_id,command_type,target_version,expires_at,request_id,display_text,created_at,sent_at,status,acknowledged_at,error_code",
       update: "status,sent_at,acknowledged_at,error_code",
     },
+    mqtt_command_outbox: {
+      insert: "command_id,target_boot_id,payload",
+      update: "dispatched_at,broker_acked_at",
+    },
+    device_events: {
+      insert:
+        "device_id,event_id,boot_id,event_type,occurred_at,received_at,payload",
+    },
     schema_migrations: {},
   };
+  const versions = await client.query(
+    "SELECT version FROM schema_migrations ORDER BY version",
+  );
   for (const [table, permissions] of Object.entries(grants)) {
+    if (
+      (table === "mqtt_command_outbox" &&
+        !versions.some((v: { version: number }) => v.version === 2)) ||
+      (table === "device_events" &&
+        !versions.some((v: { version: number }) => v.version === 3))
+    )
+      continue;
     const tableName = `${target}.${client.escapeId(table)}`;
     await client.query(`GRANT SELECT ON ${tableName} TO ${account}`);
     if (permissions.insert)

@@ -69,13 +69,32 @@
           type="password"
           maxlength="63"
           autocomplete="new-password" /></label
-      ><label
+      ><label id="server_field"
         >Địa chỉ server trên laptop<input
           id="server"
           placeholder="http://192.168.1.10:8080"
           required /></label
-      ><button>Lưu mạng và kết nối (giữ ghép nối)</button>
+      ><button id="wifi_save">Lưu mạng và kết nối (giữ ghép nối)</button>
     </form>
+    <form id="mqtt_form" hidden>
+      <h2>Kết nối MQTT/TLS</h2>
+      <label>Tên máy chủ broker<input id="mqtt_hostname" required maxlength="253"
+        autocomplete="off" placeholder="broker.example.com" /></label>
+      <label>Mã Kit<input id="mqtt_device_id" required maxlength="64"
+        pattern="[A-Za-z0-9_\-]+" value="kit-01" autocomplete="off" /></label>
+      <label>Tên đăng nhập MQTT<input id="mqtt_username" required maxlength="128"
+        autocomplete="off" /></label>
+      <label>Mật khẩu MQTT<input id="mqtt_password" type="password" required
+        maxlength="256" autocomplete="new-password" /></label>
+      <button>Lưu cấu hình MQTT</button>
+      <p id="mqtt_result" role="status"></p>
+    </form>
+    <section id="mqtt_test_section" hidden>
+      <h2>Sự kiện thử thiết bị</h2>
+      <p>Chỉ thử đường truyền và lưu dữ liệu, không phải nhận diện hay cho phép mở cửa.</p>
+      <button id="test_event" type="button" disabled>Gửi sự kiện thử</button>
+      <p id="event_result" role="status"></p>
+    </section>
     <p>Hotspot được giữ mở đến khi khởi động lại kit.</p>
     <form id="hotspot">
       <label
@@ -101,17 +120,19 @@
       <button>Lưu mật khẩu cho lần khởi động tiếp theo</button>
       <p id="ap_result" role="status"></p>
     </form>
-    <h2>Khôi phục kết nối server</h2>
-    <p>
-      Đổi Wi-Fi/IP server giữ nguyên token. Nếu token bị từ chối, kiểm tra đúng
-      server rồi thử lại. Chỉ đăng ký lại sau khi đã thu hồi đăng ký cũ trên web
-      quản lý.
-    </p>
-    <button id="auth_retry" type="button">Thử lại bằng token hiện có</button>
-    <button id="auth_recover" type="button">
-      Đăng ký lại sau khi thu hồi trên server
-    </button>
-    <p id="auth_result" role="status"></p>
+    <section id="ws_auth">
+      <h2>Khôi phục kết nối server</h2>
+      <p>
+        Đổi Wi-Fi/IP server giữ nguyên token. Nếu token bị từ chối, kiểm tra đúng
+        server rồi thử lại. Chỉ đăng ký lại sau khi đã thu hồi đăng ký cũ trên web
+        quản lý.
+      </p>
+      <button id="auth_retry" type="button">Thử lại bằng token hiện có</button>
+      <button id="auth_recover" type="button">
+        Đăng ký lại sau khi thu hồi trên server
+      </button>
+      <p id="auth_result" role="status"></p>
+    </section>
     <p id="auth_hint" role="status"></p>
     <pre id="status" role="status">Đang đọc trạng thái...</pre>
   </main>
@@ -142,18 +163,45 @@
     $("networks").onchange = () => {
       $("ssid").value = $("networks").value;
     };
+    let mqtt = false;
+    let mqttInitialized = false;
     $("form").onsubmit = async (e) => {
       e.preventDefault();
       try {
         const r = await api("provision", {
           ssid: $("ssid").value,
           password: $("password").value,
-          server: $("server").value,
+          ...(mqtt ? {} : { server: $("server").value }),
         });
         $("password").value = "";
         $("status").textContent = "Đang thử cấu hình #" + r.attempt_id;
       } catch (e) {
         $("status").textContent = e.message;
+      }
+    };
+    $("mqtt_form").onsubmit = async (e) => {
+      e.preventDefault();
+      if (!mqtt) return;
+      try {
+        await api("mqtt", {
+          hostname: $("mqtt_hostname").value,
+          device_id: $("mqtt_device_id").value,
+          username: $("mqtt_username").value,
+          password: $("mqtt_password").value,
+        });
+        $("mqtt_password").value = "";
+        $("mqtt_result").textContent = "Đã lưu cấu hình. Xem trạng thái kết nối bên dưới.";
+      } catch (e) {
+        $("mqtt_result").textContent = e.message;
+      }
+    };
+    $("test_event").onclick = async () => {
+      $("test_event").disabled = true;
+      try {
+        await api("test-event", {});
+        $("event_result").textContent = "Yêu cầu đã xếp hàng. Xem bộ đếm accepted để xác nhận Backend đã lưu.";
+      } catch {
+        $("event_result").textContent = "Chưa tạo được sự kiện. Kiểm tra trạng thái MQTT, hàng đợi và chờ ít nhất một giây.";
       }
     };
     $("hotspot").onsubmit = async (e) => {
@@ -213,6 +261,21 @@
     async function poll() {
       try {
         const s = await api("status");
+        mqtt = s.transport === "mqtt";
+        $("mqtt_test_section").hidden = !mqtt;
+        $("test_event").disabled = !mqtt || s.server !== "MQTT_ONLINE";
+        $("server_field").hidden = $("ws_auth").hidden = mqtt;
+        $("server").disabled = mqtt;
+        $("mqtt_form").hidden = !mqtt;
+        $("wifi_save").textContent = mqtt
+          ? "Lưu và kết nối Wi-Fi"
+          : "Lưu mạng và kết nối (giữ ghép nối)";
+        if (mqtt && s.mqtt && !mqttInitialized) {
+          $("mqtt_hostname").value = s.mqtt.hostname;
+          $("mqtt_device_id").value = s.mqtt.device_id;
+          $("mqtt_username").value = s.mqtt.username;
+          mqttInitialized = true;
+        }
         $("status").textContent = JSON.stringify(s, null, 2);
         $("auth_hint").textContent = hints[s.error] || s.error || "";
         const selected = $("networks").value;
@@ -225,7 +288,7 @@
         $("networks").value = selected;
       } catch (e) {
         $("status").textContent =
-          "Không đọc được kit. Nếu cấu hình thành công, hãy trở về Wi-Fi router và mở web quản lý trên laptop.";
+          "Không đọc được kit. Hãy kiểm tra kết nối với hotspot của Kit.";
       }
     }
     void poll();

@@ -1,4 +1,5 @@
 import mariadb, { type Connection } from "mariadb";
+import type { DeviceTestEvent } from "./mqtt-protocol.ts";
 import { databaseConfig } from "./db-config.ts";
 export interface Device {
   id: string;
@@ -26,10 +27,13 @@ export class StorageError extends Error {
   }
 }
 export class Store {
-  private constructor(private readonly client: Connection) {}
+  private constructor(
+    private readonly client: Connection,
+    readonly schemaVersion: number,
+  ) {}
   static async open(
     connectionString?: string,
-    options: { recoverPending?: boolean } = {},
+    options: { recoverPending?: boolean; now?: () => number } = {},
   ) {
     const client = await mariadb.createConnection(
       databaseConfig(connectionString),
@@ -45,13 +49,34 @@ export class Store {
       const version = await client.query(
         "SELECT version FROM schema_migrations ORDER BY version",
       );
-      if (version.length !== 1 || version[0]?.version !== 1)
+      if (
+        version[0]?.version !== 1 ||
+        version.length > 3 ||
+        (version.length >= 2 && version[1]?.version !== 2) ||
+        (version.length === 3 && version[2]?.version !== 3)
+      )
         throw new Error("SCHEMA_VERSION_MISMATCH");
       if (options.recoverPending !== false)
         await client.query(
-          "UPDATE device_commands SET status='failed',error_code='INTERRUPTED' WHERE command_type='display_text' AND status IN ('sent','received')",
+          "UPDATE device_commands SET status='failed',error_code='INTERRUPTED' WHERE command_type='display_text' AND status IN ('sent','received')" +
+            (version.length >= 2
+              ? " AND NOT EXISTS(SELECT 1 FROM mqtt_command_outbox o WHERE o.command_id=device_commands.id)"
+              : ""),
         );
-      return new Store(client);
+      if (options.recoverPending !== false && version.length >= 2) {
+        const restartAt = new Date(options.now?.() ?? Date.now())
+          .toISOString()
+          .slice(0, 23)
+          .replace("T", " ");
+        await client.execute(
+          `UPDATE device_commands c JOIN mqtt_command_outbox o ON o.command_id=c.id
+          SET c.status=IF(c.expires_at<=?,'expired','failed'),
+              c.error_code=IF(c.expires_at<=?,NULL,'INTERRUPTED')
+          WHERE c.status IN ('pending','sent') AND o.dispatched_at IS NOT NULL`,
+          [restartAt, restartAt],
+        );
+      }
+      return new Store(client, version.length);
     } catch (error) {
       await client.end().catch(() => {});
       throw error;
@@ -95,14 +120,24 @@ export class Store {
       throw error;
     }
   }
-  private commandSelect = `SELECT device_id,request_id,display_text AS text,
+  private get commandSelect() {
+    const mqtt = this.schemaVersion >= 2;
+    return `SELECT device_id,request_id,display_text AS text,
+    ${
+      mqtt
+        ? `CASE WHEN EXISTS(SELECT 1 FROM mqtt_command_outbox o WHERE o.command_id=device_commands.id)
+      THEN CASE status WHEN 'acknowledged' THEN 'flushed' WHEN 'expired' THEN 'timed_out' ELSE status END ELSE`
+        : ""
+    }
     CASE WHEN status='acknowledged' THEN 'display_flushed'
       WHEN status='expired' THEN 'timeout'
       WHEN status='failed' AND error_code='INTERRUPTED' THEN 'interrupted'
       WHEN status='failed' AND error_code='DISCONNECTED' THEN 'disconnected'
-      ELSE status END AS status,
+      ELSE status END ${mqtt ? "END" : ""} AS status,
+    id AS command_id,error_code,sent_at,acknowledged_at,expires_at,
     TIMESTAMPDIFF(MICROSECOND,'1970-01-01',created_at) DIV 1000 AS created
     FROM device_commands WHERE command_type='display_text'`;
+  }
   async displayCommands() {
     return this.query<Command>(
       this.commandSelect +
@@ -165,6 +200,69 @@ export class Store {
       WHERE device_id=? AND request_id=? AND command_type='display_text' AND status IN ('sent','received')`,
       [mapped.status, mapped.error, mapped.status, device, request],
     );
+  }
+  async recordDeviceEvent(
+    event: DeviceTestEvent,
+    receivedAt: number,
+  ): Promise<boolean> {
+    if (this.schemaVersion < 3) throw new StorageError();
+    return this.transaction(async () => {
+      const device = await this.get(event.device_id);
+      if (
+        !device ||
+        device.status !== "active" ||
+        !device.paired ||
+        !device.token_hash
+      )
+        return false;
+      const prior = (
+        await this.query(
+          `SELECT boot_id,event_type,
+        TIMESTAMPDIFF(MICROSECOND,'1970-01-01',occurred_at) DIV 1000 AS occurred_ms,
+        CAST(payload AS CHAR) AS payload FROM device_events WHERE device_id=? AND event_id=?`,
+          [event.device_id, event.event_id],
+        )
+      )[0];
+      const occurred =
+        event.timestamp === null ? null : Date.parse(event.timestamp);
+      if (prior) {
+        const payload = JSON.parse(prior.payload);
+        return (
+          prior.boot_id === event.boot_id &&
+          prior.event_type === event.type &&
+          (prior.occurred_ms === null
+            ? occurred === null
+            : Number(prior.occurred_ms) === occurred) &&
+          Object.keys(payload).length === 2 &&
+          payload.source === event.payload.source &&
+          payload.seq === event.payload.seq
+        );
+      }
+      await this.query(
+        `INSERT INTO device_events
+        (device_id,event_id,boot_id,event_type,occurred_at,received_at,payload) VALUES(?,?,?,?,?,?,?)`,
+        [
+          event.device_id,
+          event.event_id,
+          event.boot_id,
+          event.type,
+          occurred === null ? null : new Date(occurred),
+          new Date(receivedAt),
+          JSON.stringify(event.payload),
+        ],
+      );
+      return true;
+    });
+  }
+  async deviceEvents(device?: string) {
+    if (this.schemaVersion < 3) return [];
+    const rows = await this.query(
+      `SELECT id,device_id,event_id,boot_id,event_type,occurred_at,received_at,
+      CAST(payload AS CHAR) AS payload FROM device_events ${device ? "WHERE device_id=?" : ""}
+      ORDER BY received_at DESC,id DESC LIMIT 100`,
+      device ? [device] : [],
+    );
+    return rows.map((row) => ({ ...row, payload: JSON.parse(row.payload) }));
   }
   private closed = false;
   async close() {

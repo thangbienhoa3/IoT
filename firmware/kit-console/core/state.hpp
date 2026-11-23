@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 namespace kit {
 enum class WifiState { provisioning, connecting, wait_ip, lan_ready, retry_wait };
 struct WifiMachine {
@@ -75,42 +76,48 @@ struct WifiMachine {
         }
     }
 };
+inline bool next_utf8(std::string_view s, size_t &i, uint32_t &cp) {
+    if (i >= s.size())
+        return false;
+    const auto c = static_cast<unsigned char>(s[i]);
+    unsigned n;
+    if (c < 0x80) {
+        n = 1;
+        cp = c;
+    } else if (c >= 0xc2 && c <= 0xdf) {
+        n = 2;
+        cp = c & 31;
+    } else if (c >= 0xe0 && c <= 0xef) {
+        n = 3;
+        cp = c & 15;
+    } else if (c >= 0xf0 && c <= 0xf4) {
+        n = 4;
+        cp = c & 7;
+    } else
+        return false;
+    if (n > s.size() - i)
+        return false;
+    for (unsigned j = 1; j < n; ++j) {
+        auto x = static_cast<unsigned char>(s[i + j]);
+        if ((x & 0xc0) != 0x80)
+            return false;
+        cp = (cp << 6) | (x & 63);
+    }
+    if ((n == 3 && cp < 0x800) || (n == 4 && cp < 0x10000) || (cp >= 0xd800 && cp <= 0xdfff) ||
+        cp > 0x10ffff)
+        return false;
+    i += n;
+    return true;
+}
 inline bool valid_text(const std::string &s) {
     if (s.empty() || s.size() > 128 || s.find('\0') != std::string::npos)
         return false;
     bool visible = false;
     for (size_t i = 0; i < s.size();) {
-        auto c = static_cast<unsigned char>(s[i]);
-        if (c > 32)
-            visible = true;
-        unsigned n;
         uint32_t cp;
-        if (c < 0x80) {
-            n = 1;
-            cp = c;
-        } else if (c >= 0xc2 && c <= 0xdf) {
-            n = 2;
-            cp = c & 31;
-        } else if (c >= 0xe0 && c <= 0xef) {
-            n = 3;
-            cp = c & 15;
-        } else if (c >= 0xf0 && c <= 0xf4) {
-            n = 4;
-            cp = c & 7;
-        } else
+        if (!next_utf8(s, i, cp))
             return false;
-        if (i + n > s.size())
-            return false;
-        for (unsigned j = 1; j < n; ++j) {
-            auto x = static_cast<unsigned char>(s[i + j]);
-            if ((x & 0xc0) != 0x80)
-                return false;
-            cp = (cp << 6) | (x & 63);
-        }
-        if ((n == 3 && cp < 0x800) || (n == 4 && cp < 0x10000) || (cp >= 0xd800 && cp <= 0xdfff) ||
-            cp > 0x10ffff)
-            return false;
-        i += n;
+        visible |= cp > 32;
     }
     return visible;
 }

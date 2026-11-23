@@ -33,7 +33,9 @@ start_database() {
   KIT_DB_USER=root npm run db:migrate --prefix "$ROOT/tools/kit-console"
   KIT_DB_USER=root KIT_DB_APP_USER=kit_console_local npm run db:grant-local --prefix "$ROOT/tools/kit-console"
  fi
- if [ "$(admin door_local -Nse 'SELECT GROUP_CONCAT(version ORDER BY version) FROM schema_migrations')" != '1' ]; then echo 'MariaDB local chưa có migration 1 hợp lệ.' >&2; exit 1; fi
+ local versions
+ versions="$(admin door_local -Nse 'SELECT GROUP_CONCAT(version ORDER BY version) FROM schema_migrations')"
+ if [[ "$versions" != '1' && "$versions" != '1,2' && "$versions" != '1,2,3' ]]; then echo 'MariaDB local chưa có schema phiên bản 1, 2 hoặc 3 hợp lệ.' >&2; exit 1; fi
 }
 case "${1:-start}" in
  database) start_database ;;

@@ -20,6 +20,7 @@
     "@fastify/websocket": "11.2.0",
     "fastify": "5.12.8",
     "mariadb": "3.5.5",
+    "mqtt": "4.3.8",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "ws": "8.22.2"
@@ -31,6 +32,7 @@
     "@types/react-dom": "19.2.2",
     "@types/ws": "8.18.1",
     "lv_font_conv": "1.5.3",
+    "mqtt-packet": "6.10.0",
     "prettier": "3.6.2",
     "tsx": "4.20.6",
     "typescript": "5.9.3",
