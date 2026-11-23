@@ -128,11 +128,11 @@ Thời lượng: 4 giờ. Phụ thuộc: D2.1, D2.2.
 
 #### D3.2 — Nạp app và thử MQTTX → LCD → results
 
-- Trạng thái: Chưa bắt đầu
+- Trạng thái ngày 20/11/2026: **Đã nạp app và đạt `lcd-001` trên màn hình thật.** `verify_flash` tại `0x20000` và SHA-256 vùng bảo vệ đạt. Lượt UART đối chứng 45 giây không ghi nhận boot lặp hay panic. Portal báo `LAN_READY`, `MQTT_ONLINE` và `clock_synced: true`. MQTTX nhận heartbeat của Kit và `flushed` cho `lcd-001`. Người dùng xác nhận LCD đã hiển thị. Chưa xác định nguyên nhân sáu lượt `POWERON` trong phép thử đầu.
 - Dự trù: 1.5 giờ
 - Thực hiện: Trước nạp: đối chiếu bo/partition/backup và security state, chỉ nạp app vào offset đã kiểm chứng của bo; không ghi layout face-smoke, không erase NVS. Gửi 20 lệnh tiếng Việt, quan sát LCD; board phát results sau render/flush thành công. Tắt Wi-Fi rồi khôi phục, ghi thời gian reconnect.
 - Đầu ra và tiêu chí hoàn tất: Video/ảnh LCD thật + UART + 20 command_id khớp. Sau reconnect không hiện lại chữ quá hạn. Đồng hồ chưa sync thì từ chối lệnh deadline. Build thành công hoặc ACK flushed đơn lẻ không thay cho quan sát panel.
-- Bằng chứng: Chưa có. Điền đường dẫn báo cáo/video/log sau khi thực hiện.
+- Bằng chứng: [Báo cáo D3.2 ngày 20/11/2026](../tests/mqtt-d3-2-2026-11-20.md). MQTTX nhận đủ 20/20 kết quả `flushed`. LCD được xác nhận trực tiếp 1/20. Đã nhận `failed / expired` trên kết nối hiện tại. Còn đối chiếu trực quan 19 nội dung, reconnect Wi-Fi, `expired` sau reconnect và `clock_unsynced`.
 
 ### 2026-11-20 — Backend MQTT và lưu kết quả MariaDB
 

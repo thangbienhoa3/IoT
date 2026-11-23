@@ -330,3 +330,19 @@ D2.1 đã chốt [giao thức MQTT v1 cho Kit Console](../reference/kit-console-
 D2.2 thêm bộ thử MQTT độc lập. Logic Kit đạt 31/31 ca local. Adapter đạt 10/10 vòng cùng các ca phủ định trên broker giả lập trong bộ nhớ. Deployment EMQX vẫn ở chế độ Blacklist mặc định và các bảng ACL trống. Lượt EMQX dừng trước khi kết nối vì chưa có rule và cấu hình cục bộ. Dùng lại tài khoản D1.1 bằng rule username cụ thể để giữ device ID `kit-01`. Bước tiếp theo là chốt ACL và chạy qua EMQX/TLS trước D3.1. [Báo cáo D2.2](../tests/mqtt-d2-2-2026-11-19.md)
 
 Cập nhật cùng ngày. Đã lưu chín rule ACL trên `iot-mqtt-dev` và xác nhận tài khoản Kit-02, chỉ có quyền publish `door/v1/devices/kit-02/results`. Rule All Users chặn publish và subscribe ngoài các quyền đã cấp. Phép thử qua MQTTX/MQTT 5 đạt. EMQX chặn Kit-01 gửi lên topic kết quả của Kit-02 và Backend nhận đủ hai bản tin đối chứng từ Kit-02. Lượt chạy từ Terminal trên Mac mini sau đó đạt 10/10 vòng lệnh và kết thúc với `PASS cloud-suite` qua MQTT 3.1.1/TLS. D2.2 hoàn tất ở mức simulator và broker thật. Bước tiếp theo là D3.1 trên firmware ESP32-S3.
+
+## 24. Kiểm tra trước nạp MQTT D3.2 — 20/11/2026
+
+Đã kiểm tra ảnh app MQTT sau QA và đối chiếu bảng phân vùng bản build với bản sao lưu 16 MiB ngoài repository. Từ Terminal trên Mac, người dùng xác nhận ESP32-S3 v0.2, Secure Boot và Flash Encryption đều tắt, flash 16 MiB, bảng phân vùng khớp và OTA metadata chọn `ota_0` tại `0x20000`. Đã ghi SHA-256 vùng bảo vệ trước nạp. Bước tiếp theo là xác minh `kit-01` đang rảnh trên EMQX, nạp riêng app và so lại SHA-256 trước lần boot đầu. [Báo cáo D3.2](../tests/mqtt-d3-2-2026-11-20.md)
+
+Cập nhật cùng ngày. Đã nạp riêng app vào `0x20000`, `verify_flash` đạt và SHA-256 vùng `0x00000–0x1FFFF` trùng trước/sau nạp. Bo còn ở flasher stub theo transcript. Bước tiếp theo là ghi UART 115200 từ lần boot đầu rồi cấu hình portal và kiểm thử MQTT/LCD. Chưa nhận bằng chứng trạng thái Client ID trên EMQX.
+
+UART lần đầu ghi sáu lượt khởi động `POWERON` trong 45 giây, đều chạy đúng ELF bản QA và ba lượt nhận IP STA. Chưa xác định nguyên nhân reset. Cần quan sát lại UART khi giữ nguyên cáp và không bấm EN/RST trước khi cấu hình MQTT.
+
+Lượt UART đối chứng ghi một boot tại 0,1 giây từ lúc mở UART, app đúng ELF, nhận IP STA và không ghi nhận boot lặp hay panic trong 45 giây. Bước tiếp theo là xác nhận `kit-01` đang rảnh và nhập cấu hình MQTT trong portal. Chưa nghiệm thu EMQX hay LCD.
+
+Portal trên bo báo `LAN_READY`, `MQTT_ONLINE`, `clock_synced: true` và `mqtt_dropped: 0` sau khi lưu cấu hình MQTT. Bước tiếp theo là đợi heartbeat mới trên MQTTX và đối chiếu lệnh `lcd-001` với `results` và LCD thật.
+
+MQTTX nhận heartbeat trực tiếp và `flushed` cho `lcd-001` trên tài khoản Backend. Người dùng xác nhận LCD hiển thị. Bộ D3.2 đạt 1/20 lệnh tiếng Việt, còn 19 lệnh, reconnect, `expired` và `clock_unsynced`.
+
+Lượt tự động qua MQTTX khi người dùng vắng mặt hoàn thành đối chiếu `flushed` cho toàn bộ 20 lệnh. Lệnh quá hạn kiểm tra trên kết nối hiện tại trả `failed / expired`. Bằng chứng trực quan vẫn là 1/20. Chờ người dùng để đối chiếu phần LCD còn thiếu và thử reconnect Wi-Fi.

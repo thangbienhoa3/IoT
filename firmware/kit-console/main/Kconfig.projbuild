@@ -26,3 +26,10 @@ config KIT_LCD_INVERT
     bool "Invert colors"
     default y
 endmenu
+
+menu "Kit Console - transport"
+config KIT_TRANSPORT_MQTT
+    bool "Enable MQTT 3.1.1 over TLS instead of LAN WebSocket"
+    default n
+    select MBEDTLS_CERTIFICATE_BUNDLE
+endmenu
