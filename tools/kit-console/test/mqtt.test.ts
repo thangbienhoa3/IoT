@@ -2,6 +2,8 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import mqtt, { type MqttClient } from "mqtt";
 import { createServer } from "../src/server.ts";
+import { login, openOwner, ownDevice, seedAccount } from "./admin-fixture.ts";
+import { hash, secret } from "../src/protocol.ts";
 import { testDatabase, ownerUrl } from "./database.ts";
 import { testBroker } from "./mqtt-broker.ts";
 import mariadb from "mariadb";
@@ -37,7 +39,7 @@ async function fixture(t: TestContext, denySubscription = false) {
     mono = 0,
     flushes = 0,
     auto = false;
-  const database = await testDatabase();
+  const database = await testDatabase(seedAccount);
   const config = {
     host: "localhost",
     port: broker.port,
@@ -113,28 +115,18 @@ async function fixture(t: TestContext, denySubscription = false) {
     monotonic: () => mono,
   });
   const server = app;
-  const token = (await server.app.inject("/api/admin/session")).json().token;
-  const admin = async (path: string, payload?: unknown) =>
-    server.app.inject({
-      method: payload === undefined ? "GET" : "POST",
-      url: `/api/admin/${path}`,
-      headers: { "x-admin-token": token, "content-type": "application/json" },
-      payload: payload === undefined ? undefined : JSON.stringify(payload),
-    });
+  const { admin, user } = await login(server.app);
   const register = async (device = "kit-01", pair = true) => {
-    const registration = (
-      await server.app.inject({
-        method: "POST",
-        url: "/api/v1/register",
-        payload: { device_id: device },
-      })
-    ).json();
-    if (pair)
-      assert.equal(
-        (await admin("pair", { device_id: device, code: registration.code }))
-          .statusCode,
-        200,
+    const owner = await openOwner(database);
+    try {
+      await owner.execute(
+        "INSERT INTO devices(id,name,token_hash,paired) VALUES(?,?,?,?)",
+        [device, device, hash(secret()), Number(pair)],
       );
+      await ownDevice(owner, user.id, device);
+    } finally {
+      await owner.end();
+    }
   };
   await register();
   if (denySubscription)
@@ -254,9 +246,24 @@ test("MQB01 API → transaction/outbox → broker TLS/simulator D2.2 → flushed
   assert.equal((await f.send("simulated")).statusCode, 200);
   await until(async () => (await f.command("simulated"))?.status === "flushed");
   assert.equal(f.flushes(), 1);
+  const rejected = await f.app.inject({
+    method: "POST",
+    url: "/api/v1/register",
+    payload: { device_id: "unprovisioned" },
+  });
+  assert.equal(rejected.statusCode, 403);
+  assert.equal(rejected.json().error, "MQTT_REGISTRATION_DISABLED");
+  assert.equal(await f.service.store.get("unprovisioned"), undefined);
   const snapshot = (await f.admin("devices")).json();
   assert.equal(snapshot.devices[0].online, true);
-  assert(!JSON.stringify(snapshot).includes("synthetic-test-only"));
+  const body = JSON.stringify(snapshot);
+  for (const credential of [
+    f.config.username,
+    f.config.password,
+    f.config.clientId,
+  ])
+    assert(!body.includes(credential));
+  assert.doesNotMatch(body, /token_hash|code_hash|password_hash|mqtts?:\/\//);
 });
 
 test("MQB02 results sai topic/boot/schema, failed, trùng và kết quả muộn không đảo trạng thái", async (t) => {
@@ -338,22 +345,18 @@ test("MQB03 retained/stale/offline, auth/claim/disabled và chuẩn hóa text", 
         method: "POST",
         url: "/api/admin/devices/kit-01/display",
         payload: { request_id: "forbidden", text: "x" },
-        headers: { "x-admin-token": "wrong-admin" },
+        headers: { cookie: "kit_admin_session=invalid" },
       })
     ).statusCode,
-    403,
+    401,
   );
-  assert.equal(
-    (
-      await f.app.inject({
-        method: "POST",
-        url: "/api/admin/devices/kit-01/display",
-        headers: { host: "foreign.example" },
-        payload: { request_id: "foreign", text: "x" },
-      })
-    ).statusCode,
-    403,
+  const foreign = await f.admin(
+    "devices/kit-01/display",
+    { request_id: "foreign", text: "x" },
+    { host: "other.invalid", origin: "https://other.invalid" },
   );
+  assert.equal(foreign.statusCode, 403);
+  assert.equal(foreign.json().error, "ORIGIN_INVALID");
   await f.register("kit-02", false);
   assert.equal((await f.send("other", "x", "kit-02")).statusCode, 409);
   await f.service.store.query(
@@ -367,8 +370,8 @@ test("MQB03 retained/stale/offline, auth/claim/disabled và chuẩn hóa text", 
   assert.equal((await f.admin("devices/kit-01/reset", {})).statusCode, 200);
   assert.equal((await f.command("revoked-command"))?.status, "failed");
   assert.equal(
-    (await f.admin("devices/kit-01/commands/revoked-command")).statusCode,
-    409,
+    (await f.admin("devices/kit-01/commands/revoked-command")).json().status,
+    "failed",
   );
   assert.equal(
     (
@@ -660,7 +663,7 @@ test("MQE01 gửi cùng event_id 3 lần: một hàng DB, ACK sau commit và eve
     assert.equal((await f.admin("device-events")).json().events.length, 1);
     assert.equal(
       (await f.app.inject("/api/admin/device-events")).statusCode,
-      403,
+      401,
     );
   } finally {
     await owner.end();

@@ -20,6 +20,10 @@ export interface Command {
   text: string;
   status: string;
   created: number;
+  command_id: string;
+  error_code: string | null;
+  created_at: string;
+  updated_at: string;
 }
 export class StorageError extends Error {
   constructor() {
@@ -33,7 +37,11 @@ export class Store {
   ) {}
   static async open(
     connectionString?: string,
-    options: { recoverPending?: boolean; now?: () => number } = {},
+    options: {
+      recoverPending?: boolean;
+      now?: () => number;
+      requireWebAuth?: boolean;
+    } = {},
   ) {
     const client = await mariadb.createConnection(
       databaseConfig(connectionString),
@@ -51,9 +59,12 @@ export class Store {
       );
       if (
         version[0]?.version !== 1 ||
-        version.length > 3 ||
+        version.length > 5 ||
         (version.length >= 2 && version[1]?.version !== 2) ||
-        (version.length === 3 && version[2]?.version !== 3)
+        (version.length >= 3 && version[2]?.version !== 3) ||
+        (version.length >= 4 && version[3]?.version !== 4) ||
+        (version.length === 5 && version[4]?.version !== 5) ||
+        (options.requireWebAuth && version.length < 4)
       )
         throw new Error("SCHEMA_VERSION_MISMATCH");
       if (options.recoverPending !== false)
@@ -135,13 +146,32 @@ export class Store {
       WHEN status='failed' AND error_code='DISCONNECTED' THEN 'disconnected'
       ELSE status END ${mqtt ? "END" : ""} AS status,
     id AS command_id,error_code,sent_at,acknowledged_at,expires_at,
+    created_at,updated_at,
     TIMESTAMPDIFF(MICROSECOND,'1970-01-01',created_at) DIV 1000 AS created
     FROM device_commands WHERE command_type='display_text'`;
   }
-  async displayCommands() {
+  async ownedDeviceIds(accountId: string): Promise<string[]> {
+    const owners = await this.query<{ device_id: string }>(
+      "SELECT device_id FROM device_owners WHERE account_id=?",
+      [accountId],
+    );
+    return owners.map(({ device_id }) => device_id);
+  }
+  async requireOwner(accountId: string, deviceId: string) {
+    const owner = await this.query(
+      "SELECT 1 FROM device_owners WHERE account_id=? AND device_id=?",
+      [accountId, deviceId],
+    );
+    if (!owner.length) throw new Error("FORBIDDEN");
+  }
+  async displayCommands(accountId?: string) {
     return this.query<Command>(
       this.commandSelect +
+        (accountId === undefined
+          ? ""
+          : " AND EXISTS(SELECT 1 FROM device_owners o WHERE o.device_id=device_commands.device_id AND o.account_id=?)") +
         " ORDER BY created_at DESC,device_id,request_id LIMIT 100",
+      accountId === undefined ? [] : [accountId],
     );
   }
   async displayCommand(device: string, request: string) {
@@ -254,13 +284,25 @@ export class Store {
       return true;
     });
   }
-  async deviceEvents(device?: string) {
+  async deviceEvents(device?: string, accountId?: string) {
     if (this.schemaVersion < 3) return [];
+    const filters = [];
+    const values = [];
+    if (device !== undefined) {
+      filters.push("device_id=?");
+      values.push(device);
+    }
+    if (accountId !== undefined) {
+      filters.push(
+        "EXISTS(SELECT 1 FROM device_owners o WHERE o.device_id=device_events.device_id AND o.account_id=?)",
+      );
+      values.push(accountId);
+    }
     const rows = await this.query(
       `SELECT id,device_id,event_id,boot_id,event_type,occurred_at,received_at,
-      CAST(payload AS CHAR) AS payload FROM device_events ${device ? "WHERE device_id=?" : ""}
+      CAST(payload AS CHAR) AS payload FROM device_events ${filters.length ? "WHERE " + filters.join(" AND ") : ""}
       ORDER BY received_at DESC,id DESC LIMIT 100`,
-      device ? [device] : [],
+      values,
     );
     return rows.map((row) => ({ ...row, payload: JSON.parse(row.payload) }));
   }
