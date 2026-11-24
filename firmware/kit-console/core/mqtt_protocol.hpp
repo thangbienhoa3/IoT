@@ -1,4 +1,5 @@
 #pragma once
+#include "ota_image.hpp"
 #include <array>
 #include <cstdint>
 #include <string>
@@ -48,6 +49,25 @@ std::string device_test(std::string_view device, std::string_view boot, std::str
                         std::string_view source, uint32_t seq, bool synced, int64_t now);
 // Trả event_id khi ACK ứng dụng hợp lệ; chuỗi rỗng nghĩa là bỏ bản tin.
 std::string event_ack(std::string_view input, std::string_view device);
+
+struct OtaCommand {
+    std::string id, version, url;
+    kit::ota::Digest sha256{};
+    size_t size = 0;
+    int64_t expires = 0;
+};
+struct OtaParse {
+    bool handled = false;
+    const char *error = nullptr;
+    OtaCommand command;
+};
+OtaParse ota_command(std::string_view input, std::string_view device, std::string_view boot,
+                     bool synced, int64_t now);
+std::string ota_result(std::string_view device, std::string_view boot, std::string_view command,
+                       const char *status, unsigned progress, const char *error, bool synced,
+                       int64_t now);
+std::string ota_presence(std::string_view device, std::string_view boot, bool synced, int64_t now,
+                         const char *partition, const char *version, const char *state);
 
 class Commands {
   public:

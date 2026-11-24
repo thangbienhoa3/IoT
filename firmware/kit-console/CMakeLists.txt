@@ -1,3 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+set(KIT_APP_VERSION "0.1.0" CACHE STRING "Kit Console release version")
+set(PROJECT_VER "${KIT_APP_VERSION}")
 project(kit_console VERSION 0.1.0)

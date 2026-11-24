@@ -32,4 +32,11 @@ config KIT_TRANSPORT_MQTT
     bool "Enable MQTT 3.1.1 over TLS instead of LAN WebSocket"
     default n
     select MBEDTLS_CERTIFICATE_BUNDLE
+config KIT_OTA_ALLOW_ACTIVATION
+    bool "Enable OTA on a board with a verified rollback bootloader and provisioned fallback"
+    depends on KIT_TRANSPORT_MQTT && BOOTLOADER_APP_ROLLBACK_ENABLE && !BOOTLOADER_APP_ANTI_ROLLBACK
+    default n
+    help
+        Enable only for hardware verified to use a rollback-capable installed bootloader.
+        The running slot must be VALID.
 endmenu
