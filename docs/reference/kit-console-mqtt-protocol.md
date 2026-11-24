@@ -185,3 +185,20 @@ Backend giới hạn 256 ACK chưa PUBACK, timeout 10 giây rồi đóng client 
 | 12 | All Users | | Publish & Subscribe | `#` | Deny |
 
 Deployment D2.2 đã dùng chín rule với username cụ thể; cần đối chiếu rule Username/Client ID đang có trước khi thêm quyền, không thay/xóa mù quáng theo số dòng mẫu. Kit không được publish event-acks hoặc events của Kit khác; Backend không được giả events của Kit. Thử cả trường hợp cho phép và từ chối, kiểm SUBACK QoS1, cùng đối chứng nhận bản tin. Nếu chưa cấp quyền mới, Backend/firmware mới phải failclosed ở subscribe; không bỏ kiểm SUBACK để vượt ACL.
+
+## OTA — Cập nhật firmware
+
+`ota.update` dùng topic `commands`, QoS 1, retain tắt. Envelope v1 giữ `device_id`, `command_id`, `target_boot_id`, `issued_at`, `expires_at`. Thời hạn nhận lệnh tối đa 60 giây. Kit kiểm tra đồng hồ đã đồng bộ, boot đích, khóa JSON trùng và kích thước thông điệp tối đa 1.024 byte. Payload gồm:
+
+| Trường | Giá trị |
+| --- | --- |
+| `version` | Phiên bản nhúng trong app, tối đa 31 ký tự ASCII chữ, số, dấu chấm, gạch ngang, gạch dưới |
+| `url` | HTTPS có chứng chỉ tin cậy, đường dẫn `/api/ota/downloads/<token>`; không theo redirect |
+| `sha256` | 64 chữ số hex thường, tính trên toàn bộ tệp `.bin` |
+| `size` | Số nguyên byte từ 304 đến 4.128.768 |
+
+`results` dùng QoS 1, retain tắt, giữ `v=1`, `device_id`, `command_id`, `boot_id`, `timestamp`, thêm `type:"ota.update"`, `progress` (0–100) và `status`. Kit báo `accepted`, `downloading`, `verified`, `rebooting` hoặc `failed`. `error_code` là null khi không lỗi. Mã lỗi gồm `OTA_BUSY`, `OTA_DISABLED`, `OTA_URL_INVALID`, `OTA_HTTP_ERROR`, `OTA_SIZE_INVALID`, `OTA_SHA256_MISMATCH`, `OTA_FLASH_ERROR`, `OTA_LOW_MEMORY`, `OTA_CHIP_INVALID`, `OTA_VERSION_INVALID`, `OTA_CLOCK_UNSYNCED` `OTA_EXPIRED` và `OTA_IMAGE_INCOMPATIBLE`.
+
+Presence online có thể thêm cả ba trường `running_partition` (`ota_0`/`ota_1`), `app_version`, `ota_state` (`disabled`, `pending_verify`, `busy`, `valid`, `ready`). `ready` cho phép gửi lệnh. `valid` cho biết app được xác nhận nhưng build chưa cho phép nhận thêm OTA. Backend chỉ đánh dấu `completed` khi nhận presence **trực tiếp**, có boot ID mới, khớp phiên bản/ô đích và báo `ready` hoặc `valid`. Nếu đã báo `rebooting` rồi boot mới hiện ở ô cũ, API báo `failed/OTA_ROLLED_BACK`. Nếu thiếu bằng chứng tới hạn, API báo `timed_out`. PUBACK, `verified` và retained presence chưa xác nhận thành công.
+
+Backend gửi tối đa một lần sau khi đánh dấu dispatch trong DB. Token tải chỉ dùng một lần, hết hạn sau 90 giây, không trả qua API quản trị. Nếu quá trình tải lỗi, tạo lượt cập nhật mới sau khi kiểm tra kit; không phát lại token cũ. Cấu hình OTA sử dụng các topic `commands`, `results` và `presence` hiện có. Xem [cấu hình vận hành và điều kiện kích hoạt](../../tools/kit-console/README.md#ota-qua-wi-fi).
