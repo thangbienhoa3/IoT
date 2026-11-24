@@ -180,7 +180,7 @@ test("MA07 migration refuses nonempty database and preserves devices and command
   }
 });
 
-test("MA08 nâng v1→v3 giữ dữ liệu và constraints, từ chối khi runtime giữ lock", async () => {
+test("MA08 nâng v1→v5 giữ dữ liệu và constraints, từ chối khi runtime giữ lock", async () => {
   const database = await testDatabase(
     async (db) => {
       await db.query(
@@ -189,6 +189,7 @@ test("MA08 nâng v1→v3 giữ dữ liệu và constraints, từ chối khi runt
     },
     { legacySchema: true },
   );
+  await assert.rejects(createServer({ database }), /SCHEMA_VERSION_MISMATCH/);
   const store = await Store.open(database);
   await store.insertDisplay(
     "legacy-mqtt",
@@ -219,7 +220,7 @@ test("MA08 nâng v1→v3 giữ dữ liệu và constraints, từ chối khi runt
           "SELECT version FROM schema_migrations ORDER BY version",
         )
       ).map((v: { version: number }) => v.version),
-      [1, 2, 3],
+      [1, 2, 3, 4, 5],
     );
     await assert.rejects(applyUpgrade(owner), /SCHEMA_VERSION_MISMATCH/);
     await assert.rejects(
@@ -232,7 +233,7 @@ test("MA08 nâng v1→v3 giữ dữ liệu và constraints, từ chối khi runt
   }
 });
 
-test("MA09 nâng v2→v3 giữ outbox/lịch sử, runtime chỉ SELECT/INSERT device_events", async () => {
+test("MA09 nâng v2→v5 giữ outbox/lịch sử, runtime chỉ SELECT/INSERT device_events", async () => {
   const database = await testDatabase(
     async (db) => {
       await db.query(
@@ -260,7 +261,7 @@ test("MA09 nâng v2→v3 giữ outbox/lịch sử, runtime chỉ SELECT/INSERT d
         clientId: "backend-worker-1",
       },
     }),
-    /MQTT_SCHEMA_UPGRADE_REQUIRED/,
+    /SCHEMA_VERSION_MISMATCH/,
   );
   const owner = await mariadb.createConnection({
     ...databaseConfig(ownerUrl(database)),
@@ -283,31 +284,31 @@ test("MA09 nâng v2→v3 giữ outbox/lịch sử, runtime chỉ SELECT/INSERT d
       String(databaseConfig(database).database),
       "kit_test_app",
     );
-    const v3 = await Store.open(database);
+    const v5 = await Store.open(database);
     try {
-      assert.equal(v3.schemaVersion, 3);
-      await v3.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
+      assert.equal(v5.schemaVersion, 5);
+      await v5.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
         VALUES('upgrade-event','evt-1','boot-1','device.test','{"source":"uart","seq":1}')`);
       await assert.rejects(
-        v3.query("UPDATE device_events SET payload='{}'"),
+        v5.query("UPDATE device_events SET payload='{}'"),
         /STORAGE_UNAVAILABLE/,
       );
       await assert.rejects(
-        v3.query("DELETE FROM device_events"),
+        v5.query("DELETE FROM device_events"),
         /STORAGE_UNAVAILABLE/,
       );
       await assert.rejects(
-        v3.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
+        v5.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
         VALUES('upgrade-event','evt-1','boot-1','device.test','{}')`),
         /STORAGE_UNAVAILABLE/,
       );
       await assert.rejects(
-        v3.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
+        v5.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
         VALUES('upgrade-event','evt-2','boot-1','access.granted','{}')`),
         /STORAGE_UNAVAILABLE/,
       );
     } finally {
-      await v3.close();
+      await v5.close();
     }
   } finally {
     await owner.end();

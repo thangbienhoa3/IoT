@@ -6,7 +6,73 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { Store, StorageError } from "./store.ts";
 import { KitService } from "./service.ts";
-import { secret, record, identifier } from "./protocol.ts";
+import { record, identifier } from "./protocol.ts";
+import {
+  AdminAuth,
+  type AdminSession,
+  csrfMatches,
+  readSessionCookie,
+  sessionCookie,
+} from "./auth.ts";
+import type { FastifyRequest } from "fastify";
+import type { Command } from "./store.ts";
+import { Ota, otaMaxSize, type OtaOptions } from "./ota.ts";
+
+const errorMessages: Record<string, string> = {
+  OTA_NOT_FOUND: "Không tìm thấy bản firmware hoặc liên kết tải đã hết hạn.",
+  OTA_DISABLED: "OTA chưa bật hoặc kit chưa sẵn sàng cập nhật.",
+  OTA_BUSY: "Kit đang có một lượt cập nhật firmware.",
+  OTA_SIZE_INVALID: "Kích thước ảnh firmware không hợp lệ.",
+  OTA_SHA256_MISMATCH: "SHA-256 của ảnh không khớp.",
+  OTA_IMAGE_INCOMPATIBLE: "Ảnh firmware thiếu hỗ trợ MQTT và tự kiểm rollback.",
+  OTA_CHIP_INVALID: "Tệp cần là ảnh ứng dụng ESP32-S3.",
+  OTA_VERSION_INVALID:
+    "Phiên bản phải khớp với phiên bản nhúng trong ảnh firmware.",
+  OTA_VERSION_RUNNING: "Kit đang chạy phiên bản này.",
+  OTA_STORAGE_FULL: "Kho firmware đã đầy.",
+  UNAUTHORIZED:
+    "Tên đăng nhập hoặc mật khẩu không đúng, hoặc phiên đã hết hạn.",
+  ORIGIN_INVALID: "Nguồn của yêu cầu không khớp địa chỉ Kit Console.",
+  CSRF_INVALID: "Mã bảo vệ của phiên không hợp lệ. Hãy tải lại trang.",
+  FORBIDDEN: "Tài khoản của bạn không có quyền quản lý kit này.",
+  RATE_LIMITED: "Có quá nhiều lượt đăng nhập. Hãy thử lại sau.",
+  COMMAND_NOT_FOUND: "Không tìm thấy lệnh.",
+  INVALID_ID:
+    "Mã chỉ được chứa 1–64 chữ ASCII, chữ số, dấu gạch ngang hoặc gạch dưới.",
+  INVALID_PASSWORD: "Mật khẩu phải dài từ 1 đến 1024 byte UTF-8.",
+  INVALID_TEXT: "Nội dung LCD không hợp lệ hoặc vượt quá 128 byte UTF-8.",
+  INVALID_CODE: "Mã ghép nối không đúng.",
+  PAIR_UNAVAILABLE:
+    "Kit hiện không thể ghép nối. Hãy kiểm tra trạng thái và thời hạn mã.",
+  OFFLINE: "Kit chưa trực tuyến.",
+  MQTT_REGISTRATION_DISABLED:
+    "Đăng ký qua HTTP chỉ dùng trong chế độ WebSocket. Kit MQTT cần được cấp trước.",
+  MQTT_OFFLINE: "Kit chưa có heartbeat MQTT mới hoặc backend mất kết nối.",
+  MQTT_KIT_UNCLAIMED: "Kit chưa được đăng ký và ghép nối.",
+  MQTT_PAYLOAD_TOO_LARGE: "Dữ liệu sau khi đóng gói vượt quá giới hạn MQTT.",
+  ID_CONFLICT: "Mã yêu cầu đã được sử dụng cho nội dung khác.",
+  QUEUE_FULL: "Hàng đợi lệnh đã đầy. Hãy thử lại sau.",
+  STORAGE_UNAVAILABLE: "Tạm thời không truy cập được cơ sở dữ liệu.",
+  SERVER_STOPPED: "Máy chủ đang dừng.",
+};
+
+function webCommand(command: Command) {
+  const aliases: Record<string, string> = {
+    received: "sent",
+    display_flushed: "flushed",
+    timeout: "timed_out",
+    interrupted: "failed",
+    disconnected: "failed",
+  };
+  const utc = (value: string) =>
+    new Date(value.replace(" ", "T") + "Z").toISOString();
+  return {
+    ...command,
+    status: aliases[command.status] ?? command.status,
+    created_at: utc(command.created_at),
+    updated_at: utc(command.updated_at),
+  };
+}
 export async function createServer(options: {
   database?: string;
   now?: () => number;
@@ -14,9 +80,42 @@ export async function createServer(options: {
   webRoot?: string;
   mqtt?: MqttConfig;
   monotonic?: () => number;
+  origin?: string;
+  secureCookie?: boolean;
+  trustProxy?: boolean;
+  sessionSeconds?: number;
+  ota?: OtaOptions;
 }) {
-  const app = Fastify({ logger: false, bodyLimit: 4096 });
-  const store = await Store.open(options.database, { now: options.now });
+  const origin = options.origin ?? "http://localhost:8080";
+  const parsedOrigin = new URL(origin);
+  if (
+    !["http:", "https:"].includes(parsedOrigin.protocol) ||
+    parsedOrigin.origin !== origin
+  )
+    throw new Error("INVALID_WEB_ORIGIN");
+  const sessionSeconds = options.sessionSeconds ?? 12 * 60 * 60;
+  if (
+    !Number.isInteger(sessionSeconds) ||
+    sessionSeconds < 1 ||
+    sessionSeconds > 30 * 86400
+  )
+    throw new Error("INVALID_SESSION_TTL");
+  const secureCookie =
+    options.secureCookie ||
+    parsedOrigin.protocol === "https:" ||
+    process.env.NODE_ENV === "production" ||
+    process.env.KIT_COOKIE_SECURE === "1";
+  const cookie = (token: string, maxAge: number) =>
+    `${sessionCookie}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secureCookie ? "; Secure" : ""}`;
+  const app = Fastify({
+    logger: false,
+    bodyLimit: 4096,
+    trustProxy: options.trustProxy ?? false,
+  });
+  const store = await Store.open(options.database, {
+    now: options.now,
+    requireWebAuth: true,
+  });
   let service: KitService;
   try {
     service = new KitService(
@@ -37,92 +136,229 @@ export async function createServer(options: {
     await service.store.close();
   });
   try {
-    const adminToken = secret();
-    const isLocal = (ip: string) =>
-      ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(ip);
+    const ota = options.ota
+      ? new Ota(store, options.ota, service.now)
+      : undefined;
+    if (service.mqtt) service.mqtt.ota = ota;
+    app.addContentTypeParser(
+      "application/octet-stream",
+      { parseAs: "buffer", bodyLimit: otaMaxSize },
+      (_req, body, done) => done(null, body),
+    );
+    const auth = new AdminAuth(
+      store,
+      (op) => service.run(op),
+      sessionSeconds,
+      options.now,
+    );
+    const sessions = new WeakMap<
+      FastifyRequest,
+      { token: string; session: AdminSession }
+    >();
+    const accountId = (req: FastifyRequest) =>
+      sessions.get(req)!.session.user.id;
+    const requireOrigin = (req: FastifyRequest) => {
+      if (req.headers.origin !== undefined && req.headers.origin !== origin)
+        throw new Error("ORIGIN_INVALID");
+    };
     await app.register(websocket, { options: { maxPayload: 4096 } });
     app.setErrorHandler((error, _req, reply) => {
-      const message =
-        error instanceof Error ? error.message : "INVALID_REQUEST";
-      reply
-        .code(
-          message === "UNAUTHORIZED"
-            ? 401
-            : message === "COMMAND_NOT_FOUND"
-              ? 404
-              : error instanceof StorageError || message === "SERVER_STOPPED"
-                ? 503
-                : [
-                      "OFFLINE",
-                      "ID_CONFLICT",
-                      "ALREADY_REGISTERED",
-                      "MQTT_OFFLINE",
-                      "MQTT_KIT_UNCLAIMED",
-                    ].includes(message)
-                  ? 409
-                  : 400,
-        )
-        .send({
-          error:
-            error instanceof StorageError
-              ? "STORAGE_UNAVAILABLE"
-              : /^[A-Z_]+$/.test(message)
-                ? message
-                : "INVALID_REQUEST",
-          ...(message.startsWith("MQTT_")
-            ? {
-                message:
-                  "Không thể gửi lệnh MQTT. Kiểm tra kit đã ghép nối, heartbeat mới và cấu hình kết nối.",
-              }
-            : {}),
+      const code =
+        error instanceof StorageError
+          ? "STORAGE_UNAVAILABLE"
+          : error instanceof Error &&
+              /^[A-Z][A-Z0-9_]{0,63}$/.test(error.message)
+            ? error.message
+            : "INVALID_REQUEST";
+      const statuses: Record<string, number> = {
+        OTA_NOT_FOUND: 404,
+        OTA_DISABLED: 409,
+        OTA_BUSY: 409,
+        OTA_VERSION_RUNNING: 409,
+        OTA_STORAGE_FULL: 507,
+        UNAUTHORIZED: 401,
+        FORBIDDEN: 403,
+        MQTT_REGISTRATION_DISABLED: 403,
+        ORIGIN_INVALID: 403,
+        CSRF_INVALID: 403,
+        COMMAND_NOT_FOUND: 404,
+        RATE_LIMITED: 429,
+        STORAGE_UNAVAILABLE: 503,
+        SERVER_STOPPED: 503,
+        OFFLINE: 409,
+        ID_CONFLICT: 409,
+        ALREADY_REGISTERED: 409,
+        MQTT_OFFLINE: 409,
+        MQTT_KIT_UNCLAIMED: 409,
+      };
+      if ((error as { code?: string }).code === "FST_ERR_CTP_BODY_TOO_LARGE") {
+        reply.code(413).send({
+          error: "OTA_SIZE_INVALID",
+          message: errorMessages.OTA_SIZE_INVALID,
         });
+        return;
+      }
+      reply.code(statuses[code] ?? 400).send({
+        error: code,
+        message: errorMessages[code] ?? "Yêu cầu không hợp lệ.",
+      });
     });
     app.addHook("onRequest", async (req, reply) => {
-      if (!req.url.startsWith("/api/admin/")) return;
-      const host = req.headers.host ?? "";
-      if (!/^(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?$/.test(host))
-        return reply.code(403).send({ error: "LOCAL_ADMIN_ONLY" });
-      if (
-        !isLocal(req.ip) ||
-        (req.headers.origin &&
-          req.headers.origin !== `http://${req.headers.host}`)
-      )
-        return reply.code(403).send({ error: "LOCAL_ADMIN_ONLY" });
-      if (
-        req.url !== "/api/admin/session" &&
-        req.headers["x-admin-token"] !== adminToken
-      )
-        return reply.code(403).send({ error: "ADMIN_REQUIRED" });
+      const route = req.routeOptions.url ?? "";
+      const admin =
+        route.startsWith("/api/admin/") || req.url.startsWith("/api/admin/");
+      const logout = route === "/api/auth/logout";
+      if (admin || route.startsWith("/api/auth/"))
+        reply.header("Cache-Control", "no-store");
+      if (!admin && !logout) return;
+      const token = readSessionCookie(req.headers.cookie);
+      if (!token) throw new Error("UNAUTHORIZED");
+      const session = await auth.require(token);
+      if (logout || ["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
+        requireOrigin(req);
+        if (!csrfMatches(session.csrf_token, req.headers["x-csrf-token"]))
+          throw new Error("CSRF_INVALID");
+      }
+      sessions.set(req, { session, token });
     });
-    app.get("/api/admin/session", async () => ({ token: adminToken }));
-    app.get("/api/admin/devices", async () => ({
-      devices: await service.list(),
-      events: service.events,
-      commands: await service.commands(),
-    }));
+    app.post("/api/auth/login", { bodyLimit: 8192 }, async (req, reply) => {
+      requireOrigin(req);
+      const { token, session } = await auth.login(req.ip, req.body);
+      return reply
+        .header("Set-Cookie", cookie(token, sessionSeconds))
+        .send(session);
+    });
+    app.get("/api/auth/me", async (req) =>
+      auth.require(readSessionCookie(req.headers.cookie)),
+    );
+    app.post("/api/auth/logout", async (req, reply) => {
+      await auth.revoke(sessions.get(req)!.token);
+      return reply.header("Set-Cookie", cookie("", 0)).code(204).send();
+    });
+    app.get("/api/admin/devices", async (req) => {
+      const snapshot = await service.snapshot(accountId(req));
+      return {
+        ...snapshot,
+        ota_enabled: !!(ota && service.mqtt),
+        commands: snapshot.commands.map(webCommand),
+      };
+    });
     app.post<{ Params: { id: string } }>(
       "/api/admin/devices/:id/reset",
-      async (req) => service.revoke(req.params.id),
+      async (req) => service.revoke(req.params.id, accountId(req)),
     );
-    app.get("/api/admin/device-events", async () => ({
-      events: await service.deviceEvents(),
+    app.get("/api/admin/device-events", async (req) => ({
+      events: await service.deviceEvents(undefined, accountId(req)),
     }));
     app.get<{ Params: { id: string } }>(
       "/api/admin/devices/:id/events",
-      async (req) => ({ events: await service.deviceEvents(req.params.id) }),
+      async (req) => ({
+        events: await service.deviceEvents(req.params.id, accountId(req)),
+      }),
     );
-    app.post("/api/admin/pair", async (req) => service.pair(req.body));
+    app.post("/api/admin/pair", async (req) =>
+      service.pair(req.body, accountId(req)),
+    );
     app.post<{ Params: { id: string } }>(
       "/api/admin/devices/:id/display",
-      async (req) => service.display(req.params.id, req.body),
+      async (req) =>
+        webCommand(
+          await service.display(req.params.id, req.body, accountId(req)),
+        ),
     );
     app.get<{ Params: { id: string; request: string } }>(
       "/api/admin/devices/:id/commands/:request",
-      async (req) => service.command(req.params.id, req.params.request),
+      async (req) =>
+        webCommand(
+          await service.command(
+            req.params.id,
+            req.params.request,
+            accountId(req),
+          ),
+        ),
     );
-    app.post("/api/v1/register", async (req) => {
-      return service.register(req.body);
-    });
+    const requireOta = () => {
+      if (!ota || !service.mqtt) throw new Error("OTA_DISABLED");
+      return ota;
+    };
+    app.get("/api/admin/ota/releases", async (req) =>
+      service.run(async () => ({
+        releases: await requireOta().releases(accountId(req)),
+      })),
+    );
+    app.post(
+      "/api/admin/ota/releases",
+      { bodyLimit: otaMaxSize },
+      async (req, reply) => {
+        if (!Buffer.isBuffer(req.body)) throw new Error("INVALID_REQUEST");
+        const image = req.body;
+        const release = await service.run(() =>
+          requireOta().save(
+            accountId(req),
+            req.headers["x-firmware-version"],
+            req.headers["x-firmware-sha256"],
+            image,
+          ),
+        );
+        return reply.code(201).send(release);
+      },
+    );
+    app.get<{ Params: { id: string } }>(
+      "/api/admin/devices/:id/ota",
+      async (req) =>
+        service.run(async () => {
+          const id = identifier(req.params.id);
+          await store.requireOwner(accountId(req), id);
+          return { jobs: await requireOta().jobs(id) };
+        }),
+    );
+    app.post<{ Params: { id: string } }>(
+      "/api/admin/devices/:id/ota",
+      async (req, reply) => {
+        const job = await service.run(async () => {
+          const id = identifier(req.params.id);
+          const account = accountId(req);
+          await store.requireOwner(account, id);
+          const feature = requireOta();
+          const release = identifier(record(req.body).release_id);
+          const live = service.mqtt!.state(id);
+          const device = await store.get(id);
+          if (
+            !device?.paired ||
+            !device.token_hash ||
+            device.status !== "active"
+          )
+            throw new Error("MQTT_KIT_UNCLAIMED");
+          if (!live.online || !live.boot_id) throw new Error("MQTT_OFFLINE");
+          if (!live.ota) throw new Error("OTA_DISABLED");
+          return feature.enqueue(account, id, release, live.boot_id, live.ota);
+        });
+        return reply.code(202).send(job);
+      },
+    );
+    app.get<{ Params: { token: string } }>(
+      "/api/ota/downloads/:token",
+      { exposeHeadRoute: false },
+      async (req, reply) => {
+        reply.header("Cache-Control", "no-store");
+        const { stream, size } = await service.run(() =>
+          requireOta().download(req.params.token),
+        );
+        return reply
+          .type("application/octet-stream")
+          .header("Content-Length", size)
+          .send(stream);
+      },
+    );
+    app.post(
+      "/api/v1/register",
+      {
+        onRequest: async () => {
+          if (options.mqtt) throw new Error("MQTT_REGISTRATION_DISABLED");
+        },
+      },
+      async (req) => service.register(req.body),
+    );
     app.get(
       "/api/v1/device-channel",
       {
@@ -159,7 +395,7 @@ export async function createServer(options: {
         sweeping = true;
         void service
           .sweep()
-          .catch(() => service.event("server", "STORAGE_ERROR"))
+          .catch(() => service.event(null, "STORAGE_ERROR"))
           .finally(() => {
             sweeping = false;
           });

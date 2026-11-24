@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { mqttConfigFromEnv } from "./mqtt-config.ts";
 import { createServer } from "./server.ts";
 if (!process.env.KIT_DATABASE_URL && !process.env.KIT_DB_NAME) {
@@ -8,14 +9,28 @@ if (!process.env.KIT_DATABASE_URL && !process.env.KIT_DB_NAME) {
 }
 try {
   const mqtt = mqttConfigFromEnv();
+  const port = Number(process.env.KIT_PORT ?? 8080);
+  const origin =
+    process.env.KIT_WEB_ORIGIN ?? new URL(`http://localhost:${port}`).origin;
   const { app } = await createServer({
     database: process.env.KIT_DATABASE_URL,
     mqtt,
+    ota: process.env.KIT_OTA_ORIGIN
+      ? {
+          origin: process.env.KIT_OTA_ORIGIN,
+          directory:
+            process.env.KIT_OTA_RELEASE_DIR ??
+            resolve(import.meta.dirname, "../../../.local/ota-releases"),
+        }
+      : undefined,
+    origin,
+    trustProxy: /^(1|true)$/i.test(process.env.KIT_TRUST_PROXY ?? ""),
+    sessionSeconds: Number(process.env.KIT_SESSION_TTL_SECONDS ?? 43200),
   });
   try {
     await app.listen({
       host: process.env.KIT_HOST ?? "0.0.0.0",
-      port: Number(process.env.KIT_PORT ?? 8080),
+      port,
     });
   } catch (error) {
     await app.close();
@@ -23,8 +38,8 @@ try {
   }
   console.log(
     mqtt
-      ? "Kit Console: quản trị tại http://localhost:8080; Kit nhận lệnh qua MQTT/TLS."
-      : "Kit Console: mở http://localhost:8080 trên laptop. Kit dùng IP LAN của laptop.",
+      ? `Kit Console: mở ${origin}. Kit nhận lệnh qua MQTT/TLS.`
+      : `Kit Console: mở ${origin}. Kit dùng IP LAN của máy chủ.`,
   );
   for (const signal of ["SIGINT", "SIGTERM"] as const)
     process.on(signal, () => {
@@ -33,7 +48,7 @@ try {
 } catch {
   // Never log a connection URL/password or raw driver diagnostics.
   console.error(
-    "Không khởi động được Kit Console. Kiểm tra MariaDB, migration, MQTT/TLS (nếu bật), quyền và server đang chạy.",
+    "Không khởi động được Kit Console. Kiểm tra schema MariaDB (v4, hoặc v5 cho OTA), quyền, cấu hình web/MQTT và backend đang chạy.",
   );
   process.exitCode = 1;
 }

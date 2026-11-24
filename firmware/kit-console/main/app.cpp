@@ -29,6 +29,7 @@
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
 #include "lwip/sockets.h"
 #include "mqtt_transport.hpp"
+#include "ota_updater.hpp"
 #endif
 #include <atomic>
 #include <cstdio>
@@ -159,6 +160,7 @@ void load() {
 }
 void stop_server(bool network_available = false, bool reset_backoff = false) {
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
+    ota_updater::cancel();
     mqtt_transport::stop(network_available, reset_backoff);
 #else
     (void)network_available;
@@ -821,6 +823,9 @@ void process(const Event &e) {
 }
 } // namespace
 extern "C" void app_main() {
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+    ota_updater::init();
+#endif
     ESP_ERROR_CHECK(nvs_flash_init()); // Never erase user NVS on initialization errors.
     static StaticQueue_t queue_control;
     auto storage = static_cast<uint8_t *>(
@@ -965,6 +970,9 @@ extern "C" void app_main() {
             stop_server(wifi.state == kit::WifiState::lan_ready, true);
         if (wifi.state == kit::WifiState::lan_ready)
             server_state = mqtt_transport::tick(mqtt_config, boot_id, now_ms());
+        ota_updater::boot_health(true, wifi.state == kit::WifiState::lan_ready,
+            mqtt_transport::online(), now_ms());
+        ota_updater::restart_if_due(now_ms());
 #else
         if (wifi.state == kit::WifiState::lan_ready && !rejected) {
             if (!client && now >= server_retry) {

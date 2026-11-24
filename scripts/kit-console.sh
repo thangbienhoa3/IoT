@@ -8,6 +8,8 @@ case "${1:-build}" in
   test-core)
     c++ -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I "$ROOT/firmware/kit-console/core" "$ROOT/firmware/kit-console/test/state_test.cpp" -o "$OUTPUT/state-test"
     "$OUTPUT/state-test" | tee "$OUTPUT/core-test.log"
+    c++ -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I "$ROOT/firmware/kit-console/core" "$ROOT/firmware/kit-console/test/ota_image_test.cpp" "$ROOT/firmware/kit-console/core/mqtt_protocol.cpp" -o "$OUTPUT/ota-image-test"
+    "$OUTPUT/ota-image-test" | tee "$OUTPUT/ota-image-test.log"
     exit ;;
   build) ;;
   *) echo 'Cach dung: bash scripts/kit-console.sh [build|test-core]' >&2; exit 2 ;;
