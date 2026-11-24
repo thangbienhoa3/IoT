@@ -7,7 +7,7 @@ INSTALL_DB="$MDBIN/mariadb-install-db"
 if [[ ! -x "$INSTALL_DB" ]]; then
   INSTALL_DB="$MDBIN/../scripts/mariadb-install-db"
 fi
-SESSION="$(mktemp -d "${TMPDIR:-/tmp}/kit-console-maria.XXXXXX")"
+SESSION="$(mktemp -d "/tmp/kit-console-maria.XXXXXX")"
 "$INSTALL_DB" --no-defaults --datadir="$SESSION/data" --auth-root-authentication-method=normal --skip-test-db > "$SESSION/init.log" 2>&1
 "$MDBIN/mariadbd" --no-defaults --datadir="$SESSION/data" --socket="$SESSION/server.sock" --pid-file="$SESSION/server.pid" --skip-networking --log-error="$SESSION/server.log" --innodb-buffer-pool-size=64M &
 DBPID=$!

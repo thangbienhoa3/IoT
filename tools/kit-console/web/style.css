@@ -15,8 +15,8 @@ main {
   margin: auto;
   padding: 48px 24px;
 }
-header {
-  padding: 24px 0 40px;
+.brand {
+  padding: 24px 0 12px;
 }
 .eyebrow {
   font-size: 12px;
@@ -32,15 +32,45 @@ h1 {
 .online {
   color: #a8e7b8;
 }
-header p {
-  color: #a2b6b4;
-  font-size: 20px;
+.account {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
-aside {
-  border-left: 3px solid #d3b27d;
-  padding: 12px 20px;
-  background: #263130;
-  color: #d3cbb8;
+.login {
+  max-width: 420px;
+}
+.stale {
+  color: #f4cd88;
+}
+.offline {
+  color: #b7c1c3;
+}
+.secondary {
+  margin-top: 18px;
+  background: #304447;
+  color: #e4ecea;
+}
+.command-status {
+  display: inline-block;
+  font-size: 0.875rem;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #35484d;
+}
+.command-status.sent {
+  background: #25465e;
+}
+.command-status.flushed {
+  background: #284c3a;
+}
+.command-status.failed {
+  background: #713b35;
+}
+.command-status.timed_out {
+  background: #614820;
 }
 section {
   margin-top: 24px;
@@ -59,7 +89,7 @@ small,
 }
 .devices {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
   gap: 12px;
 }
 button {
@@ -130,15 +160,17 @@ th {
   background: #713b35;
   padding: 14px;
 }
-.event {
-  font-size: 13px;
-  font-family: monospace;
-}
-time {
-  color: #87b5ac;
-  margin-right: 16px;
-}
 .hint {
   font-size: 12px;
   line-height: 1.6;
+}
+
+.event-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.event-filter input {
+  width: auto;
+  margin: 0;
 }

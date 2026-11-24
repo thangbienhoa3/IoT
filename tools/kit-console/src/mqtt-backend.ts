@@ -37,7 +37,7 @@ export class MqttBackend {
     private now = Date.now,
     private monotonic = () => performance.now(),
   ) {
-    if (store.schemaVersion !== 3)
+    if (store.schemaVersion < 3)
       throw new Error("MQTT_SCHEMA_UPGRADE_REQUIRED");
   }
   start() {

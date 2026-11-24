@@ -160,19 +160,19 @@ Thời lượng: 3.5 giờ. Phụ thuộc: D4.1, D4.2.
 
 #### D5.1 — Làm luồng gửi chữ và trạng thái trên web
 
-- Trạng thái: Chưa bắt đầu
+- Trạng thái: Đã triển khai Web Console. Đã kiểm thử luồng với simulator và broker TLS thử. Còn đối chiếu LCD thật.
 - Dự trù: 2 giờ
 - Thực hiện: Dùng React/Vite hiện có; form chọn kit đã claim, nhập tối đa 128 byte UTF-8; hiển thị command_id, pending/sent/flushed/failed/timed_out. Poll API 1–2 s, chặn gửi khi offline/presence cũ. Nút thử phát từ board đi qua broker/backend và xuất hiện ở event feed, không browser subscribe MQTT trực tiếp.
 - Đầu ra và tiêu chí hoàn tất: 20 lệnh từ web hiển thị LCD; kết quả và sự kiện cập nhật trên web. UI phân biệt đang gửi và đã hiển thị. Không có credential broker trong bundle, localStorage hoặc response API.
-- Bằng chứng: Chưa có. Điền đường dẫn báo cáo/video/log sau khi thực hiện.
+- TypeScript/Vite build đạt và bộ test MariaDB tạm đạt 55/55. [Ghi chú sau Phần 4](ke-hoach-ket-noi-server-rieng.md#sửa-hồi-quy-sau-kiểm-thử-phần-4).
 
 #### D5.2 — Hoàn thiện auth và kiểm thử web local
 
-- Trạng thái: Chưa bắt đầu
+- Trạng thái: Đã triển khai schema 004, CLI và auth/ownership. Đã sửa các hồi quy được báo sau Phần 4.
 - Dự trù: 1.5 giờ
 - Thực hiện: Chuẩn bị login/session/expiry/logout, hash password, cookie Secure/HttpOnly khi HTTPS, SameSite + CSRF/origin/rate limit; ownership kit. Không public chế độ admin loopback, không rewrite Host để vượt guard. Chạy TypeScript/Vite, core/portal và MariaDB test tạm phù hợp thay đổi.
 - Đầu ra và tiêu chí hoàn tất: Đăng nhập hợp lệ mới gửi lệnh; chưa đăng nhập/sai ownership bị chặn; logout vô hiệu phiên. Có video local Web → LCD → Web, báo cáo test và danh sách lỗi còn mở.
-- Bằng chứng: Chưa có. Điền đường dẫn báo cáo/video/log sau khi thực hiện.
+- TypeScript/Vite build đạt và bộ test MariaDB tạm đạt 55/55. [Ghi chú sau Phần 4](ke-hoach-ket-noi-server-rieng.md#sửa-hồi-quy-sau-kiểm-thử-phần-4).
 
 ### 2026-11-22 — Đưa web/API lên domain và thử khác mạng
 

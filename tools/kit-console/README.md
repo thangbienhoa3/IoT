@@ -14,9 +14,9 @@ bash scripts/kit-console-local.sh start
 
 Script dùng bộ MariaDB tại `/opt/homebrew/opt/mariadb@10.6/bin`, có thể chỉ định `MARIADB_BIN` cho đường dẫn khác (cần `../scripts/mariadb-install-db`). Tạo cụm riêng tại `.local/kit-console/mariadb`, chỉ Unix socket, không TCP, thư mục 0700. Tài khoản root/app local không có password và dựa vào quyền thư mục của tài khoản OS; không dùng cách này cho hosting/production. Database `door_local`, app user `kit_console_local` được cấp quyền theo cột, không DELETE/TRUNCATE/DDL.
 
-Lần đầu tạo database mới, chạy migration MariaDB 1–3 và grants. Lần sau dùng dữ liệu cũ, kiểm tra phiên bản; không tự migration/reset. `database` chỉ chạy MariaDB, `status` kiểm tra server. `start` chạy backend 8080; chỉ mở một backend trên cổng này. Dự án chỉ duy trì MariaDB; công cụ nhập và dữ liệu local SQLite/PostgreSQL cũ đã được gỡ theo xác nhận của người dùng.
+Lần đầu tạo database mới, chạy migration MariaDB 1–4 và grants. Lần sau dùng dữ liệu cũ, kiểm tra phiên bản; không tự migration/reset. `database` chỉ chạy MariaDB, `status` kiểm tra server. `start` chạy backend 8080; chỉ mở một backend trên cổng này. Dự án chỉ duy trì MariaDB; công cụ nhập và dữ liệu local SQLite/PostgreSQL cũ đã được gỡ theo xác nhận của người dùng.
 
-Mở `http://localhost:8080` trên laptop. Kit dùng `http://<IPv4-LAN-laptop>:8080`. HTTP/WS LAN chưa mã hóa; quản trị chỉ loopback/Host hợp lệ/token RAM. Mất kết nối database cần restart backend sau phục hồi. Một backend giữ named lock theo database, không chạy nhiều replica.
+Mở `http://localhost:8080` trên laptop. Kit dùng `http://<IPv4-LAN-laptop>:8080`. HTTP/WS LAN chưa mã hóa; trang quản trị dùng tài khoản và cookie phiên. Mất kết nối database cần restart backend sau phục hồi. Một backend giữ named lock theo database, không chạy nhiều replica.
 
 ## Quản lý MariaDB bằng phpMyAdmin local
 
@@ -57,9 +57,9 @@ Quản trị viên tạo database **trống**, charset utf8mb4 và tài khoản 
 npm run db:migrate --prefix tools/kit-console
 ```
 
-Hoặc chạy file `database/mariadb/001_initial.sql` bằng phpMyAdmin trong đúng database trống. Script migrate ưu tiên `KIT_MIGRATION_DATABASE_URL`; mặc định từ chối database có bất kỳ bảng nào trước DDL. Cách nâng v1/v2→v3 có chủ đích xem mục D4.2 bên dưới. MariaDB DDL có implicit commit: lỗi giữa chừng có thể để lại bảng đã tạo, không có rollback toàn migration. Không chạy lại/xóa bảng tự động; cần đối chiếu bản sao lưu/trạng thái và xử lý có chủ đích. Ghi version 1 sau các bảng ban đầu version 2 sau bảng/index outbox và version 3 sau bảng sự kiện thử.
+Hoặc chạy file `database/mariadb/001_initial.sql` bằng phpMyAdmin trong đúng database trống. Script migrate ưu tiên `KIT_MIGRATION_DATABASE_URL`; mặc định từ chối database có bất kỳ bảng nào trước DDL. Cách nâng v1/v2/v3 lên v4 xem mục D5 bên dưới. MariaDB DDL có implicit commit: lỗi giữa chừng có thể để lại bảng đã tạo, không có rollback toàn migration. Không chạy lại/xóa bảng tự động; cần đối chiếu bản sao lưu/trạng thái và xử lý có chủ đích. Mỗi migration ghi phiên bản sau khi tạo xong các bảng và index của nó.
 
-Tài khoản runtime cần SELECT và INSERT/UPDATE theo cột như `src/grant-runtime.ts`; không cấp ALL PRIVILEGES, DELETE/TRUNCATE/DDL. `db:grant-local` dùng tài khoản quản trị có quyền GRANT và biến `KIT_DB_APP_USER`, áp dụng cho account `@localhost`. Với hosting, cần kiểm tra cơ chế cấp quyền có sẵn, không giả định user DirectAdmin được phép GRANT. Helper reader chỉ cho đọc cột công khai của devices, không token_hash/code_hash. Chưa tạo account/database hoặc triển khai trên hosting Mắt Bão; mới kiểm tra local. WSS, đăng nhập quản trị public và firmware hỗ trợ HTTPS/tên miền vẫn cần triển khai.
+Tài khoản runtime cần SELECT và INSERT/UPDATE theo cột như `src/grant-runtime.ts`; không cấp ALL PRIVILEGES, DELETE/TRUNCATE/DDL. `db:grant-local` dùng tài khoản quản trị có quyền GRANT và biến `KIT_DB_APP_USER`, áp dụng cho account `@localhost`. Với hosting, cần kiểm tra cơ chế cấp quyền có sẵn, không giả định user DirectAdmin được phép GRANT. Helper reader chỉ cho đọc cột công khai của devices, không token_hash/code_hash. Chưa tạo account/database hoặc triển khai trên hosting Mắt Bão; mới kiểm tra local. WSS, triển khai trang quản trị trên HTTPS và firmware hỗ trợ tên miền vẫn cần nghiệm thu.
 
 ## Dữ liệu và lịch sử chuyển đổi
 
@@ -80,7 +80,7 @@ Simulator: `npm run simulate --prefix tools/kit-console`, mã ghép nối/token 
 
 ## D4.1 — Backend MQTT/TLS (một worker, tùy chọn)
 
-`mqtt` dùng **4.3.8**, cùng phiên bản simulator D2.2. Không đặt `KIT_MQTT_ENABLED=1` thì backend tiếp tục chạy WebSocket; schema v1 vẫn được hỗ trợ ở chế độ này. Backend MQTT mới cần schema v3 (D4.2), nếu thiếu thì dừng khởi động, không tự migration.
+`mqtt` dùng **4.3.8**, cùng phiên bản simulator D2.2. Không đặt `KIT_MQTT_ENABLED=1` thì backend tiếp tục chạy WebSocket; D5 yêu cầu schema v4 khi khởi động web/API với cả hai transport. Backend không tự migration.
 
 | Biến môi trường ngoài Git | Ý nghĩa |
 | --- | --- |
@@ -93,7 +93,7 @@ Simulator: `npm run simulate --prefix tools/kit-console`, mã ghép nối/token 
 
 Luôn MQTT 3.1.1 qua `mqtts`, kiểm tra CA/hostname (`rejectUnauthorized: true`). Subscribe `door/v1/devices/+/results`, `+/presence` và `+/events` phải được cấp đúng QoS 1. Chỉ heartbeat `online` trực tiếp xác nhận phiên sống; retained chỉ hiển thị lần cuối. Presence stale sau 45 giây theo đồng hồ đơn điệu; offline đúng boot chặn ngay. Freshness nằm RAM, restart/reconnect phải chờ heartbeat trực tiếp mới; `last_seen_at` chỉ phục vụ lịch sử.
 
-Giữ nguyên admin loopback, Host/Origin và token RAM. Hiện chỉ có một quản trị viên local; `paired=1`, `status=active`, `token_hash` còn hiệu lực là điều kiện claim. Chưa có đăng nhập/ownership theo từng người dùng (D5.2), không công khai API admin qua tunnel/rewrite Host. Kit MQTT phải có ID trùng registry đã đăng ký/ghép nối; credential broker độc lập với token WS. Thu hồi ở backend đồng thời kết thúc lệnh MQTT đang chờ với `failed/REVOKED` trong transaction, tránh phát lại sau claim mới; không tự thu hồi credential/ACL broker.
+`paired=1`, `status=active` và `token_hash` còn hiệu lực là điều kiện claim. D5 kiểm tra phiên web và ownership riêng trước khi thao tác với kit. Kit MQTT phải có ID trùng registry đã đăng ký/ghép nối; credential broker độc lập với token WS. Thu hồi ở backend đồng thời kết thúc lệnh MQTT đang chờ với `failed/REVOKED` trong transaction, tránh phát lại sau claim mới; không tự thu hồi credential/ACL broker.
 
 - POST `/api/admin/devices/:id/display`: body `{request_id,text}` như cũ; text chuẩn hóa NFC rồi kiểm tra 1–128 byte UTF-8, không toàn khoảng trắng/ký tự điều khiển/surrogate lẻ. Request ID cũ cùng nội dung trả bản ghi cũ, khác nội dung trả conflict. UUID `command_id` là ID toàn cục của hàng DB, khác `request_id` dùng để chống gửi trùng theo kit.
 - Transaction lưu `device_commands` và `mqtt_command_outbox` cùng lúc. Payload bất biến giữ `target_boot_id`, hạn phát và toàn bộ JSON <=1.024 byte. Thời gian wire UTC làm tròn xuống giây; `expires_at = issued_at + 10 giây`, thời gian thực còn khoảng 9–10 giây ở thời điểm tạo.
@@ -110,13 +110,11 @@ Giữ nguyên admin loopback, Host/Origin và token RAM. Hiện chỉ có một 
 | `failed` | `failed`, có mã lỗi giao thức hoặc `INTERRUPTED`/`REVOKED` |
 | `timed_out` | `expired`, không ghi error_code |
 
-GET `/api/admin/devices/:id/commands/:request_id` và snapshot `/api/admin/devices` cung cấp trạng thái, command ID, error code và các mốc DB. Lịch sử WS vẫn dùng tên cũ `display_flushed`/`timeout`; không sửa giao diện D5 trong phiên D4.1. Các DATETIME trả về theo UTC.
+GET `/api/admin/devices/:id/commands/:request_id` và snapshot `/api/admin/devices` cung cấp trạng thái, command ID, error code và các mốc DB. API D5 chuẩn hóa trạng thái lệnh cho cả MQTT và WebSocket. `created_at` và `updated_at` trả về ISO 8601 UTC.
 
 ### Migration và kiểm thử D4.1
 
-`001_initial.sql` giữ nguyên. `002_mqtt_outbox.sql` chỉ thêm bảng/index/version, không DROP/TRUNCATE/DELETE/đổi kiểu. Tạo database trống bằng `db:migrate` sẽ áp dụng tuần tự 001, 002 và 003. Với bản v1/v2 có sẵn, quản trị viên cần dừng runtime, sao lưu và kiểm tra đúng đích trước khi chủ động chạy `KIT_MIGRATION_UPGRADE=1 npm run db:migrate --prefix tools/kit-console`, rồi cấp quyền cột cho bảng mới bằng helper grants hiện có. Migration giữ named lock giống runtime, từ chối schema khác hoặc backend còn chạy; DDL implicit commit nên lỗi giữa chừng cần kiểm tra thủ công, không tự xóa/chạy lại. **Phiên D4.1 chỉ chạy các thao tác này trên database fixture thử riêng, chưa nâng DB local đang dùng/production.**
-
-Runtime chỉ được INSERT `command_id,target_boot_id,payload`, UPDATE `dispatched_at,broker_acked_at` của outbox; không sửa payload/boot, DELETE hoặc DDL. Helper grants vẫn hỗ trợ schema v1 khi chưa bật MQTT. Script local cần nhận version `1`, `1,2` hoặc `1,2,3`; không tự nâng dữ liệu cũ.
+`002_mqtt_outbox.sql` thêm bảng/index/version. Runtime chỉ được INSERT `command_id,target_boot_id,payload` và UPDATE `dispatched_at,broker_acked_at` của outbox. Xem mục D5 để chuẩn bị schema hiện hành.
 
 ```sh
 npm run build --prefix tools/kit-console
@@ -128,17 +126,29 @@ Script test chạy `npm test` với `KIT_TEST_DB_SOCKET` trỏ cụm MariaDB m�
 
 ## D4.2 — Sự kiện thử `device.test`
 
-Migration `003_device_events.sql` thêm bảng `device_events`, tách hoàn toàn khỏi `access_events`; không giả nhận diện hoặc cấp quyền cửa. Bảng giữ `UNIQUE(device_id,event_id)`, boot/type, thời gian thiết bị nullable, thời gian nhận Backend và payload JSON. Runtime chỉ SELECT/INSERT theo cột, không UPDATE/DELETE/DDL. WS mặc định vẫn hỗ trợ schema 1/2/3; Backend MQTT mới cần schema 3 và đủ SUBACK QoS1 cho cả results/presence/events.
+Migration `003_device_events.sql` thêm bảng `device_events`, tách hoàn toàn khỏi `access_events`; không giả nhận diện hoặc cấp quyền cửa. Bảng giữ `UNIQUE(device_id,event_id)`, boot/type, thời gian thiết bị nullable, thời gian nhận Backend và payload JSON. Runtime chỉ SELECT/INSERT theo cột, không UPDATE/DELETE/DDL. Backend MQTT cần đủ SUBACK QoS 1 cho results/presence/events.
 
 Kit phát topic `door/v1/devices/{id}/events`, QoS1, retain=false, tối đa 1.024 byte. Mọi khóa đều bắt buộc: `v=1`, `event_id`, `device_id`, `boot_id`, `type=device.test`, `timestamp` UTC chính xác giây hoặc null, `payload={source,seq}`. ID ASCII 1–64 ký tự `[A-Za-z0-9_-]`; source chỉ `button_short`, `portal`, `uart`; seq nguyên 1–2147483647. Backend từ chối UTF-8/JSON lỗi, khóa thừa/trùng, sai topic/ID/type, retained hoặc QoS khác 1. Kit phải active/đã claim; không yêu cầu presence tươi để nhận lại sự kiện sau reconnect.
 
 Transaction kiểm tra claim, dedup rồi INSERT; **chỉ sau COMMIT** mới publish `event-acks` QoS1 retain=false với `{v:1,device_id,event_id,status:"accepted",timestamp:<giờ Backend UTC>}`, <=512 byte. Cùng device/event ID và cùng boot/type/timestamp/source/seq chỉ giữ một hàng, nhưng ACK lại để kết thúc retry sau mất ACK. Trùng ID khác nội dung không ACK. SQL lỗi/COMMIT lỗi không ACK. ACK chưa được broker PUBACK được giữ hữu hạn tối đa 256 mục/10 giây; chạm giới hạn bỏ lần phát ACK để Kit retry, quá hạn đóng client, không giữ outbox MQTT.js vô hạn. ACK ứng dụng không lưu bền: sau mất kết nối Kit retry cùng ID, Backend dùng hàng DB đã commit để ACK lại.
 
-API đọc có nguyên guard admin loopback/Host/Origin/token hiện có:
+API đọc D5 yêu cầu phiên quản trị hợp lệ và giới hạn theo ownership:
 
 - GET `/api/admin/device-events`: 100 sự kiện mới nhất.
-- GET `/api/admin/devices/:id/events`: 100 sự kiện của Kit active/đã claim.
+- GET `/api/admin/devices/:id/events`: 100 sự kiện mới nhất của kit được chỉ định nếu tài khoản sở hữu kit.
 
-Sự kiện chứa payload object, không credential broker/token. Chưa làm UI D5 hoặc ownership nhiều tài khoản. Trước khi thử cloud phải bổ sung ACL events/event-acks cho Backend và từng Kit; chưa sửa rule EMQX trong phiên triển khai.
+Sự kiện chứa payload object, không credential broker/token. Trước khi thử cloud phải bổ sung ACL events/event-acks cho Backend và từng Kit; chưa sửa rule EMQX trong phiên triển khai.
 
 `npm run build --prefix tools/kit-console` và `bash scripts/test-kit-mariadb.sh` kiểm tra local với broker TLS giả lập/DB MariaDB mới, gồm dedup ba lần, DB fail không ACK, commit xong mất ACK rồi retry, ID conflict, kit chưa claim/disabled, API guard và nâng schema v1/v2→v3 giữ dữ liệu. Không coi test local là bằng chứng ESP32-S3 hoặc EMQX thật.
+
+
+## D5 — Đăng nhập và quản lý kit theo tài khoản
+
+1. Với database cũ, dừng backend, sao lưu và xác nhận đúng database đích. Chạy `KIT_MIGRATION_UPGRADE=1 npm --prefix tools/kit-console run db:migrate` bằng tài khoản migrator để nâng v1/v2/v3 lên v4. Với database trống dùng `db:migrate` mặc định. Cấp lại quyền runtime bằng `db:grant-local` hoặc cơ chế tương ứng của hosting. Runtime đọc tài khoản/ownership và chỉ thêm hoặc thu hồi phiên.
+2. Khi backend dừng, dùng cấu hình MariaDB của quản trị viên. `KIT_ADMIN_DATABASE_URL` có thể trỏ riêng tới kết nối này. Tạo tài khoản bằng `npm --prefix tools/kit-console run admin -- create <username>`, đọc mật khẩu qua stdin (kết thúc bằng EOF trên pipe) hoặc `KIT_ADMIN_PASSWORD` được cấp từ ngoài shell history. Chọn mật khẩu riêng đủ mạnh. Username phân biệt hoa thường và dùng 1–64 chữ ASCII, chữ số, dấu gạch ngang hoặc gạch dưới.
+3. Dùng `npm --prefix tools/kit-console run admin -- grant <username> <device_id>` hoặc thay `grant` bằng `revoke`. Kit phải có hàng trong registry trước khi gán. Với kit mới, dùng chế độ WebSocket trong LAN để đăng ký, dừng backend để gán quyền, rồi khởi động lại ở chế độ WebSocket và ghép nối bằng mã trên LCD. Sau khi ghép nối, có thể chuyển sang MQTT bằng cùng ID. Khi đã bật MQTT, `POST /api/v1/register` trả `403 MQTT_REGISTRATION_DISABLED` và chỉ kit đã được cấp trong registry mới có thể hoạt động. CLI giữ named lock chung với backend/migration khi sửa tài khoản/quyền. Thu hồi chỉ xóa liên kết ownership, giữ dữ liệu kit và lịch sử.
+4. Khởi động backend. `KIT_WEB_ORIGIN` đặt origin trình duyệt chính xác, gồm scheme, hostname và cổng nếu không mặc định, không có dấu slash cuối. Mặc định dùng `http://localhost:<KIT_PORT>`. Khi chạy qua HTTPS, đặt origin HTTPS công khai. Cookie có Secure nếu origin HTTPS, `NODE_ENV=production` hoặc `KIT_COOKIE_SECURE=1`. `KIT_SESSION_TTL_SECONDS` mặc định 43.200, từ 1 giây đến 30 ngày.
+
+`POST /api/auth/login` nhận `{username,password}` và trả `{user:{id,username},csrf_token,expires_at}` kèm cookie HttpOnly, SameSite=Lax, Path=/. `GET /api/auth/me` trả phiên hiện tại. `POST /api/auth/logout` thu hồi phiên và trả 204 kèm cookie hết hạn. API đổi trạng thái quản trị và logout yêu cầu `X-CSRF-Token`; nếu có Origin thì phải khớp cấu hình. Thiếu phiên, hết hạn hoặc tài khoản bị vô hiệu trả 401; lỗi origin, CSRF hoặc ownership trả 403. Login giới hạn 5 lượt lỗi liên tiếp theo IP + username và 30 lượt theo IP mỗi 15 phút, giữ trong RAM. Đăng nhập thành công xóa bộ đếm theo IP + username. Khi vượt ngưỡng, API trả 429. Fastify mặc định lấy IP từ kết nối trực tiếp. Chỉ đặt `KIT_TRUST_PROXY=1` (hoặc `true`) nếu backend chỉ nhận kết nối từ reverse proxy hoặc Cloudflare Tunnel tin cậy và lớp đó ghi đè header IP chuyển tiếp do client gửi.
+
+Web dùng cookie cùng origin và poll khoảng 1,5 giây để cập nhật lệnh/sự kiện. Gửi lệnh và ghép nối thành công làm mới ngay. Feed sự kiện có thể xem tất cả hoặc lọc theo kit đang chọn. UI hiển thị kit đã đăng ký thuộc quyền sở hữu, giữ CSRF trong bộ nhớ và yêu cầu quan sát LCD thật sau khi nhận trạng thái `flushed`. Lệnh chờ hoặc đã gửi trước khi gỡ ownership vẫn theo vòng đời của lệnh. Thiết lập và hành vi runtime D5 cần được kiểm thử riêng trước khi đưa vào vận hành.

@@ -36,6 +36,12 @@ export async function grantRuntime(
       insert:
         "device_id,event_id,boot_id,event_type,occurred_at,received_at,payload",
     },
+    admin_accounts: {},
+    admin_sessions: {
+      insert: "token_hash,account_id,csrf_token,expires_at,created_at",
+      update: "revoked_at",
+    },
+    device_owners: {},
     schema_migrations: {},
   };
   const versions = await client.query(
@@ -47,6 +53,11 @@ export async function grantRuntime(
         !versions.some((v: { version: number }) => v.version === 2)) ||
       (table === "device_events" &&
         !versions.some((v: { version: number }) => v.version === 3))
+    )
+      continue;
+    if (
+      ["admin_accounts", "admin_sessions", "device_owners"].includes(table) &&
+      !versions.some((v: { version: number }) => v.version === 4)
     )
       continue;
     const tableName = `${target}.${client.escapeId(table)}`;

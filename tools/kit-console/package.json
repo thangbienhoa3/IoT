@@ -12,6 +12,7 @@
     "test": "tsx --test test/*.test.ts",
     "start": "tsx src/main.ts",
     "simulate": "tsx src/simulate.ts",
+    "admin": "tsx src/admin-cli.ts",
     "db:migrate": "tsx src/migrate.ts",
     "db:grant-local": "tsx src/grant-runtime.ts"
   },

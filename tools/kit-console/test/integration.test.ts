@@ -5,6 +5,7 @@ import WebSocket from "ws";
 import { createServer } from "../src/server.ts";
 import { KitService } from "../src/service.ts";
 import { Store } from "../src/store.ts";
+import { login, openOwner, ownDevice, seedAccount } from "./admin-fixture.ts";
 import { testDatabase } from "./database.ts";
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function evidence(
@@ -17,8 +18,9 @@ function evidence(
 }
 async function fixture(commandMs = 5000) {
   let now = 1000000;
+  const database = await testDatabase(seedAccount);
   const server = await createServer({
-    database: await testDatabase(),
+    database,
     now: () => now,
     commandMs,
   });
@@ -26,23 +28,7 @@ async function fixture(commandMs = 5000) {
   const address = server.app.server.address();
   if (!address || typeof address === "string") throw Error("NO_PORT");
   const origin = `http://127.0.0.1:${address.port}`;
-  const session = await server.app.inject("/api/admin/session");
-  const token = session.json().token as string;
-  const admin = async (path: string, payload?: unknown) =>
-    server.app.inject({
-      method: payload ? "POST" : "GET",
-      url: `/api/admin/${path}`,
-      headers: { "x-admin-token": token },
-      payload: payload === undefined ? undefined : JSON.stringify(payload),
-      ...(payload
-        ? {
-            headers: {
-              "x-admin-token": token,
-              "content-type": "application/json",
-            },
-          }
-        : {}),
-    });
+  const { admin, user } = await login(server.app);
   const sockets: WebSocket[] = [];
   async function enroll(id = "test-kit") {
     const r = await server.app.inject({
@@ -51,6 +37,12 @@ async function fixture(commandMs = 5000) {
       payload: { device_id: id },
     });
     assert.equal(r.statusCode, 200);
+    const owner = await openOwner(database);
+    try {
+      await ownDevice(owner, user.id, id);
+    } finally {
+      await owner.end();
+    }
     return r.json() as { device_id: string; token: string; code: string };
   }
   async function connect(
@@ -140,12 +132,13 @@ test("BE01 real HTTP/WebSocket: pair, send Vietnamese, received -> flushed", asy
     );
     const list = (await f.admin("devices")).json();
     assert.equal(list.devices[0].online, true);
+    assert.equal(list.commands[0].status, "flushed");
     assert(!JSON.stringify(list).includes(d.token));
     assert(!JSON.stringify(list).includes(String(c.welcome.code)));
     evidence(
       "BE01",
       { text: "Xin chào Việt Nam" },
-      "online=true; status=display_flushed; no token/code in admin snapshot",
+      "online=true; status=flushed; no token/code in admin snapshot",
       { online: list.devices[0].online, status: list.commands[0].status },
     );
   } finally {
@@ -198,25 +191,21 @@ test("BE02 expired/single-use pairing and five wrong attempts", async () => {
 test("BE03 unauthorized administration, foreign origin and malformed JSON", async () => {
   const f = await fixture();
   try {
-    assert.equal((await f.app.inject("/api/admin/devices")).statusCode, 403);
-    assert.equal(
-      (
-        await f.app.inject({
-          url: "/api/admin/session",
-          remoteAddress: "192.168.1.5",
-        })
-      ).statusCode,
-      403,
+    const anonymous = await f.app.inject("/api/admin/devices");
+    assert.equal(anonymous.statusCode, 401);
+    const lan = await f.app.inject({
+      url: "/api/admin/devices",
+      remoteAddress: "192.168.1.5",
+      headers: { host: "localhost:8080" },
+    });
+    assert.equal(lan.statusCode, 401);
+    const foreign = await f.admin(
+      "pair",
+      {},
+      { origin: "https://other.invalid" },
     );
-    assert.equal(
-      (
-        await f.app.inject({
-          url: "/api/admin/session",
-          headers: { origin: "https://attacker.invalid" },
-        })
-      ).statusCode,
-      403,
-    );
+    assert.equal(foreign.statusCode, 403);
+    assert.equal(foreign.json().error, "ORIGIN_INVALID");
     const malformed = await f.app.inject({
       method: "POST",
       url: "/api/v1/register",
@@ -226,9 +215,14 @@ test("BE03 unauthorized administration, foreign origin and malformed JSON", asyn
     assert.equal(malformed.statusCode, 400);
     evidence(
       "BE03",
-      "missing admin token / LAN admin / foreign Origin / malformed JSON",
-      [403, 403, 403, 400],
-      [403, 403, 403, malformed.statusCode],
+      "missing session / LAN without session / foreign Origin / malformed JSON",
+      [401, 401, 403, 400],
+      [
+        anonymous.statusCode,
+        lan.statusCode,
+        foreign.statusCode,
+        malformed.statusCode,
+      ],
     );
   } finally {
     await f.close();
@@ -503,11 +497,16 @@ test("BE12 binary frame and unsupported protocol rejected", async () => {
 test("BE13 DNS rebinding host rejected; lone surrogate rejected", async () => {
   const f = await fixture();
   try {
-    const host = await f.app.inject({
-      url: "/api/admin/session",
-      headers: { host: "attacker.invalid", origin: "http://attacker.invalid" },
-    });
+    const host = await f.admin(
+      "pair",
+      {},
+      {
+        host: "other.invalid",
+        origin: "http://other.invalid",
+      },
+    );
     assert.equal(host.statusCode, 403);
+    assert.equal(host.json().error, "ORIGIN_INVALID");
     const d = await f.enroll();
     const c = await f.connect(d);
     await f.admin("pair", { device_id: d.device_id, code: c.welcome.code });
@@ -739,7 +738,19 @@ test("DOOR01 shared schema preserves UUID IDs, permissions, events and face comm
     const schemas = await store.query(
       "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()",
     );
-    assert.equal(schemas.length, 8);
+    assert.deepEqual(schemas.map(({ TABLE_NAME }) => TABLE_NAME).sort(), [
+      "access_events",
+      "access_permissions",
+      "admin_accounts",
+      "admin_sessions",
+      "device_commands",
+      "device_events",
+      "device_owners",
+      "devices",
+      "mqtt_command_outbox",
+      "schema_migrations",
+      "users",
+    ]);
     await assert.rejects(
       store.query(
         "INSERT INTO access_permissions(user_id,device_id) VALUES(?,'missing-kit')",

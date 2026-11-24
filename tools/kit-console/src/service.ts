@@ -17,7 +17,8 @@ interface Pending {
 export class KitService {
   readonly connections = new Map<string, Connection>();
   readonly pending = new Map<string, Pending>();
-  readonly events: { at: number; device_id: string; event: string }[] = [];
+  readonly events: { at: number; device_id: string | null; event: string }[] =
+    [];
   private tail: Promise<unknown> = Promise.resolve();
   private stopped = false;
   private readonly sockets = new Set<WebSocket>();
@@ -34,7 +35,7 @@ export class KitService {
         store,
         mqttConfig,
         (op) => this.run(op),
-        (event) => this.event("mqtt", event),
+        (event) => this.event(null, event),
         now,
         monotonic,
       );
@@ -44,7 +45,7 @@ export class KitService {
   readonly mqtt?: MqttBackend;
   // One process owns this database (Store holds a session advisory lock).
   // Serialize complete operations, including WS frames/timers, across SQL awaits.
-  private run<T>(operation: () => Promise<T>): Promise<T> {
+  run<T>(operation: () => Promise<T>): Promise<T> {
     if (this.stopped) return Promise.reject(new Error("SERVER_STOPPED"));
     const result = this.tail.then(operation);
     this.tail = result.catch(() => {});
@@ -54,10 +55,10 @@ export class KitService {
     if (this.stopped) return;
     void this.run(operation).catch(() => {
       socket?.close(1011, "STORAGE_ERROR");
-      this.event("server", "STORAGE_ERROR");
+      this.event(null, "STORAGE_ERROR");
     });
   }
-  event(id: string, event: string) {
+  event(id: string | null, event: string) {
     this.events.push({ at: this.now(), device_id: id, event });
     if (this.events.length > 200) this.events.shift();
   }
@@ -112,10 +113,11 @@ export class KitService {
   authenticate(id: string, token: string) {
     return this.run(() => this.authenticateNow(id, token));
   }
-  pair(input: unknown) {
+  pair(input: unknown, accountId?: string) {
     return this.run(async () => {
       const body = record(input);
       const id = identifier(body.device_id);
+      if (accountId !== undefined) await this.store.requireOwner(accountId, id);
       const d = await this.store.get(id);
       if (
         !d ||
@@ -291,9 +293,10 @@ export class KitService {
       );
     }
   }
-  revoke(id: string) {
+  revoke(id: string, accountId?: string) {
     return this.run(async () => {
       identifier(id);
+      if (accountId !== undefined) await this.store.requireOwner(accountId, id);
       await this.store.transaction(async () => {
         await this.store.query(
           "UPDATE devices SET token_hash=NULL,paired=0,code_hash='',expires=0,attempts=0 WHERE id=?",
@@ -328,57 +331,80 @@ export class KitService {
       }
     });
   }
-  list() {
-    return this.run(async () => {
-      const devices = await this.store.query(
-        "SELECT id,name,status,paired,firmware,ip,COALESCE(TIMESTAMPDIFF(MICROSECOND,'1970-01-01',last_seen_at) DIV 1000,0) AS last_seen FROM devices WHERE token_hash IS NOT NULL ORDER BY id",
-      );
-      return devices.map((d) => ({
+  private async listNow(accountId?: string) {
+    const devices = await this.store.query(
+      `SELECT id,name,status,paired,firmware,ip,
+      COALESCE(TIMESTAMPDIFF(MICROSECOND,'1970-01-01',last_seen_at) DIV 1000,0) AS last_seen
+      FROM devices WHERE token_hash IS NOT NULL
+      ${accountId === undefined ? "" : "AND EXISTS(SELECT 1 FROM device_owners o WHERE o.device_id=devices.id AND o.account_id=?)"}
+      ORDER BY id`,
+      accountId === undefined ? [] : [accountId],
+    );
+    return devices.map((d) => {
+      const id = String(d.id);
+      const connection = this.connections.get(id);
+      const live = this.mqtt?.state(id);
+      const boot = this.mqtt ? live?.boot_id : connection?.boot;
+      let presence: "online" | "stale" | "offline" = "offline";
+      if (d.status === "active" && d.paired) {
+        if (this.mqtt) {
+          if (live?.presence === "online" || live?.presence === "stale")
+            presence = live.presence;
+        } else if (connection?.socket.readyState === 1) {
+          presence = this.now() - connection.seen < 30000 ? "online" : "stale";
+        }
+      }
+      return {
         ...d,
-        ...(this.mqtt ? this.mqtt.state(String(d.id)) : {}),
-        online:
-          d.status === "active" &&
-          !!d.paired &&
-          (this.mqtt
-            ? this.mqtt.state(String(d.id)).online
-            : this.connections.has(String(d.id))),
-      }));
+        transport: this.mqtt ? "mqtt" : "ws",
+        boot_id: boot ?? null,
+        presence,
+        online: presence === "online",
+      };
     });
+  }
+  list() {
+    return this.run(() => this.listNow());
   }
   commands() {
     return this.run(() => this.store.displayCommands());
   }
-  deviceEvents(id?: string) {
+  snapshot(accountId: string) {
     return this.run(async () => {
-      if (id) {
-        identifier(id);
-        const device = await this.store.get(id);
-        if (
-          !device ||
-          device.status !== "active" ||
-          !device.paired ||
-          !device.token_hash
-        )
-          throw new Error("MQTT_KIT_UNCLAIMED");
-      }
-      return this.store.deviceEvents(id);
+      const owned = new Set(await this.store.ownedDeviceIds(accountId));
+      return {
+        devices: await this.listNow(accountId),
+        events: this.events.filter(
+          (event) => event.device_id !== null && owned.has(event.device_id),
+        ),
+        commands: await this.store.displayCommands(accountId),
+      };
     });
   }
-  command(id: string, request: string) {
+  deviceEvents(id?: string, accountId?: string) {
+    return this.run(async () => {
+      if (id !== undefined) {
+        identifier(id);
+        if (accountId !== undefined)
+          await this.store.requireOwner(accountId, id);
+      }
+      return this.store.deviceEvents(id, accountId);
+    });
+  }
+  command(id: string, request: string, accountId?: string) {
     return this.run(async () => {
       identifier(id);
+      if (accountId !== undefined) await this.store.requireOwner(accountId, id);
       identifier(request);
-      const d = await this.store.get(id);
-      if (!d || d.status !== "active" || !d.paired || !d.token_hash)
-        throw new Error("MQTT_KIT_UNCLAIMED");
       const command = await this.store.displayCommand(id, request);
       if (!command) throw new Error("COMMAND_NOT_FOUND");
       return command;
     });
   }
-  display(id: string, input: unknown) {
+  display(id: string, input: unknown, accountId?: string) {
     return this.run(async () => {
       identifier(id);
+      if (accountId !== undefined) await this.store.requireOwner(accountId, id);
       const body = record(input);
       const request = identifier(body.request_id);
       if (this.mqtt) return this.mqtt.create(id, request, body.text);
@@ -391,7 +417,7 @@ export class KitService {
       const c = this.connections.get(id);
       const d = await this.store.get(id);
       if (
-        !c ||
+        c?.socket.readyState !== 1 ||
         d?.status !== "active" ||
         !d.token_hash ||
         !d.paired ||
@@ -429,7 +455,7 @@ export class KitService {
         text: content,
         ttl_ms: this.commandMs,
       });
-      return { status: "sent" };
+      return (await this.store.displayCommand(id, request))!;
     });
   }
   async close() {

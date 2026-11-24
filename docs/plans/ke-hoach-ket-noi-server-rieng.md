@@ -369,3 +369,17 @@ Trên nhánh `features/backend-mqtt-d4`, đã thêm adapter MQTT/TLS tùy chọn
 Cross-check chỉ đọc không tìm thấy P0/P1; Root sửa P2 ACK sát tuổi dựa vào thời điểm nhận frame thay vì thời điểm main xử lý và reviewer xác nhận lại. Root build TS/Vite, 47/47 test MariaDB tạm, host firmware và cross-wire C++/TypeScript đạt; hai build ESP-IDF 5.4.3 MQTT/WebSocket sau sửa đều đạt. Script local nhận schema v3 nhưng không tự nâng dữ liệu cũ. [Báo cáo D4.2 và checklist](../tests/mqtt-d4-2-2026-11-23.md), [giao thức và ACL cần thêm](../reference/kit-console-mqtt-protocol.md#d42--sự-kiện-thử-devicetest-và-ack-sau-commit) ghi rõ phần local và phần chưa thử.
 
 Chưa sửa ACL EMQX thật, chưa chạy migration lên DB đang dùng, chưa flash hoặc mở serial; không commit/push. Bước tiếp theo: cấp bốn quyền ACL mới trong môi trường thử, đối chiếu registry/claim/schema v3, rồi nạp app-only bằng script bảo vệ để nghiệm thu sự kiện thật/DB lỗi/mất ACK và bộ nhớ trên bo. Giữ nguyên 001/002, partitions.csv và pinout LCD/loa.
+
+
+## 28. Đăng nhập và Web Console hai chiều D5 — 24/11/2026
+
+Đã triển khai Phần 1–3 D5. Migration 004 bổ sung tài khoản, phiên và ownership riêng với quyền cửa. Backend dùng cookie phiên, CSRF, origin cấu hình và giới hạn đăng nhập theo IP. CLI tạo tài khoản và gán/gỡ ownership khi backend dừng để dùng chung khóa MariaDB. React hiện hiển thị presence, lịch sử lệnh và sự kiện `device.test` theo tài khoản, với polling khoảng 1,5 giây. Cấu hình và cách dùng CLI nằm trong [README Kit Console](../../tools/kit-console/README.md#d5--đăng-nhập-và-quản-lý-kit-theo-tài-khoản).
+
+TypeScript/Vite build đạt. Phiên này chỉ chuẩn bị mã và migration. Bước tiếp theo là Phần 4 do agent độc lập thực hiện trên MariaDB thử riêng, cập nhật fixture quản trị cũ và kiểm tra bảo mật, MQTT/WebSocket, sự kiện, LCD thật theo kế hoạch.
+
+
+### Sửa hồi quy sau kiểm thử Phần 4
+
+Bộ test chính thức dùng phiên web và ownership thay token quản trị cũ. Thêm tám ca D5 cho nâng v1/v2/v3, quyền SQL, CLI, cookie/CSRF, giới hạn đăng nhập, proxy và cô lập hai tài khoản. Build TypeScript/Vite đạt, MariaDB tạm và broker TLS giả lập đạt 55/55, không ca lỗi hoặc bỏ qua. Socket test đặt trực tiếp dưới `/tmp` để vừa giới hạn đường dẫn macOS.
+
+Chế độ MQTT chặn đăng ký HTTP. Dùng WebSocket trong LAN để đăng ký và ghép nối kit trước khi chuyển sang MQTT. Login thành công xóa bộ đếm theo IP + username. Chỉ bật `KIT_TRUST_PROXY` sau proxy tin cậy. Web làm mới ngay sau thao tác và cho lọc sự kiện theo kit đã chọn. Bước tiếp theo là kiểm tra cấu hình proxy thực tế ở D6 và đối chiếu luồng web với LCD trên bộ kit thật. Phiên này chỉ dùng dịch vụ thử cục bộ.
