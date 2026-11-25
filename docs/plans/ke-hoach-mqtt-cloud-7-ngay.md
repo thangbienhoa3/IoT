@@ -13,8 +13,8 @@ Ngày lập và lưu vào dự án: 16/11/2026. Phạm vi: tuần đầu của [
 
 - [ ] Web → API → broker → ESP32 → LCD thật hiển thị “Xin chào Thắng”.
 - [ ] ESP32 → broker → backend → MariaDB → web hiện kết quả đúng command_id và sự kiện thử do board phát.
-- [ ] Truy cập web/API cùng origin bằng `https://iot.vuquangthang.xyz`, domain đã có tại Mắt Bão; broker dùng hostname chính thức EMQX.
-- [ ] Thử từ điện thoại 4G/5G khi kit dùng Wi-Fi khác; không yêu cầu cùng LAN.
+- [x] Truy cập web/API cùng origin bằng `https://iot.vuquangthang.xyz`, domain đã có tại Mắt Bão; broker dùng hostname chính thức EMQX.
+- [x] Thử từ điện thoại 4G/5G khi kit dùng Wi-Fi khác; không yêu cầu cùng LAN.
 - [ ] Có video quan sát LCD, log đã che bí mật, báo cáo 100 lệnh/2 giờ và các lỗi reconnect, lệnh trùng, quá hạn.
 - [ ] Không nhập thẻ, không dùng Azure IoT, không mua dịch vụ mới; không mở khóa thật trong tuần này.
 
@@ -89,11 +89,11 @@ Thời lượng: 3.5 giờ. Phụ thuộc: Không có.
 
 #### D1.2 — Kiểm tra Mắt Bão và chốt cách dùng domain
 
-- Trạng thái: Chưa bắt đầu
+- Trạng thái ngày 25/11/2026: **Hoàn tất — Chốt Phương án B (Mac local + Cloudflare Named Tunnel).** Cloud Hosting Mắt Bão (`s88d124`, `103.138.88.124`) có Node.js/SSL/MariaDB nhưng firewall outbound chặn cổng `8883` (`Connection refused`, `errno=111`). Đã sao lưu toàn bộ bản ghi DNS gốc trước khi chuyển Nameserver sang Cloudflare Free.
 - Dự trù: 2 giờ
 - Thực hiện: Kiểm tra quyền DNS subdomain iot.vuquangthang.xyz, SSL, Node App có tạo được không, một worker MQTT liên tục, outbound 8883 (hoặc WSS 8084 nếu cả hai client hỗ trợ), DB/grants và restart/idle. Thử backend tối thiểu kết nối broker 30 phút. Nếu không đạt, chọn backend/MariaDB local + Cloudflare named Tunnel với domain; xác minh tài khoản miễn phí/quyền DNS trước khi chọn. Không thay domain gốc/email tùy tiện.
 - Đầu ra và tiêu chí hoàn tất: Có bảng đạt/chưa đạt từng điều kiện và quyết định A: hosting hoặc B: local + tunnel. Ghi rõ ai cần thao tác panel. Nếu cả A/B bị chặn, chuẩn bị local với hostname nội bộ và để tiêu chí truy cập public ở trạng thái chặn; không mua VPS.
-- Bằng chứng: Chưa có. Điền đường dẫn báo cáo/video/log sau khi thực hiện.
+- Bằng chứng: [Báo cáo D1.2, D6.1 và D6.2 ngày 25/11/2026](../tests/mqtt-d6-domain-4g-2026-11-25.md#1-quyết-định-phương-án-hosting-và-domain-d12).
 
 ### 2026-11-18 — Chốt giao thức, ACL và simulator
 
@@ -180,19 +180,19 @@ Thời lượng: 3.5 giờ. Phụ thuộc: D1.2, D5.1, D5.2.
 
 #### D6.1 — Cấu hình HTTPS cùng origin theo phương án đã chọn
 
-- Trạng thái: Chưa bắt đầu
+- Trạng thái ngày 25/11/2026: **Hoàn tất theo Phương án B.** `https://iot.vuquangthang.xyz` tải Web Console (`HTTP/2 200`), `/api/auth/me` trả `401` + `no-store`, chặn sai `Origin` (`403 ORIGIN_INVALID`), chạy qua Cloudflare Named Tunnel `kit-console-iot` (`cloudflared` CLI Free không nhập thẻ) tới Backend `127.0.0.1:8080` (`KIT_TRUST_PROXY=1`) và MariaDB Unix socket `--skip-networking`. Máy Mac và `cloudflared` phải đang bật khi demo (không phải backend cloud 24/7).
 - Dự trù: 2 giờ
 - Thực hiện: A: deploy frontend + /api + worker một instance trên Mắt Bão nếu đã qua kiểm tra; DB quyền tối thiểu. B: backend/MariaDB local + named Tunnel, public hostname iot.vuquangthang.xyz trỏ service local; kiểm tra Free không yêu cầu thẻ. Domain vẫn đăng ký Mắt Bão; nếu đổi nameserver, chép đầy đủ DNS và kiểm tra website/MX trước/sau. Có kế hoạch quay lại. Nếu chưa thể công khai domain thì chỉ chạy thử local và ghi bị chặn.
 - Đầu ra và tiêu chí hoàn tất: https://iot.vuquangthang.xyz tải console, /api dùng cùng origin và HTTPS hợp lệ. Không public MariaDB/phpMyAdmin/portal/debug. Nếu local: ghi rõ Mac/tunnel phải bật; không gọi là backend cloud 24/7.
-- Bằng chứng: Chưa có. Điền đường dẫn báo cáo/video/log sau khi thực hiện.
+- Bằng chứng: [Báo cáo D1.2, D6.1 và D6.2 ngày 25/11/2026](../tests/mqtt-d6-domain-4g-2026-11-25.md#3-kiểm-tra-https-cùng-origin-và-bảo-mật-d61).
 
 #### D6.2 — Nghiệm thu điều khiển qua Internet
 
-- Trạng thái: Chưa bắt đầu
+- Trạng thái ngày 25/11/2026: **Đạt nghiệm thu 10/10 lệnh 4G/5G + 1 sự kiện `device.test` + kiểm tra restart/reconnect.** Điện thoại 4G/5G (tắt Wi-Fi) gửi 10/10 lệnh tiếng Việt qua `https://iot.vuquangthang.xyz` tới bo ESP32-S3 (`kit-01`) trên Wi-Fi khác đều đạt `acknowledged`/`flushed` (~1,1–1,2 s); sự kiện `device.test` (`d5ff742b2f5192e0de1b7ddcd39bd80d-1`) hiện trên Event Feed; đã kiểm tra restart cả backend và tunnel không replay lệnh cũ. Đã ghi sơ đồ mạng và runbook khởi động/dừng/rollback. Lưu video đối chứng điện thoại 4G/5G + LCD ngoài Git để gắn cùng gói bàn giao D7.2.
 - Dự trù: 1.5 giờ
 - Thực hiện: Điện thoại tắt Wi-Fi dùng 4G/5G truy cập domain, kit ở Wi-Fi khác; backend nhận sự kiện MQTT và UI cập nhật. Kiểm tra worker restart/tunnel restart và reconnect. Lệnh LCD không retain, từ chối hết hạn/sai phiên. Ghi runbook khởi động/dừng/rollback và cấu hình mẫu không chứa bí mật.
 - Đầu ra và tiêu chí hoàn tất: 10 lệnh khác mạng hiển thị LCD, đúng ACK và event feed; có video cùng màn hình điện thoại/LCD, timestamp và sơ đồ mạng. Nếu chỉ localhost/hosts thành công, không đánh dấu tiêu chí Internet/domain đạt.
-- Bằng chứng: Chưa có. Điền đường dẫn báo cáo/video/log sau khi thực hiện.
+- Bằng chứng: [Báo cáo D1.2, D6.1 và D6.2 ngày 25/11/2026](../tests/mqtt-d6-domain-4g-2026-11-25.md#4-nghiệm-thu-điều-khiển-khác-mạng-4g5g-d62).
 
 ### 2026-11-23 — Đo ổn định, nghiệm thu tuần và nối sang nhận diện
 
@@ -302,4 +302,5 @@ Kit đã claim mới được điều khiển. Claim backend và credential brok
 ## Nhật ký tiến độ
 
 - **16/11/2026 — Lập và lưu kế hoạch:** chuyển kế hoạch đã chuẩn bị cho Notion thành tài liệu Markdown trong dự án; 7 ngày, 14 task, 26 giờ. Notion chưa tạo được nội dung do hết block miễn phí; tài liệu này là nơi theo dõi chính cho tuần 1. Toàn bộ task triển khai đang Chưa bắt đầu; chưa tạo broker, đổi DNS, deploy, migration, nạp firmware hoặc kiểm thử board trong phiên này.
-- **Bước tiếp theo:** thực hiện D1.1 và D1.2; ghi kết quả tạo EMQX không thẻ, pub/sub TLS và kiểm tra hosting/DNS. Nếu bị chặn, ghi rõ điều kiện còn thiếu và phương án local; chưa đánh dấu đạt cloud/domain.
+- **25/11/2026 — Hoàn tất D1.2, D6.1 và D6.2:** kiểm tra Cloud Hosting Mắt Bão (`s88d124`) xác nhận outbound `8883` bị chặn (`errno=111`), chốt Phương án B (Mac local + Cloudflare Named Tunnel `kit-console-iot`, không nhập thẻ). Đã cấu hình `https://iot.vuquangthang.xyz` cùng origin (`KIT_TRUST_PROXY=1`), nghiệm thu 10/10 lệnh tiếng Việt từ điện thoại 4G/5G sang bo ESP32-S3 trên Wi-Fi khác (~1,1–1,2 s), 1 sự kiện `device.test` về Event Feed, kiểm tra restart backend + tunnel reconnect không replay lệnh cũ và lập runbook tại [mqtt-d6-domain-4g-2026-11-25.md](../tests/mqtt-d6-domain-4g-2026-11-25.md).
+- **Bước tiếp theo:** thực hiện **Ngày 7 (D7.1 & D7.2)** — chạy 100 lệnh / soak 2 giờ, kiểm tra các ca lỗi (mất Wi-Fi 30 s, lỗi broker/DB, duplicate/expiry/thu hồi credential), quay/tổng hợp video bàn giao có lệnh `Xin chào Thắng` và lập backlog sang nhận diện khuôn mặt cục bộ + PIN + khóa.
