@@ -5,7 +5,7 @@ import { applySchema } from "../src/migrate.ts";
 import { grantRuntime } from "../src/grant-runtime.ts";
 export async function testDatabase(
   seed?: (client: Connection) => Promise<void>,
-  options: { legacySchema?: boolean; schemaVersion?: 2 | 3 } = {},
+  options: { legacySchema?: boolean; schemaVersion?: 2 | 3 | 4 } = {},
 ) {
   const socketPath = process.env.KIT_TEST_DB_SOCKET;
   if (!socketPath)
@@ -44,11 +44,21 @@ export async function testDatabase(
             "utf8",
           ),
         );
-      if (options.schemaVersion === 3)
+      if (options.schemaVersion && options.schemaVersion >= 3)
         await client.query(
           readFileSync(
             new URL(
               "../../../database/mariadb/003_device_events.sql",
+              import.meta.url,
+            ),
+            "utf8",
+          ),
+        );
+      if (options.schemaVersion === 4)
+        await client.query(
+          readFileSync(
+            new URL(
+              "../../../database/mariadb/004_web_auth.sql",
               import.meta.url,
             ),
             "utf8",

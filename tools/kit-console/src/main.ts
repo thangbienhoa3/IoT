@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { mqttConfigFromEnv } from "./mqtt-config.ts";
 import { createServer } from "./server.ts";
 if (!process.env.KIT_DATABASE_URL && !process.env.KIT_DB_NAME) {
@@ -14,6 +15,14 @@ try {
   const { app } = await createServer({
     database: process.env.KIT_DATABASE_URL,
     mqtt,
+    ota: process.env.KIT_OTA_ORIGIN
+      ? {
+          origin: process.env.KIT_OTA_ORIGIN,
+          directory:
+            process.env.KIT_OTA_RELEASE_DIR ??
+            resolve(import.meta.dirname, "../../../.local/ota-releases"),
+        }
+      : undefined,
     origin,
     trustProxy: /^(1|true)$/i.test(process.env.KIT_TRUST_PROXY ?? ""),
     sessionSeconds: Number(process.env.KIT_SESSION_TTL_SECONDS ?? 43200),
@@ -39,7 +48,7 @@ try {
 } catch {
   // Never log a connection URL/password or raw driver diagnostics.
   console.error(
-    "Không khởi động được Kit Console. Kiểm tra schema MariaDB phiên bản 4, quyền, cấu hình web/MQTT và backend đang chạy.",
+    "Không khởi động được Kit Console. Kiểm tra schema MariaDB (v4, hoặc v5 cho OTA), quyền, cấu hình web/MQTT và backend đang chạy.",
   );
   process.exitCode = 1;
 }

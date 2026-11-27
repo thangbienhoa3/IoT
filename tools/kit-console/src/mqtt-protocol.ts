@@ -41,6 +41,7 @@ export function mqttText(value: unknown): string {
 export function mqttObject(
   bytes: Buffer,
   keys: string[],
+  alternative?: string[],
 ): Record<string, unknown> {
   if (!bytes.length || bytes.length > 1024)
     throw new Error("MQTT_INVALID_MESSAGE");
@@ -50,8 +51,12 @@ export function mqttObject(
     !value ||
     typeof value !== "object" ||
     Array.isArray(value) ||
-    Object.keys(value).length !== keys.length ||
-    keys.some((key) => !Object.hasOwn(value, key))
+    ![keys, alternative].some(
+      (fields) =>
+        fields &&
+        Object.keys(value).length === fields.length &&
+        fields.every((key) => Object.hasOwn(value, key)),
+    )
   )
     throw new Error("MQTT_INVALID_MESSAGE");
   const stack: Set<string>[] = [];

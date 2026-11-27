@@ -748,6 +748,8 @@ test("DOOR01 shared schema preserves UUID IDs, permissions, events and face comm
       "device_owners",
       "devices",
       "mqtt_command_outbox",
+      "ota_jobs",
+      "ota_releases",
       "schema_migrations",
       "users",
     ]);

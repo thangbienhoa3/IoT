@@ -14,7 +14,7 @@ bash scripts/kit-console-local.sh start
 
 Script dùng bộ MariaDB tại `/opt/homebrew/opt/mariadb@10.6/bin`, có thể chỉ định `MARIADB_BIN` cho đường dẫn khác (cần `../scripts/mariadb-install-db`). Tạo cụm riêng tại `.local/kit-console/mariadb`, chỉ Unix socket, không TCP, thư mục 0700. Tài khoản root/app local không có password và dựa vào quyền thư mục của tài khoản OS; không dùng cách này cho hosting/production. Database `door_local`, app user `kit_console_local` được cấp quyền theo cột, không DELETE/TRUNCATE/DDL.
 
-Lần đầu tạo database mới, chạy migration MariaDB 1–4 và grants. Lần sau dùng dữ liệu cũ, kiểm tra phiên bản; không tự migration/reset. `database` chỉ chạy MariaDB, `status` kiểm tra server. `start` chạy backend 8080; chỉ mở một backend trên cổng này. Dự án chỉ duy trì MariaDB; công cụ nhập và dữ liệu local SQLite/PostgreSQL cũ đã được gỡ theo xác nhận của người dùng.
+Lần đầu tạo database mới, chạy migration MariaDB 1–5 và grants. Lần sau dùng dữ liệu cũ, kiểm tra phiên bản; không tự migration/reset. `database` chỉ chạy MariaDB, `status` kiểm tra server. `start` chạy backend 8080; chỉ mở một backend trên cổng này. Dự án chỉ duy trì MariaDB; công cụ nhập và dữ liệu local SQLite/PostgreSQL cũ đã được gỡ theo xác nhận của người dùng.
 
 Mở `http://localhost:8080` trên laptop. Kit dùng `http://<IPv4-LAN-laptop>:8080`. HTTP/WS LAN chưa mã hóa; trang quản trị dùng tài khoản và cookie phiên. Mất kết nối database cần restart backend sau phục hồi. Một backend giữ named lock theo database, không chạy nhiều replica.
 
@@ -152,3 +152,21 @@ Sự kiện chứa payload object, không credential broker/token. Trước khi 
 `POST /api/auth/login` nhận `{username,password}` và trả `{user:{id,username},csrf_token,expires_at}` kèm cookie HttpOnly, SameSite=Lax, Path=/. `GET /api/auth/me` trả phiên hiện tại. `POST /api/auth/logout` thu hồi phiên và trả 204 kèm cookie hết hạn. API đổi trạng thái quản trị và logout yêu cầu `X-CSRF-Token`; nếu có Origin thì phải khớp cấu hình. Thiếu phiên, hết hạn hoặc tài khoản bị vô hiệu trả 401; lỗi origin, CSRF hoặc ownership trả 403. Login giới hạn 5 lượt lỗi liên tiếp theo IP + username và 30 lượt theo IP mỗi 15 phút, giữ trong RAM. Đăng nhập thành công xóa bộ đếm theo IP + username. Khi vượt ngưỡng, API trả 429. Fastify mặc định lấy IP từ kết nối trực tiếp. Chỉ đặt `KIT_TRUST_PROXY=1` (hoặc `true`) nếu backend chỉ nhận kết nối từ reverse proxy hoặc Cloudflare Tunnel tin cậy và lớp đó ghi đè header IP chuyển tiếp do client gửi.
 
 Web dùng cookie cùng origin và poll khoảng 1,5 giây để cập nhật lệnh/sự kiện. Gửi lệnh và ghép nối thành công làm mới ngay. Feed sự kiện có thể xem tất cả hoặc lọc theo kit đang chọn. UI hiển thị kit đã đăng ký thuộc quyền sở hữu, giữ CSRF trong bộ nhớ và yêu cầu quan sát LCD thật sau khi nhận trạng thái `flushed`. Lệnh chờ hoặc đã gửi trước khi gỡ ownership vẫn theo vòng đời của lệnh. Thiết lập và hành vi runtime D5 cần được kiểm thử riêng trước khi đưa vào vận hành.
+
+## OTA qua Wi-Fi
+
+OTA dùng MQTT và schema v5. Cập nhật backend trước firmware vì backend cũ từ chối presence có trường OTA. Backend chạy D5 bình thường trên schema v4 khi chưa cấu hình OTA. Trên **database thử đã chọn**, dừng server, áp dụng migration 005 bằng `KIT_MIGRATION_UPGRADE=1` theo quy trình migration, rồi cấp lại quyền runtime. Migration 005 chỉ thêm `ota_releases`, `ota_jobs` và bản ghi version. Tệp `.bin` lưu ngoài Git tại `.local/ota-releases/` theo mặc định, quyền 0600, tối đa 128 bản firmware. Có thể đổi thư mục bằng `KIT_OTA_RELEASE_DIR`. Giữ file cùng bản sao DB nếu cần khôi phục kho release.
+
+Bật MQTT và đặt `KIT_OTA_ORIGIN` là origin HTTPS mà kit truy cập được, ví dụ `https://kit.example.test`. Dùng chứng chỉ được bộ CA của ESP-IDF tin cậy. Bảo đảm proxy chuyển tiếp request body đến 4.128.768 byte và không ghi URL `/api/ota/downloads/<token>` vào log truy cập. `KIT_WEB_ORIGIN` vẫn phục vụ kiểm tra origin của trình duyệt. Không cần thêm topic ACL mới cho OTA.
+
+| API | Hợp đồng |
+| --- | --- |
+| `GET /api/admin/ota/releases` | Danh sách release của tài khoản hiện tại |
+| `POST /api/admin/ota/releases` | Body nhị phân `application/octet-stream`, header `X-Firmware-Version`, `X-Firmware-SHA256`, cookie và CSRF. Server tính lại kích thước/hash, kiểm header chip, phiên bản và dấu tương thích MQTT/rollback, trả 201 cùng metadata |
+| `GET /api/admin/devices/:id/ota` | Lịch sử và tiến độ của kit thuộc tài khoản |
+| `POST /api/admin/devices/:id/ota` | Body `{release_id}`, CSRF, ownership, kit MQTT có heartbeat mới và báo `ready`, trả 202 |
+| `GET /api/ota/downloads/:token` | Link HTTPS một lần, hết hạn 90 giây, trả tệp với `Content-Length` và `Cache-Control: no-store` |
+
+Trên trang kit, chọn ảnh app `.bin`, nhập đúng phiên bản trong ảnh, lưu và chọn bản vừa lưu. Kiểm tra SHA-256 rồi xác nhận kích hoạt. UI lấy tiến độ khoảng 1,5 giây một lần. Khi kit đã bắt đầu tải, backend chặn thao tác reset đăng ký cho tới khi lượt OTA kết thúc.
+
+Điều kiện trước thử trên bo: đã có firmware chứa updater, bootloader **đang cài** hỗ trợ rollback, ô app hiện tại được chọn và có trạng thái `VALID`. Firmware từ build mặc định báo `disabled` hoặc `valid` và từ chối kích hoạt. Chỉ bật `CONFIG_KIT_OTA_ALLOW_ACTIVATION=y` trong build dành riêng cho bo đã kiểm tra điều kiện. Bật cờ lúc build không đổi bootloader trên bo. Xem [hướng dẫn firmware](../../firmware/kit-console/README.md#ota-qua-wi-fi).

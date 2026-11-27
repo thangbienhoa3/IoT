@@ -18,8 +18,8 @@ import {
 } from "./admin-fixture.ts";
 import { ownerUrl, testDatabase } from "./database.ts";
 
-for (const version of [1, 2, 3] as const) {
-  test(`D5 migration v${version}→v4 bảo toàn dữ liệu và giới hạn quyền runtime`, async (t) => {
+for (const version of [1, 2, 3, 4] as const) {
+  test(`D5 migration v${version}→v5 bảo toàn dữ liệu và giới hạn quyền runtime`, async (t) => {
     const database = await testDatabase(
       async (db) => {
         await db.query(`
@@ -35,7 +35,13 @@ for (const version of [1, 2, 3] as const) {
         INSERT INTO mqtt_command_outbox(command_id,target_boot_id,payload)
           SELECT id,'boot-old','{}' FROM device_commands
       `);
-        if (version === 3)
+        if (version === 4) {
+          await seedAccount(db, "preserved_d5");
+          await db.query(
+            "INSERT INTO device_owners(account_id,device_id) SELECT id,'legacy-kit' FROM admin_accounts",
+          );
+        }
+        if (version >= 3)
           await db.query(`
         INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
           VALUES('legacy-kit','event-old','boot-old','device.test','{}')
@@ -43,7 +49,22 @@ for (const version of [1, 2, 3] as const) {
       },
       version === 1 ? { legacySchema: true } : { schemaVersion: version },
     );
-    await assert.rejects(createServer({ database }), /SCHEMA_VERSION_MISMATCH/);
+    if (version < 4)
+      await assert.rejects(
+        createServer({ database }),
+        /SCHEMA_VERSION_MISMATCH/,
+      );
+    else
+      await assert.rejects(
+        createServer({
+          database,
+          ota: {
+            directory: "/tmp/unused-ota-fixture",
+            origin: "https://kit.example.test",
+          },
+        }),
+        /OTA_SCHEMA_UPGRADE_REQUIRED/,
+      );
     const owner = await mariadb.createConnection({
       ...databaseConfig(ownerUrl(database)),
       multipleStatements: true,
@@ -57,7 +78,8 @@ for (const version of [1, 2, 3] as const) {
       "device_commands",
     ];
     if (version >= 2) tables.push("mqtt_command_outbox");
-    if (version === 3) tables.push("device_events");
+    if (version >= 3) tables.push("device_events");
+    if (version === 4) tables.push("admin_accounts", "device_owners");
     const before = await Promise.all(
       tables.map((table) => owner.query(`SELECT * FROM ${table}`)),
     );
@@ -67,7 +89,7 @@ for (const version of [1, 2, 3] as const) {
     );
     assert.deepEqual(
       versions.map((row: { version: number }) => row.version),
-      [1, 2, 3, 4],
+      [1, 2, 3, 4, 5],
     );
     assert.deepEqual(
       await Promise.all(
@@ -77,7 +99,7 @@ for (const version of [1, 2, 3] as const) {
     );
     await seedAccount(owner);
     const [{ id: accountId }] = await owner.query(
-      "SELECT id FROM admin_accounts",
+      "SELECT id FROM admin_accounts WHERE username='test_admin'",
     );
     await ownDevice(owner, accountId, "legacy-kit");
     await grantRuntime(
@@ -89,7 +111,11 @@ for (const version of [1, 2, 3] as const) {
     const runtime = await mariadb.createConnection(databaseConfig(database));
     t.after(() => runtime.end());
     assert.equal(
-      (await runtime.query("SELECT username FROM admin_accounts"))[0].username,
+      (
+        await runtime.query(
+          "SELECT username FROM admin_accounts WHERE username='test_admin'",
+        )
+      )[0].username,
       "test_admin",
     );
     assert.equal(

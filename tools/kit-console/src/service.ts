@@ -297,6 +297,7 @@ export class KitService {
     return this.run(async () => {
       identifier(id);
       if (accountId !== undefined) await this.store.requireOwner(accountId, id);
+      await this.mqtt?.ota?.assertResetAllowed(id);
       await this.store.transaction(async () => {
         await this.store.query(
           "UPDATE devices SET token_hash=NULL,paired=0,code_hash='',expires=0,attempts=0 WHERE id=?",
@@ -358,6 +359,7 @@ export class KitService {
         ...d,
         transport: this.mqtt ? "mqtt" : "ws",
         boot_id: boot ?? null,
+        ...(live?.ota ?? {}),
         presence,
         online: presence === "online",
       };

@@ -42,6 +42,13 @@ export async function grantRuntime(
       update: "revoked_at",
     },
     device_owners: {},
+    ota_releases: { insert: "id,account_id,version,sha256,size" },
+    ota_jobs: {
+      insert:
+        "id,release_id,device_id,boot_id,target_partition,issued_at,command_expires_at,expires_at",
+      update:
+        "status,progress,error_code,dispatched_at,download_hash,download_expires_at,download_used_at",
+    },
     schema_migrations: {},
   };
   const versions = await client.query(
@@ -58,6 +65,11 @@ export async function grantRuntime(
     if (
       ["admin_accounts", "admin_sessions", "device_owners"].includes(table) &&
       !versions.some((v: { version: number }) => v.version === 4)
+    )
+      continue;
+    if (
+      table.startsWith("ota_") &&
+      !versions.some((v: { version: number }) => v.version === 5)
     )
       continue;
     const tableName = `${target}.${client.escapeId(table)}`;

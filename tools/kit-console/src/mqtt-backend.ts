@@ -13,12 +13,15 @@ import {
   eventAck,
 } from "./mqtt-protocol.ts";
 import type { MqttConfig } from "./mqtt-config.ts";
+import { type Ota, type OtaPresence, otaPresence, otaResult } from "./ota.ts";
 interface Presence {
   boot: string;
   status: "online" | "offline";
   directAt?: number;
+  ota?: OtaPresence;
 }
 export class MqttBackend {
+  ota?: Ota;
   private client?: MqttClient;
   private ready = false;
   private stopped = false;
@@ -154,7 +157,25 @@ export class MqttBackend {
                 "error_code",
                 "timestamp",
               ];
-        const value = mqttObject(bytes, keys);
+        const value = mqttObject(
+          bytes,
+          keys,
+          kind === "presence"
+            ? [...keys, "running_partition", "app_version", "ota_state"]
+            : [...keys, "type", "progress"],
+        );
+        if (kind === "results" && Object.hasOwn(value, "type")) {
+          const result = otaResult(bytes, device);
+          if (!this.ota || this.inbound >= 256) return;
+          ++this.inbound;
+          void this.enqueue(async () => {
+            if (epoch === this.epoch && (await this.active(device)))
+              await this.ota?.result(device, result);
+          })
+            .catch(() => this.event("MQTT_STORAGE_ERROR"))
+            .finally(() => --this.inbound);
+          return;
+        }
         if (
           value.v !== 1 ||
           value.device_id !== device ||
@@ -166,7 +187,10 @@ export class MqttBackend {
           if (value.status !== "online" && value.status !== "offline")
             throw new Error();
           // Xác nhận thời điểm nhận trực tiếp bằng đồng hồ đơn điệu, trước SQL await.
-          this.presence(device, boot, value.status, packet.retain);
+          const ota = Object.hasOwn(value, "ota_state")
+            ? otaPresence(value)
+            : undefined;
+          this.presence(device, boot, value.status, packet.retain, ota);
           if (value.status === "online" && !packet.retain) {
             if (this.inbound >= 256) {
               this.event("MQTT_QUEUE_FULL");
@@ -181,6 +205,8 @@ export class MqttBackend {
                 AND paired=1 AND token_hash IS NOT NULL`,
                 [new Date(receivedAt), device],
               );
+              if (ota && this.ota && (await this.active(device)))
+                await this.ota.confirm(device, boot, ota);
             })
               .catch(() => this.event("MQTT_STORAGE_ERROR"))
               .finally(() => --this.inbound);
@@ -259,6 +285,7 @@ export class MqttBackend {
     boot: string,
     status: "online" | "offline",
     retained: boolean,
+    ota?: OtaPresence,
   ) {
     const prior = this.presences.get(device);
     if (!prior && this.presences.size >= 1000) return;
@@ -267,8 +294,13 @@ export class MqttBackend {
         this.presences.set(device, { boot, status });
     } else if (!retained) {
       // Giới hạn bộ nhớ cả khi broker nhận nhiều mã thiết bị không thuộc registry.
-      this.presences.set(device, { boot, status, directAt: this.monotonic() });
-    } else if (!prior) this.presences.set(device, { boot, status });
+      this.presences.set(device, {
+        boot,
+        status,
+        directAt: this.monotonic(),
+        ota,
+      });
+    } else if (!prior) this.presences.set(device, { boot, status, ota });
   }
   state(device: string) {
     const p = this.presences.get(device);
@@ -282,6 +314,7 @@ export class MqttBackend {
     return {
       online,
       boot_id: p?.boot,
+      ota: p?.ota,
       presence: online
         ? "online"
         : p?.status === "offline"
@@ -306,6 +339,7 @@ export class MqttBackend {
       }
       const live = this.state(device);
       if (!live.online) throw new Error("MQTT_OFFLINE");
+      if (live.ota?.ota_state === "busy") throw new Error("OTA_BUSY");
       const counts = await this.store.query(
         `SELECT COUNT(*) AS total,
         SUM(device_id=?) AS per_device FROM device_commands
@@ -349,6 +383,7 @@ export class MqttBackend {
     });
   }
   async revoke(device: string) {
+    await this.ota?.reset(device);
     // Cùng transaction thu hồi claim: lệnh cũ không sống lại khi kit được ghép nối lại.
     await this.store.query(
       `UPDATE device_commands c JOIN mqtt_command_outbox o ON o.command_id=c.id
@@ -367,6 +402,7 @@ export class MqttBackend {
   }
   async dispatch() {
     await this.expire();
+    await this.ota?.expire();
     if (
       [...this.pendingAcks.values()].some(
         (deadline) => this.now() >= deadline,
@@ -384,6 +420,7 @@ export class MqttBackend {
       return;
     }
     if (!this.ready || !this.client?.connected) return;
+    await this.dispatchOta();
     const rows = await this.store.query(
       `SELECT c.id,c.device_id,o.target_boot_id,CAST(o.payload AS CHAR) AS payload
       FROM device_commands c JOIN mqtt_command_outbox o ON o.command_id=c.id
@@ -434,6 +471,41 @@ export class MqttBackend {
               [new Date(this.now()), row.id],
             );
           }).catch(() => this.event("MQTT_STORAGE_ERROR"));
+        },
+      );
+    }
+  }
+  private async dispatchOta() {
+    const ota = this.ota;
+    if (!ota) return;
+    for (const row of await ota.pending()) {
+      const eligible = () => {
+        const live = this.state(row.device_id);
+        return (
+          live.online &&
+          live.boot_id === row.boot_id &&
+          live.ota?.ota_state === "ready" &&
+          this.now() <
+            Date.parse(String(row.command_expires_at).replace(" ", "T") + "Z")
+        );
+      };
+      if (!eligible() || !(await this.active(row.device_id)) || !eligible())
+        continue;
+      const payload = await ota.dispatch(row);
+      const client = this.client;
+      if (!client || !eligible()) continue;
+      const epoch = this.epoch;
+      this.pendingAcks.set(row.id, this.now() + 10000);
+      client.publish(
+        `door/v1/devices/${row.device_id}/commands`,
+        payload,
+        { qos: 1, retain: false },
+        (error) => {
+          this.pendingAcks.delete(row.id);
+          if (error || epoch !== this.epoch || this.stopped) return;
+          void this.enqueue(() => ota.sent(row.id)).catch(() =>
+            this.event("MQTT_STORAGE_ERROR"),
+          );
         },
       );
     }

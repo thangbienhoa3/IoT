@@ -174,3 +174,16 @@ th {
   width: auto;
   margin: 0;
 }
+
+.ota-digest {
+  overflow-wrap: anywhere;
+}
+select {
+  display: block;
+  margin: 0.5rem 0;
+  max-width: 100%;
+  padding: 0.5rem;
+}
+.ota-jobs {
+  padding-left: 1.25rem;
+}

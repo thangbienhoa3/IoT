@@ -1,5 +1,6 @@
 #include "mqtt_protocol.hpp"
 #include "state.hpp"
+#include <charconv>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -373,6 +374,116 @@ std::string presence(std::string_view device, std::string_view boot, bool online
     return "{\"v\":1,\"device_id\":" + quote(device) + ",\"boot_id\":" + quote(boot) +
            ",\"status\":" + (online ? "\"online\"" : "\"offline\"") +
            ",\"timestamp\":" + timestamp(synced, now) + "}";
+}
+
+namespace {
+template <size_t N> bool exact_fields(std::string_view input, const std::array<std::string_view,N> &keys,
+                                       std::array<std::string_view,N> &values, bool *ota = nullptr) {
+    bool valid = true;
+    const bool parsed = Json(input).object([&](std::string_view key, std::string_view value) {
+        if (ota && key == "type" && decode(value) == "ota.update") *ota = true;
+        const auto index = static_cast<size_t>(std::find(keys.begin(), keys.end(), key) - keys.begin());
+        if (index == N || !values[index].empty()) valid = false;
+        else values[index] = value;
+    });
+    return parsed && valid && std::none_of(values.begin(), values.end(), [](auto v) { return v.empty(); });
+}
+bool ota_url(std::string_view url) {
+    constexpr std::string_view scheme = "https://", path = "/api/ota/downloads/";
+    if (url.size() > 320 || url.substr(0, scheme.size()) != scheme) return false;
+    url.remove_prefix(scheme.size());
+    const auto slash = url.find('/');
+    if (slash == url.npos) return false;
+    auto authority = url.substr(0, slash);
+    const auto colon = authority.find(':');
+    if (!hostname(authority.substr(0, colon))) return false;
+    if (colon != authority.npos) {
+        auto port = authority.substr(colon + 1);
+        unsigned number = 0;
+        const auto parsed = std::from_chars(port.data(), port.data() + port.size(), number);
+        if (parsed.ec != std::errc{} || parsed.ptr != port.data() + port.size() || !number || number > 65535) return false;
+    }
+    const auto tail = url.substr(slash);
+    return tail.size() == path.size() + 64 && tail.substr(0,path.size()) == path &&
+        std::all_of(tail.begin()+path.size(),tail.end(),[](char c){ return digit(c) || (c >= 'a' && c <= 'f'); });
+}
+bool ota_version(std::string_view version) {
+    return !version.empty() && version.size() <= 31 && (letter(version.front()) || digit(version.front())) &&
+        std::all_of(version.begin(), version.end(), [](char c) {
+            return letter(c) || digit(c) || c == '.' || c == '-' || c == '_';
+        });
+}
+int nibble(char c) {
+    if (digit(c)) return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+} // namespace
+
+OtaParse ota_command(std::string_view input, std::string_view device, std::string_view boot,
+                     bool synced, int64_t now) {
+    OtaParse out;
+    if (input.size() > max_payload) return out;
+    constexpr std::array<std::string_view,8> keys = {
+        "v","device_id","command_id","type","target_boot_id","issued_at","expires_at","payload"};
+    std::array<std::string_view,8> fields{};
+    const bool valid = exact_fields(input, keys, fields, &out.handled);
+    if (!out.handled || !valid || decode(fields[1]) != device || !id(decode(fields[2]))) return out;
+    out.command.id = decode(fields[2]);
+    constexpr std::array<std::string_view,4> payload = {"version","url","sha256","size"};
+    std::array<std::string_view,4> args{};
+    int64_t issued = 0;
+    if (fields[0] != "1" || decode(fields[4]) != boot || !instant(decode(fields[5]), issued) ||
+        !instant(decode(fields[6]), out.command.expires) ||
+        out.command.expires <= issued || out.command.expires - issued > 60 ||
+        !exact_fields(fields[7], payload, args))
+        out.error = "OTA_EXPIRED";
+    else if (!synced) out.error = "OTA_CLOCK_UNSYNCED";
+    else if (now >= out.command.expires || issued - 2 > now) out.error = "OTA_EXPIRED";
+    if (out.error) return out;
+    out.command.version = decode(args[0]);
+    out.command.url = decode(args[1]);
+    if (!ota_version(out.command.version)) out.error = "OTA_VERSION_INVALID";
+    else if (!ota_url(out.command.url)) out.error = "OTA_URL_INVALID";
+    if (out.error) return out;
+    const auto size = args[3];
+    const auto length = std::from_chars(size.data(), size.data() + size.size(), out.command.size);
+    if (length.ec != std::errc{} || length.ptr != size.data()+size.size() ||
+        out.command.size < kit::ota::ota_prefix_size || out.command.size > kit::ota::max_image_size) {
+        out.error = "OTA_SIZE_INVALID";
+        return out;
+    }
+    const auto digest = decode(args[2]);
+    if (digest.size() != 64) out.error = "OTA_SHA256_MISMATCH";
+    else for (size_t i=0; i<out.command.sha256.size(); ++i) {
+        const int hi=nibble(digest[2*i]), lo=nibble(digest[2*i+1]);
+        if (hi < 0 || lo < 0) {
+            out.error = "OTA_SHA256_MISMATCH";
+            break;
+        }
+        out.command.sha256[i] = static_cast<uint8_t>((hi<<4)|lo);
+    }
+    return out;
+}
+
+std::string ota_result(std::string_view device, std::string_view boot, std::string_view command,
+                       const char *status, unsigned progress, const char *error, bool synced,
+                       int64_t now) {
+    return "{\"v\":1,\"type\":\"ota.update\",\"device_id\":" + quote(device) +
+        ",\"command_id\":" + quote(command) + ",\"boot_id\":" + quote(boot) +
+        ",\"status\":" + quote(status) + ",\"progress\":" + std::to_string(progress) +
+        ",\"error_code\":" + (error ? quote(error) : "null") +
+        ",\"timestamp\":" + timestamp(synced, now) + "}";
+}
+
+std::string ota_presence(std::string_view device, std::string_view boot, bool synced, int64_t now,
+                         const char *partition, const char *version, const char *state) {
+    auto body = presence(device, boot, true, synced, now);
+    if (!ota_version(version) || (std::string_view(partition) != "ota_0" &&
+                                  std::string_view(partition) != "ota_1")) return body;
+    body.pop_back();
+    return body + ",\"running_partition\":" + quote(partition) + ",\"app_version\":" +
+        quote(version) + ",\"ota_state\":" + quote(state) + "}";
 }
 
 std::string Commands::receive(std::string_view input, std::string_view device,

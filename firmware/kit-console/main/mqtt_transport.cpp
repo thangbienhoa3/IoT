@@ -1,5 +1,6 @@
 #include "mqtt_transport.hpp"
 #include "board.hpp"
+#include "ota_updater.hpp"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -46,6 +47,24 @@ uint64_t subscribe_deadline, next_start, next_sntp_start, next_enqueue_warning;
 unsigned retry_failures;
 bool sntp_started, backpressured;
 std::string result_route;
+struct RecentOta {
+    std::string id;
+    int64_t expires = 0;
+};
+std::array<RecentOta,16> recent_ota;
+int64_t utc_now();
+bool ota_duplicate(const kit::mqtt::OtaCommand &command) {
+    RecentOta *free = nullptr;
+    for (auto &item : recent_ota) {
+        if (item.expires <= utc_now()) {
+            if (!free) free = &item;
+        } else if (item.id == command.id) return true;
+    }
+    if (!free) return true;
+    *free = {command.id, command.expires};
+    return false;
+}
+
 std::string commands_topic, results_topic, presence_topic, events_topic, event_acks_topic, device_id, boot;
 
 const char *state(const char *value) {
@@ -352,7 +371,8 @@ const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, ui
         return retry();
     }
     if (presence_delivery.due(now_ms)) {
-        const auto body = kit::mqtt::presence(device_id, boot, true, clock_synced(), utc_now());
+        const auto body = kit::mqtt::ota_presence(device_id, boot, clock_synced(), utc_now(),
+            ota_updater::partition(), ota_updater::version(), ota_updater::state());
         presence_delivery.sent(publish(presence_topic, body, true), now_ms);
     }
     if (!presence_delivery.online()) return state("MQTT_PRESENCE_PENDING");
@@ -368,9 +388,37 @@ const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, ui
         return state("MQTT_ONLINE");
     }
     backpressured = false;
+    ota_updater::Report ota_report;
+    if (ota_updater::next(ota_report)) {
+        char lcd[128]{};
+        if (ota_report.error) {
+            std::snprintf(lcd, sizeof(lcd), "Cập nhật thất bại: %s", ota_report.error);
+        } else if (!std::strcmp(ota_report.status, "rebooting")) {
+            std::snprintf(lcd, sizeof(lcd), "Đang khởi động lại...");
+        } else if (!std::strcmp(ota_report.status, "verified")) {
+            std::snprintf(lcd, sizeof(lcd), "Đã xác minh bản cập nhật");
+        } else {
+            std::snprintf(lcd, sizeof(lcd), "Đang tải bản cập nhật... %u%%", ota_report.progress);
+        }
+        pending_results.push(kit::mqtt::ota_result(device_id, boot, ota_report.id, ota_report.status,
+            ota_report.progress, ota_report.error, clock_synced(), utc_now()), now_ms);
+        display_text(lcd);
+        return state("MQTT_ONLINE");
+    }
     if (xQueueReceive(queue, &incoming, 0) == pdTRUE && incoming.connection == connection.load()) {
-        auto result = commands.receive({incoming.bytes, incoming.length}, device_id, boot,
-                                       clock_synced(), utc_now, display_text);
+        const std::string_view input{incoming.bytes, incoming.length};
+        auto ota = kit::mqtt::ota_command(input, device_id, boot, clock_synced(), utc_now());
+        if (ota.handled) {
+            if (ota.command.id.empty()) { ++drops; return state("MQTT_ONLINE"); }
+            const auto id = ota.command.id;
+            if (!ota.error && ota_duplicate(ota.command)) return state("MQTT_ONLINE");
+            const char *error = ota.error ? ota.error : ota_updater::start(std::move(ota.command));
+            if (error) pending_results.push(kit::mqtt::ota_result(device_id, boot, id, "failed", 0,
+                error, clock_synced(), utc_now()), now_ms);
+            return state("MQTT_ONLINE");
+        }
+        auto result = commands.receive(input, device_id, boot, clock_synced(), utc_now,
+            [](const char *text) { return !ota_updater::busy() && display_text(text); });
         if (result.empty()) {
             ++drops;
             ESP_LOGW(tag, "Bỏ lệnh MQTT không hợp lệ hoặc sai thiết bị");

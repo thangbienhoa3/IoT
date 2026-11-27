@@ -1,6 +1,6 @@
 # Firmware Kit Console
 
-Firmware ESP32-S3 độc lập dựa trên pinout và cơ chế tham khảo từ kit XiaoZhi. Tự quản lý Wi-Fi và portal. Bản mặc định đăng ký/ghép nối qua WebSocket LAN. Bản thử D3.1 dùng MQTT/TLS. Firmware chưa tích hợp cloud XiaoZhi, OTA download, camera, nhận diện, microphone hay điều khiển khóa. Giữ chân loa nhưng chưa khởi tạo I2S/phát âm báo.
+Firmware ESP32-S3 độc lập dựa trên pinout và cơ chế tham khảo từ kit XiaoZhi. Tự quản lý Wi-Fi và portal. Bản mặc định đăng ký/ghép nối qua WebSocket LAN. Bản thử D3.1 dùng MQTT/TLS. Firmware chưa tích hợp cloud XiaoZhi, camera, nhận diện, microphone hay điều khiển khóa. Giữ chân loa nhưng chưa khởi tạo I2S/phát âm báo.
 
 [Bản thảo bàn giao lịch sử ngày 12/11/2026](../../docs/archive/dac-ta-ban-giao-kit-console.md) giải thích từng hàm, luồng gọi, state machine, dữ liệu, API và giới hạn kiểm chứng tại mốc phân tích. Đối chiếu hash khi tra firmware; phần backend trong bản thảo không phải hướng dẫn vận hành hiện hành. Quy ước tài liệu của dự án ở [mục lục docs](../../docs/README.md).
 
@@ -101,3 +101,13 @@ Bản MQTT thêm nút **Gửi sự kiện thử** trong portal hotspot, chỉ b�
 - Status có `mqtt_events_pending`, `mqtt_events_created`, `mqtt_events_accepted`, `mqtt_events_enqueue_failed`, `mqtt_events_expired`, `mqtt_events_exhausted`, `mqtt_events_overflow`, `mqtt_events_discarded`. Hết tuổi/lượt nghĩa là chưa nhận xác nhận, không chứng minh Backend chưa lưu nếu ACK bị mất. HTTP 202 chỉ xác nhận xếp yêu cầu, xem accepted và event feed Backend để xác minh lưu DB.
 
 Host test bao phủ JSON/ACK, retry mất ACK, giới hạn queue/tuổi/lượt, SUBACK thiếu/hạ QoS, cooldown và ACK xen giữa mảnh lệnh; kiểm thử portal xác minh token/nút chỉ bật online. Chưa flash, mở serial hoặc kiểm chứng D4.2 trên EMQX/ESP32-S3 thật trong phiên triển khai.
+
+## OTA qua Wi-Fi
+
+Build MQTT dùng `sdkconfig.defaults;sdkconfig.mqtt.defaults`; mặc định có `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` và giữ kích hoạt OTA tắt. Truyền `-D KIT_APP_VERSION=0.2.0` lúc build để đặt phiên bản nhúng, và dùng duy nhất ảnh ứng dụng `kit_console.bin` khi tạo release. Chỉ thêm `CONFIG_KIT_OTA_ALLOW_ACTIVATION=y` qua fragment cấu hình dành riêng cho bo đã xác minh bootloader đang cài và ô hiện hành `VALID`. Build mặc định không thay đổi trạng thái của bo, và cũng không cấp quyền ghi bootloader.
+
+Task FreeRTOS kiểm tra HTTPS qua certificate bundle, không theo redirect. Kiểm tra `Content-Length`, header ESP32-S3, phiên bản ảnh, dấu tương thích MQTT/rollback, kích thước nhận và SHA-256 trước khi hoàn tất. Chỉ ghi ô OTA không hoạt động có đúng địa chỉ/kích thước trong layout hiện tại. Lỗi giữa chừng hủy handle OTA; ảnh xác minh thất bại không được chọn để boot. Chỉ các API OTA chính thức cập nhật `otadata`. Luồng OTA không cập nhật eFuse hay cấu hình Wi-Fi.
+
+Log khởi động nêu ô đang chạy, phiên bản, mã trả về và trạng thái từ `esp_ota_get_state_partition`. Khi vào `PENDING_VERIFY`, app chỉ đánh dấu `VALID` sau khi LCD khởi tạo, Wi-Fi có IP và MQTT/TLS báo online; nếu quá 60 giây, yêu cầu rollback. Đây là rollback khi app mới lỗi. Xác minh hash ảnh là kiểm tra toàn vẹn, không cung cấp chữ ký phát hành hay anti-rollback eFuse.
+
+Khi được phép nghiệm thu riêng trên phần cứng, ghi nhận log `PENDING_VERIFY → VALID` và presence từ boot ID mới, đúng ô/phiên bản. Trên bo thử, cho một lượt boot mới mất MQTT để xác minh về ô cũ, rồi đối chiếu cấu hình/pinout và hành vi sau mất điện. Không dùng tệp bootloader, bảng phân vùng, hay lệnh nạp tổng hợp do build in ra.

@@ -16,8 +16,20 @@ import {
 } from "./auth.ts";
 import type { FastifyRequest } from "fastify";
 import type { Command } from "./store.ts";
+import { Ota, otaMaxSize, type OtaOptions } from "./ota.ts";
 
 const errorMessages: Record<string, string> = {
+  OTA_NOT_FOUND: "Không tìm thấy bản firmware hoặc liên kết tải đã hết hạn.",
+  OTA_DISABLED: "OTA chưa bật hoặc kit chưa sẵn sàng cập nhật.",
+  OTA_BUSY: "Kit đang có một lượt cập nhật firmware.",
+  OTA_SIZE_INVALID: "Kích thước ảnh firmware không hợp lệ.",
+  OTA_SHA256_MISMATCH: "SHA-256 của ảnh không khớp.",
+  OTA_IMAGE_INCOMPATIBLE: "Ảnh firmware thiếu hỗ trợ MQTT và tự kiểm rollback.",
+  OTA_CHIP_INVALID: "Tệp cần là ảnh ứng dụng ESP32-S3.",
+  OTA_VERSION_INVALID:
+    "Phiên bản phải khớp với phiên bản nhúng trong ảnh firmware.",
+  OTA_VERSION_RUNNING: "Kit đang chạy phiên bản này.",
+  OTA_STORAGE_FULL: "Kho firmware đã đầy.",
   UNAUTHORIZED:
     "Tên đăng nhập hoặc mật khẩu không đúng, hoặc phiên đã hết hạn.",
   ORIGIN_INVALID: "Nguồn của yêu cầu không khớp địa chỉ Kit Console.",
@@ -72,6 +84,7 @@ export async function createServer(options: {
   secureCookie?: boolean;
   trustProxy?: boolean;
   sessionSeconds?: number;
+  ota?: OtaOptions;
 }) {
   const origin = options.origin ?? "http://localhost:8080";
   const parsedOrigin = new URL(origin);
@@ -123,6 +136,15 @@ export async function createServer(options: {
     await service.store.close();
   });
   try {
+    const ota = options.ota
+      ? new Ota(store, options.ota, service.now)
+      : undefined;
+    if (service.mqtt) service.mqtt.ota = ota;
+    app.addContentTypeParser(
+      "application/octet-stream",
+      { parseAs: "buffer", bodyLimit: otaMaxSize },
+      (_req, body, done) => done(null, body),
+    );
     const auth = new AdminAuth(
       store,
       (op) => service.run(op),
@@ -144,10 +166,16 @@ export async function createServer(options: {
       const code =
         error instanceof StorageError
           ? "STORAGE_UNAVAILABLE"
-          : error instanceof Error && /^[A-Z_]+$/.test(error.message)
+          : error instanceof Error &&
+              /^[A-Z][A-Z0-9_]{0,63}$/.test(error.message)
             ? error.message
             : "INVALID_REQUEST";
       const statuses: Record<string, number> = {
+        OTA_NOT_FOUND: 404,
+        OTA_DISABLED: 409,
+        OTA_BUSY: 409,
+        OTA_VERSION_RUNNING: 409,
+        OTA_STORAGE_FULL: 507,
         UNAUTHORIZED: 401,
         FORBIDDEN: 403,
         MQTT_REGISTRATION_DISABLED: 403,
@@ -163,6 +191,13 @@ export async function createServer(options: {
         MQTT_OFFLINE: 409,
         MQTT_KIT_UNCLAIMED: 409,
       };
+      if ((error as { code?: string }).code === "FST_ERR_CTP_BODY_TOO_LARGE") {
+        reply.code(413).send({
+          error: "OTA_SIZE_INVALID",
+          message: errorMessages.OTA_SIZE_INVALID,
+        });
+        return;
+      }
       reply.code(statuses[code] ?? 400).send({
         error: code,
         message: errorMessages[code] ?? "Yêu cầu không hợp lệ.",
@@ -202,7 +237,11 @@ export async function createServer(options: {
     });
     app.get("/api/admin/devices", async (req) => {
       const snapshot = await service.snapshot(accountId(req));
-      return { ...snapshot, commands: snapshot.commands.map(webCommand) };
+      return {
+        ...snapshot,
+        ota_enabled: !!(ota && service.mqtt),
+        commands: snapshot.commands.map(webCommand),
+      };
     });
     app.post<{ Params: { id: string } }>(
       "/api/admin/devices/:id/reset",
@@ -237,6 +276,79 @@ export async function createServer(options: {
             accountId(req),
           ),
         ),
+    );
+    const requireOta = () => {
+      if (!ota || !service.mqtt) throw new Error("OTA_DISABLED");
+      return ota;
+    };
+    app.get("/api/admin/ota/releases", async (req) =>
+      service.run(async () => ({
+        releases: await requireOta().releases(accountId(req)),
+      })),
+    );
+    app.post(
+      "/api/admin/ota/releases",
+      { bodyLimit: otaMaxSize },
+      async (req, reply) => {
+        if (!Buffer.isBuffer(req.body)) throw new Error("INVALID_REQUEST");
+        const image = req.body;
+        const release = await service.run(() =>
+          requireOta().save(
+            accountId(req),
+            req.headers["x-firmware-version"],
+            req.headers["x-firmware-sha256"],
+            image,
+          ),
+        );
+        return reply.code(201).send(release);
+      },
+    );
+    app.get<{ Params: { id: string } }>(
+      "/api/admin/devices/:id/ota",
+      async (req) =>
+        service.run(async () => {
+          const id = identifier(req.params.id);
+          await store.requireOwner(accountId(req), id);
+          return { jobs: await requireOta().jobs(id) };
+        }),
+    );
+    app.post<{ Params: { id: string } }>(
+      "/api/admin/devices/:id/ota",
+      async (req, reply) => {
+        const job = await service.run(async () => {
+          const id = identifier(req.params.id);
+          const account = accountId(req);
+          await store.requireOwner(account, id);
+          const feature = requireOta();
+          const release = identifier(record(req.body).release_id);
+          const live = service.mqtt!.state(id);
+          const device = await store.get(id);
+          if (
+            !device?.paired ||
+            !device.token_hash ||
+            device.status !== "active"
+          )
+            throw new Error("MQTT_KIT_UNCLAIMED");
+          if (!live.online || !live.boot_id) throw new Error("MQTT_OFFLINE");
+          if (!live.ota) throw new Error("OTA_DISABLED");
+          return feature.enqueue(account, id, release, live.boot_id, live.ota);
+        });
+        return reply.code(202).send(job);
+      },
+    );
+    app.get<{ Params: { token: string } }>(
+      "/api/ota/downloads/:token",
+      { exposeHeadRoute: false },
+      async (req, reply) => {
+        reply.header("Cache-Control", "no-store");
+        const { stream, size } = await service.run(() =>
+          requireOta().download(req.params.token),
+        );
+        return reply
+          .type("application/octet-stream")
+          .header("Content-Length", size)
+          .send(stream);
+      },
     );
     app.post(
       "/api/v1/register",

@@ -59,11 +59,12 @@ export class Store {
       );
       if (
         version[0]?.version !== 1 ||
-        version.length > 4 ||
+        version.length > 5 ||
         (version.length >= 2 && version[1]?.version !== 2) ||
         (version.length >= 3 && version[2]?.version !== 3) ||
-        (version.length === 4 && version[3]?.version !== 4) ||
-        (options.requireWebAuth && version.length !== 4)
+        (version.length >= 4 && version[3]?.version !== 4) ||
+        (version.length === 5 && version[4]?.version !== 5) ||
+        (options.requireWebAuth && version.length < 4)
       )
         throw new Error("SCHEMA_VERSION_MISMATCH");
       if (options.recoverPending !== false)

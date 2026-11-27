@@ -16,6 +16,9 @@ type Device = {
   firmware: string;
   boot_id: string | null;
   last_seen: number;
+  running_partition?: "ota_0" | "ota_1";
+  app_version?: string;
+  ota_state?: "disabled" | "valid" | "ready" | "pending_verify" | "busy";
 };
 type Command = {
   device_id: string;
@@ -35,7 +38,20 @@ type DeviceEvent = {
   received_at: string;
   payload: unknown;
 };
-type Snapshot = { devices: Device[]; commands: Command[] };
+type Snapshot = {
+  devices: Device[];
+  commands: Command[];
+  ota_enabled?: boolean;
+};
+type Release = { id: string; sha256: string; version: string; size: number };
+type OtaJob = {
+  id: string;
+  version: string;
+  status: string;
+  progress: number;
+  target_partition: string;
+  error_code: string | null;
+};
 
 const commandLabels: Record<Command["status"], string> = {
   pending: "Đang xếp hàng",
@@ -57,7 +73,11 @@ const errorText = (error: unknown) =>
 async function api<T>(
   path: string,
   onUnauthorized: () => void,
-  options?: { body: unknown; csrf?: string },
+  options?: {
+    body: unknown;
+    csrf?: string;
+    binary?: { version: string; sha256: string; file: File };
+  },
 ): Promise<T> {
   let response: Response;
   try {
@@ -66,11 +86,19 @@ async function api<T>(
       method: options ? "POST" : "GET",
       headers: options
         ? {
-            "Content-Type": "application/json",
+            ...(options.binary
+              ? {
+                  "Content-Type": "application/octet-stream",
+                  "X-Firmware-Version": options.binary.version,
+                  "X-Firmware-Sha256": options.binary.sha256,
+                }
+              : { "Content-Type": "application/json" }),
             ...(options.csrf ? { "X-CSRF-Token": options.csrf } : {}),
           }
         : undefined,
-      body: options ? JSON.stringify(options.body) : undefined,
+      body:
+        options?.binary?.file ??
+        (options ? JSON.stringify(options.body) : undefined),
     });
   } catch {
     throw new Error("Không kết nối được với máy chủ.");
@@ -141,6 +169,267 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
           {busy ? "Đang đăng nhập…" : "Đăng nhập"}
         </button>
       </form>
+    </section>
+  );
+}
+
+const otaLabels: Record<string, string> = {
+  pending: "Đang xếp hàng",
+  sent: "Đã gửi lệnh",
+  accepted: "Kit đã nhận lệnh",
+  downloading: "Đang tải",
+  verified: "Đã xác minh ảnh",
+  rebooting: "Đang khởi động lại",
+  completed: "Đã chạy bản mới",
+  failed: "Thất bại",
+  timed_out: "Quá hạn",
+};
+const otaTerminal = new Set(["completed", "failed", "timed_out"]);
+
+function OtaPanel({
+  device,
+  session,
+  endSession,
+  fresh,
+}: {
+  device: Device;
+  session: Session;
+  endSession: () => void;
+  fresh: boolean;
+}) {
+  const path = `admin/devices/${device.id}/ota`;
+  const [releases, setReleases] = useState<Release[]>([]);
+  const [jobs, setJobs] = useState<OtaJob[]>([]);
+  const [selected, setSelected] = useState("");
+  const [version, setVersion] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [sha256, setSha256] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [pollError, setPollError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function poll() {
+      try {
+        const result = await api<{ jobs: OtaJob[] }>(path, endSession);
+        if (!stopped) {
+          setJobs(result.jobs);
+          setPollError("");
+        }
+      } catch (e) {
+        if (!stopped) setPollError(errorText(e));
+      } finally {
+        if (!stopped) timer = setTimeout(() => void poll(), 1500);
+      }
+    }
+    void poll();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [path, endSession, refresh]);
+
+  useEffect(() => {
+    let stopped = false;
+    void api<{ releases: Release[] }>("admin/ota/releases", endSession)
+      .then((result) => {
+        if (!stopped) setReleases(result.releases);
+      })
+      .catch((e) => {
+        if (!stopped) setError(errorText(e));
+      });
+    return () => {
+      stopped = true;
+    };
+  }, [endSession]);
+
+  useEffect(() => {
+    let stopped = false;
+    if (!file) return;
+    async function digest(image: File) {
+      try {
+        if (image.size < 304 || image.size > 0x3f0000)
+          throw new Error("Kích thước ảnh phải từ 304 đến 4.128.768 byte.");
+        if (!crypto.subtle)
+          throw new Error("Hãy mở Kit Console qua HTTPS để tính SHA-256.");
+        const bytes = await crypto.subtle.digest(
+          "SHA-256",
+          await image.arrayBuffer(),
+        );
+        const hex = Array.from(new Uint8Array(bytes), (n) =>
+          n.toString(16).padStart(2, "0"),
+        ).join("");
+        if (!stopped) setSha256(hex);
+      } catch (e) {
+        if (!stopped) setError(errorText(e));
+      }
+    }
+    void digest(file);
+    return () => {
+      stopped = true;
+    };
+  }, [file]);
+
+  async function upload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (busy || !file || !sha256) return;
+    setBusy(true);
+    setError("");
+    try {
+      const release = await api<Release>("admin/ota/releases", endSession, {
+        body: null,
+        csrf: session.csrf_token,
+        binary: { file, version, sha256 },
+      });
+      setReleases((previous) => [
+        release,
+        ...previous.filter((item) => item.id !== release.id),
+      ]);
+      setSelected(release.id);
+      setFile(null);
+      setSha256("");
+      form.reset();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const release = releases.find((item) => item.id === selected);
+  const canStart =
+    !busy &&
+    fresh &&
+    !pollError &&
+    device.paired &&
+    device.presence === "online" &&
+    device.ota_state === "ready" &&
+    !!release &&
+    release.version !== device.app_version &&
+    !jobs.some((job) => !otaTerminal.has(job.status));
+  async function start() {
+    if (
+      !canStart ||
+      !release ||
+      !confirm(
+        `Cập nhật ${device.id} lên ${release.version}? Kit sẽ tự khởi động lại.`,
+      )
+    )
+      return;
+    setBusy(true);
+    setError("");
+    try {
+      const job = await api<OtaJob>(path, endSession, {
+        body: { release_id: release.id },
+        csrf: session.csrf_token,
+      });
+      setJobs((previous) => [
+        { ...job, progress: 0 },
+        ...previous.filter((item) => item.id !== job.id),
+      ]);
+      setRefresh((n) => n + 1);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section>
+      <h2>Cập nhật firmware (OTA)</h2>
+      <p>
+        Đang chạy {device.app_version ?? "chưa xác định"} ·{" "}
+        {device.running_partition ?? "chưa rõ ô boot"}
+      </p>
+      {device.ota_state !== "ready" && (
+        <p className="hint">
+          {device.ota_state === "pending_verify"
+            ? "Kit đang tự kiểm bản mới."
+            : device.ota_state === "busy"
+              ? "Kit đang cập nhật."
+              : "Kit chưa cho phép kích hoạt OTA."}
+        </p>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {pollError && (
+        <p className="error" role="alert">
+          {pollError}
+        </p>
+      )}
+      <form onSubmit={(event) => void upload(event)}>
+        <label>
+          Phiên bản nhúng trong ảnh
+          <input
+            required
+            maxLength={31}
+            value={version}
+            onChange={(event) => setVersion(event.target.value)}
+          />
+        </label>
+        <label>
+          Ảnh ứng dụng ESP32-S3 (.bin)
+          <input
+            type="file"
+            accept=".bin,application/octet-stream"
+            disabled={busy}
+            onChange={(event) => {
+              setSha256("");
+              setError("");
+              setFile(event.target.files?.[0] ?? null);
+            }}
+          />
+        </label>
+        {sha256 && (
+          <p className="ota-digest">
+            SHA-256 <code>{sha256}</code>
+          </p>
+        )}
+        <button disabled={busy || !sha256 || !version.trim()}>
+          Lưu bản firmware
+        </button>
+      </form>
+      <label>
+        Bản firmware đã lưu
+        <select
+          value={selected}
+          onChange={(event) => setSelected(event.target.value)}
+        >
+          <option value="">Chọn một phiên bản</option>
+          {releases.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.version} · {item.size.toLocaleString("vi-VN")} byte
+            </option>
+          ))}
+        </select>
+      </label>
+      {release && (
+        <p className="ota-digest">
+          SHA-256 <code>{release.sha256}</code>
+        </p>
+      )}
+      <button type="button" disabled={!canStart} onClick={() => void start()}>
+        Kích hoạt OTA
+      </button>
+      {jobs.length > 0 && (
+        <ul className="ota-jobs" aria-label="Lịch sử cập nhật firmware">
+          {jobs.map((job) => (
+            <li key={job.id}>
+              <strong>{job.version}</strong> · {job.target_partition} ·{" "}
+              {otaLabels[job.status] ?? job.status} {job.progress}%{" "}
+              {job.error_code && <code>{job.error_code}</code>}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -227,6 +516,7 @@ function Dashboard({
     !busy &&
     !!device?.paired &&
     device.presence === "online" &&
+    device.ota_state !== "busy" &&
     !!content.trim() &&
     byteLength <= 128;
 
@@ -367,6 +657,15 @@ function Dashboard({
             Xóa đăng ký / ghép nối lại
           </button>
         </section>
+      )}
+      {device?.transport === "mqtt" && data.ota_enabled && (
+        <OtaPanel
+          key={device.id}
+          device={device}
+          session={session}
+          endSession={endSession}
+          fresh={fresh}
+        />
       )}
       <section>
         <h2>Lịch sử lệnh</h2>
