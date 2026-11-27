@@ -26,7 +26,7 @@ Sử dụng duy nhất script bảo vệ `scripts/flash-kit-app-only.sh` vào `o
 - **Xác minh ghi flash:** `verify_flash` đạt (`verify OK (digest matched)`).
 - **Vùng bảo vệ `0x00000–0x1FFFF` (bootloader, bảng phân vùng, NVS, otadata, phy_init):**
   - SHA-256 vùng bảo vệ trước và sau nạp trùng khớp.
-  - Sao lưu ngoài Git ngoài Git.
+  - Sao lưu ngoài Git.
 - **Quan sát UART sau boot** (log riêng ngoài Git):
   - Khởi động đúng bản `0.2.0` (`Compile time: Nov 24 2026 20:02:20`, `ELF SHA256: d05f8b551...`), không panic hay reboot lặp.
   - Xác nhận trạng thái phân vùng OTA trên bo thật:
