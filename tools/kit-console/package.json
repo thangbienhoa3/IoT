@@ -12,6 +12,8 @@
     "test": "tsx --test test/*.test.ts",
     "start": "tsx src/main.ts",
     "simulate": "tsx src/simulate.ts",
+    "soak": "tsx src/soak-cli.ts",
+    "verify": "tsx src/verify-cli.ts",
     "admin": "tsx src/admin-cli.ts",
     "db:migrate": "tsx src/migrate.ts",
     "db:grant-local": "tsx src/grant-runtime.ts"
