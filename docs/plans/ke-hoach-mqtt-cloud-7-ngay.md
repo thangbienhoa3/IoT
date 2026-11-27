@@ -148,11 +148,11 @@ Thời lượng: 4 giờ. Phụ thuộc: D2.2; nghiệm thu board dùng D3.2.
 
 #### D4.2 — Nhận sự kiện do board phát và kiểm tra lỗi DB
 
-- Trạng thái ngày 23/11/2026: **Đã triển khai và kiểm chứng local/host; chưa nghiệm thu bo thật.** Hai worker Backend/firmware hoàn tất và đã cross-check chỉ đọc theo hợp đồng chốt trước.
+- Trạng thái ngày 24/11/2026: **Đạt trên phần mềm và đã xác minh sự kiện thật trên bo ESP32-S3 + EMQX.** Đã bổ sung ACL `events`/`event-acks` trên EMQX, nạp app-only `0.2.0`, phát sự kiện `device.test` từ portal trên bo vào bảng `device_events` (`door_mqtt_local`) và hiển thị trên Web Console.
 - Dự trù: 1.5 giờ
 - Thực hiện: Board phát device.test thủ công qua thao tác thử được chọn không xung đột nút BOOT/portal, hoặc UART test command; backend dedup event_id, commit DB rồi event-acks. Không giả là face recognized/access granted. Nếu schema access_events không hợp, thêm bảng/kiểu sự kiện riêng qua migration thử. Queue event hữu hạn, ghi chính sách retry/outbox.
 - Đầu ra và tiêu chí hoàn tất: Một sự kiện thật từ board hiện trong DB; gửi trùng 3 lần chỉ lưu một bản. DB lỗi không ACK lưu thành công; commit xong mất ACK rồi retry vẫn không ghi trùng. Nêu rõ outbox RAM chỉ retry trong phiên; bảo toàn qua mất nguồn là mốc sau nếu chưa làm.
-- Bằng chứng: [Báo cáo D4.2](../tests/mqtt-d4-2-2026-11-23.md): 47/47 test MariaDB, host firmware và hai build ESP-IDF đạt; dedup/DB lỗi/mất ACK sau commit đã có test. Dùng bảng device_events riêng qua migration 003, trigger portal, FIFO RAM 8 sự kiện/5 giây/10 lần/120 giây. Còn cấp ACL events/event-acks trên EMQX và nạp app-only có kiểm soát để nghiệm thu sự kiện thật.
+- Bằng chứng: [Báo cáo D4.2](../tests/mqtt-d4-2-2026-11-23.md) (local/host) và [Báo cáo nghiệm thu bo thật 24/11/2026](../tests/mqtt-d5-hardware-2026-11-24.md) (`event_id: e6247c06cb18d1955b52beafa6368abe-1`, `{"source":"portal","seq":1}`).
 
 ### 2026-11-21 — Web Console gửi lệnh và nhận kết quả
 
@@ -160,19 +160,19 @@ Thời lượng: 3.5 giờ. Phụ thuộc: D4.1, D4.2.
 
 #### D5.1 — Làm luồng gửi chữ và trạng thái trên web
 
-- Trạng thái: Đã triển khai Web Console. Đã kiểm thử luồng với simulator và broker TLS thử. Còn đối chiếu LCD thật.
+- Trạng thái ngày 24/11/2026: **Đã thông tuyến trên bo thật (2/2 lệnh hiển thị LCD thật + 1 sự kiện `device.test`).** Còn chạy đủ loạt 20 lệnh kèm video nghiệm thu.
 - Dự trù: 2 giờ
 - Thực hiện: Dùng React/Vite hiện có; form chọn kit đã claim, nhập tối đa 128 byte UTF-8; hiển thị command_id, pending/sent/flushed/failed/timed_out. Poll API 1–2 s, chặn gửi khi offline/presence cũ. Nút thử phát từ board đi qua broker/backend và xuất hiện ở event feed, không browser subscribe MQTT trực tiếp.
 - Đầu ra và tiêu chí hoàn tất: 20 lệnh từ web hiển thị LCD; kết quả và sự kiện cập nhật trên web. UI phân biệt đang gửi và đã hiển thị. Không có credential broker trong bundle, localStorage hoặc response API.
-- TypeScript/Vite build đạt và bộ test MariaDB tạm đạt 55/55. [Ghi chú sau Phần 4](ke-hoach-ket-noi-server-rieng.md#sửa-hồi-quy-sau-kiểm-thử-phần-4).
+- Bằng chứng: [Báo cáo nghiệm thu D5 & bo thật 24/11/2026](../tests/mqtt-d5-hardware-2026-11-24.md); build TS/Vite sạch, bộ test MariaDB tạm đạt 59/59.
 
 #### D5.2 — Hoàn thiện auth và kiểm thử web local
 
-- Trạng thái: Đã triển khai schema 004, CLI và auth/ownership. Đã sửa các hồi quy được báo sau Phần 4.
+- Trạng thái ngày 24/11/2026: **Đạt kiểm thử tự động và đăng nhập/điều khiển thực tế trên trình duyệt local.** Còn video local Web → LCD → Web để khép trọn gói.
 - Dự trù: 1.5 giờ
 - Thực hiện: Chuẩn bị login/session/expiry/logout, hash password, cookie Secure/HttpOnly khi HTTPS, SameSite + CSRF/origin/rate limit; ownership kit. Không public chế độ admin loopback, không rewrite Host để vượt guard. Chạy TypeScript/Vite, core/portal và MariaDB test tạm phù hợp thay đổi.
 - Đầu ra và tiêu chí hoàn tất: Đăng nhập hợp lệ mới gửi lệnh; chưa đăng nhập/sai ownership bị chặn; logout vô hiệu phiên. Có video local Web → LCD → Web, báo cáo test và danh sách lỗi còn mở.
-- TypeScript/Vite build đạt và bộ test MariaDB tạm đạt 55/55. [Ghi chú sau Phần 4](ke-hoach-ket-noi-server-rieng.md#sửa-hồi-quy-sau-kiểm-thử-phần-4).
+- Bằng chứng: [Báo cáo nghiệm thu D5 & bo thật 24/11/2026](../tests/mqtt-d5-hardware-2026-11-24.md) và [ghi chú sau Phần 4](ke-hoach-ket-noi-server-rieng.md#sửa-hồi-quy-sau-kiểm-thử-phần-4).
 
 ### 2026-11-22 — Đưa web/API lên domain và thử khác mạng
 
@@ -303,4 +303,5 @@ Kit đã claim mới được điều khiển. Claim backend và credential brok
 
 - **16/11/2026 — Lập và lưu kế hoạch:** chuyển kế hoạch đã chuẩn bị cho Notion thành tài liệu Markdown trong dự án; 7 ngày, 14 task, 26 giờ. Notion chưa tạo được nội dung do hết block miễn phí; tài liệu này là nơi theo dõi chính cho tuần 1. Toàn bộ task triển khai đang Chưa bắt đầu; chưa tạo broker, đổi DNS, deploy, migration, nạp firmware hoặc kiểm thử board trong phiên này.
 - **25/11/2026 — Hoàn tất D1.2, D6.1 và D6.2:** kiểm tra Cloud Hosting Mắt Bão (`s88d124`) xác nhận outbound `8883` bị chặn (`errno=111`), chốt Phương án B (Mac local + Cloudflare Named Tunnel `kit-console-iot`, không nhập thẻ). Đã cấu hình `https://iot.vuquangthang.xyz` cùng origin (`KIT_TRUST_PROXY=1`), nghiệm thu 10/10 lệnh tiếng Việt từ điện thoại 4G/5G sang bo ESP32-S3 trên Wi-Fi khác (~1,1–1,2 s), 1 sự kiện `device.test` về Event Feed, kiểm tra restart backend + tunnel reconnect không replay lệnh cũ và lập runbook tại [mqtt-d6-domain-4g-2026-11-25.md](../tests/mqtt-d6-domain-4g-2026-11-25.md).
-- **Bước tiếp theo:** thực hiện **Ngày 7 (D7.1 & D7.2)** — chạy 100 lệnh / soak 2 giờ, kiểm tra các ca lỗi (mất Wi-Fi 30 s, lỗi broker/DB, duplicate/expiry/thu hồi credential), quay/tổng hợp video bàn giao có lệnh `Xin chào Thắng` và lập backlog sang nhận diện khuôn mặt cục bộ + PIN + khóa.
+- **27/11/2026 — Công cụ kiểm thử tự động và nghiệm thu OTA `0.2.1` + live smoke:** thêm `scripts/auto-test.sh` & `tools/kit-console/src/verify-cli.ts`, đạt 62/62 test MariaDB tạm ở chế độ `local`; nghiệm thu OTA qua Wi-Fi thật lên `0.2.1` trên `kit-01` và chạy `live` đạt 17/17 ca (gồm `"Xin chào Thắng"`, bảo mật/CSRF/Origin, duplicate, `409 ID_CONFLICT`, 5/5 lệnh với `p95=1.926 ms`). Chi tiết tại [ota-and-live-verify-2026-11-27.md](../tests/ota-and-live-verify-2026-11-27.md).
+- **Bước tiếp theo:** chạy đủ **D7.1 (`--mode d7-full`: 100 lệnh / soak 2 giờ + UART + ca lỗi vật lý/dịch vụ)**, quay/tổng hợp video bàn giao D7.2 (và thử rollback OTA thật nếu cần), sau đó chuyển sang Luồng B (camera, nhận diện khuôn mặt cục bộ, quyền, PIN và khóa).

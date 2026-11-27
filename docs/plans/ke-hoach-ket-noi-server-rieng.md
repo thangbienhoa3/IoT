@@ -384,6 +384,43 @@ Bộ test chính thức dùng phiên web và ownership thay token quản trị c
 
 Chế độ MQTT chặn đăng ký HTTP. Dùng WebSocket trong LAN để đăng ký và ghép nối kit trước khi chuyển sang MQTT. Login thành công xóa bộ đếm theo IP + username. Chỉ bật `KIT_TRUST_PROXY` sau proxy tin cậy. Web làm mới ngay sau thao tác và cho lọc sự kiện theo kit đã chọn. Bước tiếp theo là kiểm tra cấu hình proxy thực tế ở D6 và đối chiếu luồng web với LCD trên bộ kit thật. Phiên này chỉ dùng dịch vụ thử cục bộ.
 
+## 29. OTA qua Wi-Fi — kiểm tra điều kiện kích hoạt
+
+Layout hiện tại đặt `otadata` tại `0xD000–0xEFFF`, nằm trong vùng bảo vệ
+`0x00000–0x1FFFF`. ESP-IDF 5.4.3 cập nhật vùng này khi chọn ô boot, xác nhận
+app mới hoặc rollback. Bản build D4.2 được lưu cục bộ có tùy chọn rollback
+tắt. Cấu hình đó không chứng minh bootloader nào đang chạy trên bo.
+
+Đã chuẩn bị hợp đồng MQTT dự kiến và bộ kiểm tra header ESP32-S3, kích thước,
+đối chiếu digest cho luồng tải thử qua host. Chờ quyết định có cho phép API
+OTA chính thức cập nhật duy nhất `otadata` hay không, cùng bằng chứng khả
+năng rollback của bootloader trên thiết bị đích. Chưa có luồng tải OTA,
+endpoint, UI hoặc cơ chế kích hoạt. Không nạp flash hoặc truy cập database
+đang vận hành trong bước chuẩn bị này.
+
+### Triển khai sau khi chốt ngoại lệ otadata
+
+Đã bổ sung task HTTPS/ghi ô không hoạt động, kiểm tra ảnh trước khi chọn ô, tự kiểm 60 giây và báo kết quả qua MQTT. Ngoại lệ chỉ áp dụng cho API OTA chính thức cập nhật `otadata`. Rollback bật trong cấu hình build MQTT; kích hoạt OTA mặc định tắt và yêu cầu bo có bootloader đang cài đã xác minh, ô hiện hành `VALID`. Không sửa bootloader đã cài, layout, NVS, phy_init hoặc pinout.
+
+Backend có migration 005, kho release ngoài Git, token HTTPS một lần, ownership/CSRF và hàng đợi OTA qua MQTT. Web cho lưu ảnh, xem SHA-256, xác nhận kích hoạt và theo dõi boot/phiên bản. Bước tiếp theo là triển khai thử trên HTTPS và xác minh trên bo đủ điều kiện theo [hướng dẫn OTA](../../tools/kit-console/README.md#ota-qua-wi-fi). Phiên này không nạp firmware hay áp dụng migration cho database đang vận hành.
+
+Kiểm tra phần mềm: 5 nhóm host OTA đạt, build MQTT/rollback bằng ESP-IDF
+5.4.3 đạt với ảnh app 0.2.0 dung lượng 1.276.352 byte và dấu tương thích
+MQTT/rollback đúng vị trí. TypeScript/Vite đạt. MariaDB tạm và broker TLS
+giả lập đạt 59/59, gồm quyền upload/kích hoạt, hash/size, token một lần và
+đối chiếu presence boot mới. Chưa xác minh OTA hoặc rollback trên bo.
+
+## 30. Nghiệm thu phần cứng D4.2 và D5 trên bo thật — 24/11/2026
+
+Người dùng đã cấu hình ACL `events`/`event-acks` trên EMQX, cung cấp cấu hình MQTT ngoài Git và yêu cầu nạp app-only bản `0.2.0` lên bo ESP32-S3 thật để nghiệm thu luồng hai chiều local. Không commit/push; giữ nguyên pinout LCD/loa, `partitions.csv` và database `door_local` cũ.
+
+- Đã nạp app-only `0.2.0` (`1.276.352 byte`) vào `ota_0 (0x20000)` qua `scripts/flash-kit-app-only.sh`; `verify_flash` đạt và SHA-256 vùng bảo vệ `0x00000–0x1FFFF` trùng khớp 100% trước/sau nạp.
+- UART sau boot xác nhận `running_partition=ota_0`, `app_version=0.2.0`, `esp_ota_get_state_partition=ESP_OK`, `state=VALID (2)`, PSRAM 8 MiB OK, `min_internal=198.815 byte`, giữ nguyên Wi-Fi/EMQX trong NVS và xác thực TLS thành công.
+- Đã tạo database riêng `door_mqtt_local` (schema v5, tài khoản runtime tối thiểu `kit_mqtt_local`), tạo tài khoản web `thang` và gán ownership cho `kit-01`. Backend D5 chạy local tại `http://localhost:8080` nối EMQX TLS nhận `kit-01` trực tuyến (`presence=online`, `ota_state=ready`).
+- Đã xác minh thực tế 2/2 lệnh tiếng Việt từ Web Console đạt `pending → sent → flushed` và hiển thị đúng trên LCD thật; 1 sự kiện `device.test` phát từ portal trên bo đi qua EMQX vào `device_events`, trả `event-acks` và hiện trên Event Feed của Web Console. Chi tiết: [Báo cáo nghiệm thu 24/11/2026](../tests/mqtt-d5-hardware-2026-11-24.md).
+
+Bước tiếp theo: triển khai D6 (`https://iot.vuquangthang.xyz` qua Mắt Bão + Cloudflare Named Tunnel) và nghiệm thu khác mạng 4G/5G, chạy đủ loạt 20 lệnh/video và 100 lệnh/soak 2 giờ ở D7, đồng thời thử OTA thật sang `ota_1` khi sẵn sàng.
+
 ## 31. Nghiệm thu D1.2 và D6 (Domain HTTPS + 4G/5G khác mạng) — 25/11/2026
 
 - Đã kiểm tra Cloud Hosting Mắt Bão (`s88d124`, `103.138.88.124`): có Node.js App, MariaDB và SSL nhưng firewall outbound chặn cổng `8883` (`Connection refused`, `errno=111`). Chốt **Phương án B**: Backend Fastify + MariaDB local trên Mac + Cloudflare Named Tunnel (`kit-console-iot`, tạo bằng CLI Free không nhập thẻ). Đã sao lưu bản ghi DNS gốc Mắt Bão trước khi chuyển Nameserver sang Cloudflare.
@@ -391,3 +428,10 @@ Chế độ MQTT chặn đăng ký HTTP. Dùng WebSocket trong LAN để đăng 
 - Đã nghiệm thu điều khiển khác mạng từ điện thoại **4G/5G** (tắt Wi-Fi) sang bo **ESP32-S3 (`kit-01`)** trên Wi-Fi riêng: **10/10 lệnh** tiếng Việt đạt `acknowledged`/`flushed` (~1,1–1,2 s), **1/1 sự kiện `device.test`** (`d5ff742b2f5192e0de1b7ddcd39bd80d-1`) lưu vào `door_mqtt_local.device_events` và hiện trên Event Feed; kiểm tra dừng và khởi động lại cả backend và tunnel kết nối lại thành công (`HTTP/2 200`, heartbeat cập nhật, không replay lệnh cũ). Chi tiết và runbook: [Báo cáo nghiệm thu D6 ngày 25/11/2026](../tests/mqtt-d6-domain-4g-2026-11-25.md).
 - Lưu ý vận hành: máy Mac và `cloudflared` phải đang bật khi truy cập domain công khai; giữ nguyên pinout LCD/loa, firmware và không commit/push khi chưa có yêu cầu.
 - Bước tiếp theo: thực hiện **Ngày 7 (D7.1 & D7.2)** — chạy 100 lệnh / soak 2 giờ, kiểm tra các ca lỗi, tổng hợp video 3–5 phút và báo cáo tuần 1, lập backlog chuyển sang nhận diện khuôn mặt cục bộ / PIN / khóa (và thử OTA thật sang `ota_1` khi sẵn sàng).
+
+## 32. Công cụ kiểm thử tự động và nghiệm thu OTA `0.2.1` trên bo thật — 27/11/2026
+
+- Đã xây dựng công cụ kiểm thử tự động [verify-cli.ts](../../tools/kit-console/src/verify-cli.ts) và script điều phối [auto-test.sh](../../scripts/auto-test.sh) (3 chế độ `local`, `live`, `d7-full`) kèm bộ test [verify-cli.test.ts](../../tools/kit-console/test/verify-cli.test.ts). Chạy `--mode local` đạt trọn 5 bước: host C++ firmware (`state-test` 11 nhóm + `ota-image-test` 5 nhóm), simulator D2.2, build TypeScript/Vite, quét rò rỉ bundle và **62/62** test tích hợp MariaDB tạm + TLS MQTT + Auth + OTA + E2E `verify-cli`.
+- Đã build ảnh app `0.2.1` (`1.276.352 byte`, SHA-256 `db4341ec...`) và nghiệm thu thành công **OTA qua Wi-Fi thật** trên bo ESP32-S3 (`kit-01`) qua `https://iot.vuquangthang.xyz` (`KIT_OTA_ORIGIN` bật, Cloudflare Named Tunnel): bo tự tải qua HTTPS một lần, xác minh, cập nhật `otadata`, tự khởi động lại lên bản `0.2.1` và tự online lại trên EMQX mà không mất NVS Wi-Fi/MQTT.
+- Đã chạy `auto-test.sh --mode live` trực tiếp vào `https://iot.vuquangthang.xyz` sau OTA: đạt **17/17 ca** (bảo mật/CSRF/Origin/logout, biên payload/oversize/JSON lỗi, `"Xin chào Thắng"`, duplicate idempotent, `409 ID_CONFLICT`, Event Feed và 5/5 lệnh loạt ổn định với `p50=1.722 ms`, `p95=1.926 ms`). Chi tiết và giới hạn: [Báo cáo 27/11/2026](../tests/ota-and-live-verify-2026-11-27.md).
+- Giới hạn còn lại: chưa thử kịch bản rollback thật bằng cách ngắt Wi-Fi > 60 s lúc boot, chưa kèm log UART ở phiên `0.2.1`, chưa chạy loạt 100 lệnh / soak 2 giờ (`--mode d7-full`) và quay video bàn giao D7.2. Bước tiếp theo: chạy D7.1 đầy đủ (100 lệnh / 2 giờ + các ca lỗi) hoặc chuyển sang Luồng B (camera và nhận diện khuôn mặt cục bộ).
