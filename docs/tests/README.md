@@ -1,18 +1,16 @@
 # Báo cáo và bằng chứng kiểm thử
 
-Các file ở đây là snapshot theo phiên, cần đưa vào Git sau khi lọc thông tin nhạy cảm. Raw log, API dump, database và backup nằm ngoài Git trong `.local/` hoặc thư mục tạm được ghi trong báo cáo. Không sửa hash/kết quả cũ để trùng với source hiện tại; không coi việc kiểm tra JSON/hash là đã chạy lại test.
+Các báo cáo dưới đây ghi nhận bằng chứng hiện hành của hệ thống **MQTT/TLS + MariaDB v5 + Web Console + OTA qua Wi-Fi**. Log thô, CSV chi tiết, database và bản sao lưu flash nằm ngoài Git dưới `.local/`.
 
-| Mốc | Báo cáo | Bằng chứng máy đọc |
+| Mốc | Báo cáo | Phạm vi đã xác minh |
 | --- | --- | --- |
-| CMake/Ninja và CI, 15/11/2026 | [Build và kiểm tra local](cmake-ninja-ci-2026-11-15.md) | JSON/log local; chưa chạy GitHub Actions hoặc thử bo |
-| Debug hotspot MacBook, 14/11/2026 | [Phân tích và phương án](debug-hotspot-macbook-2026-11-14.md) | Trace tĩnh; chưa đo trên bo |
-| MariaDB, 13/11/2026 — gỡ SQLite/PostgreSQL, 28/28 test | [Dọn phần database cũ](kit-console-mariadb-cleanup-2026-11-13.md) | Log local trong báo cáo |
-| MariaDB, 13/11/2026 — mốc chuyển đổi | [Chuyển MariaDB và local](kit-console-mariadb.md) | [JSON](kit-console-mariadb-evidence.json) |
-| PostgreSQL local, 13/11/2026 — lịch sử trước MariaDB | [Local và kit thật](kit-console-postgresql-local-2026-11-13.md) | Tham chiếu file local trong báo cáo |
-| PostgreSQL schema project, 13/11/2026 — lịch sử trước MariaDB | [Host/SQL test](kit-console-postgresql.md) | [JSON](kit-console-postgresql-evidence.json) |
-| Firmware trên bo, 12/11/2026 | [Backup, nạp, Wi-Fi và LCD](kit-console-hardware-2026-11-12.md) | [JSON](kit-console-hardware-2026-11-12-evidence.json) |
-| Kit Console ban đầu, 12/11/2026 — backend SQLite lịch sử | [Host test trước nạp](kit-console.md) | [JSON](kit-console-evidence.json) |
+| 27/11/2026 — OTA `0.2.1` & Auto-test | [Nghiệm thu OTA qua Wi-Fi và live verify](ota-and-live-verify-2026-11-27.md) | `auto-test.sh --mode local` (62/62 MariaDB + host C++), OTA thật `0.2.0` → `0.2.1`, `--mode live` 17/17 ca (`p95=1.926 ms`) |
+| 25/11/2026 — D1.2 & D6 | [Domain HTTPS và điều khiển 4G/5G khác mạng](mqtt-d6-domain-4g-2026-11-25.md) | Chốt Phương án B (Cloudflare Named Tunnel), 10/10 lệnh 4G/5G + `device.test` + restart/reconnect + runbook |
+| 24/11/2026 — D5 & Bo thật `0.2.0` | [Kiểm thử D5 và nạp app-only `0.2.0`](mqtt-d5-hardware-2026-11-24.md) | Auth/CSRF/ownership, nạp app-only bảo toàn vùng `0x00000–0x1FFFF`, 2/2 LCD thật + `device.test` |
+| 23/11/2026 — D4.2 | [Sự kiện `device.test` và ACK sau commit DB](mqtt-d4-2-2026-11-23.md) | Kiểm thử tích hợp local (47/47 ca) và wire contract `events`/`event-acks` |
+| 23/11/2026 — D4.1 | [Backend MQTT adapter và outbox](mqtt-d4-1-2026-11-23.md) | Kiểm thử local broker TLS giả lập + simulator D2.2 + MariaDB tạm |
+| 20/11/2026 — D3.2 | [Firmware MQTT/TLS trên ESP32-S3](mqtt-d3-2-2026-11-20.md) | Nạp app-only an toàn, UART, EMQX TLS, 20/20 `flushed` qua MQTTX |
+| 19/11/2026 — D2.2 | [Simulator và ACL EMQX](mqtt-d2-2-2026-11-19.md) ([transcript](mqtt-d2-2-transcript-2026-11-19.md)) | 31/31 logic local, 10/10 vòng EMQX TLS + kiểm thử chặn sai ACL |
+| 19/11/2026 — D1.1 | [Thử nghiệm EMQX Serverless bằng MQTTX](mqttx-d1-1-2026-11-19.md) | Pub/sub hai chiều qua TLS 8883 |
 
-Đọc cột giới hạn trong từng báo cáo: simulator, build/host test, ACK của kit thật và xác nhận LCD vật lý không thay thế lẫn nhau. Cách chạy hiện hành ở [README server](../../tools/kit-console/README.md) và [README firmware](../../firmware/kit-console/README.md); lệnh PostgreSQL/SQLite trong báo cáo lịch sử chỉ áp dụng cho mốc mã tương ứng.
-
-[Quy tắc chọn file vào Git](../README.md#chọn-nội-dung-đưa-vào-git).
+Đọc mục giới hạn trong từng báo cáo: host test, simulator, ACK `flushed` và quan sát LCD vật lý là các mức bằng chứng khác nhau.
