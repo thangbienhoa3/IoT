@@ -48,3 +48,16 @@ Ngày 10/11/2026 đã build mới bằng `bash scripts/face-smoke.sh build`: PAS
 SHA-256 firmware mới: `36f1cfdd001ef1f825238e1e9d409fc0ac8ff314c8b9163abdd2dd59fdd14848`. Artifact mới khác artifact gốc do build lại tại project/đường dẫn mới; các model đã đối chiếu hash không thay đổi. Chưa chạy runtime hoặc nạp bo trong lần chuyển này.
 
 ESP-IDF Component Manager cần đọc thông tin tiến trình; sandbox mặc định trên máy đã chặn bước này. Lần build lại với quyền chạy phù hợp đã thành công, không cần sửa SDK hoặc bỏ qua kiểm tra.
+
+## Cắt kernel ESP-DL & Nghiệm thu runtime B1 trên bo ESP32-S3 thật — 30/11/2026
+
+- Đã thêm danh sách op/kernel trích xuất từ 3 model ghim tại `firmware/face-smoke/main/face_models.compile_req.yml` (`kernel_abi: 1`, `6` op: `Add`, `Concat`, `Conv`, `LUT`, `PRelu`, `RequantizeLinear`; `10` kernel `tie728` cho `esp32s3`) và đăng ký qua `esp_dl_compile_add_yml()` trong `firmware/face-smoke/main/CMakeLists.txt`.
+- Kích thước `face_model_smoke.bin` giảm từ `3.321.584 B` (`3,17 MiB`) xuống **`2.493.072 B`** (`2,38 MiB`, giảm **`828.512 B` / `-24,94%`**); `.iram1` của `libesp-dl.a` giảm từ `10.900 B` xuống `2.156 B` (`-80,2%`). `scripts/verify-face-smoke.py` đạt **`build_smoke: PASS`**, giữ nguyên 100% SHA-256 hai gói model `human_face_detect` và `human_face_feat`.
+- **Chạy thực tế trên bo ESP32-S3 thật (`rev0.2`, PSRAM 8 MiB Octal 80 MHz, CPU 240 MHz)** sau khi chuyển ô boot về `ota_0` bằng OTA `0.2.2` và nạp riêng `ota_0 (0x20000)` qua `scripts/flash-kit-app-only.sh` (bảo toàn 100% SHA-256 vùng `0x00000–0x1FFFF`: `ddf53bc6...`):
+  - Trạng thái: **`SMOKE_PASS`** ngay lần chạy đầu, không thiếu op/kernel nào; vector 512 chiều hữu hạn và chuẩn hóa (`0.9 < norm² < 1.1`), 5 lượt làm nóng + 20 lượt đo.
+  - **Detector (`MSR/MNP`)**: `p50 = 40,231 ms`, `p95 = 40,242 ms`.
+  - **Recognizer (`MFN_S8_V1`)**: `p50 = 250,731 ms`, `p95 = 250,734 ms`.
+  - **Toàn pipeline (detect + extract 512D)**: **`p50 = 290,963 ms`, `p95 = 290,966 ms`** (~`3,4` lượt/giây).
+  - **Bộ nhớ đo sau 20 lượt**: `free_internal = 283.811 B` (~`277 KiB`), `min_internal = 235.747 B` (~`230 KiB`), `free_psram = 4.478.512 B` (~`4,27 MiB`).
+  - Log UART đầy đủ lưu ngoài Git tại `.local/face-smoke-session/b1-uart-trimmed.log` (`umask 077`). Sau đo đã nạp trả lại `kit-console 0.2.2` vào `ota_0 (0x20000)` qua `scripts/flash-kit-app-only.sh --require-mqtt`.
+- **Giới hạn**: Phép thử B1 chạy trên 1 ảnh mẫu cố định (`bill1.jpg`), chưa khởi tạo camera OV3660, LCD, Wi-Fi/MQTT/TLS đồng thời và chưa đo độ chính xác so khớp người thật (thuộc B2–B5).

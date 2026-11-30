@@ -1,0 +1,23 @@
+# Danh sach op/kernel ESP-DL trich xuat tu 3 model ghim cho ESP32-S3 (pie_v1):
+# - human_face_detect_msr_s8_v1.espdl (41 nodes)
+# - human_face_detect_mnp_s8_v1.espdl (23 nodes)
+# - human_face_feat_mfn_s8_v1.espdl   (103 nodes)
+kernel_abi: 1
+ops:
+  - Add
+  - Concat
+  - Conv
+  - LUT
+  - PRelu
+  - RequantizeLinear
+kernels:
+  - dl_tie728_s8_conv2d_11cn
+  - dl_tie728_s8_depthwise_conv2d_33c1
+  - dl_tie728_s8_depthwise_conv2d_33c1_relu
+  - dl_tie728_s8_depthwise_conv2d_hwc1
+  - dl_tie728_s8_depthwise_conv2d_hwc1_relu
+  - dl_tie728_s8_unaligned_conv2d_11cn
+  - dl_tie728_s8_unaligned_conv2d_33cn
+  - dl_tie728_s8_unaligned_conv2d_hwcn
+  - dl_tie728_s8_unaligned_depthwise_conv2d_33c1
+  - dl_tie728_s8_unaligned_depthwise_conv2d_hwc1
