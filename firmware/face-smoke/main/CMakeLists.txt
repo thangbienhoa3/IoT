@@ -9,3 +9,14 @@ idf_component_register(
     REQUIRES human_face_recognition esp_timer esp_psram esp_system
     EMBED_FILES "${SAMPLE_IMAGE}"
 )
+
+idf_build_get_property(_build_components BUILD_COMPONENTS)
+if("espressif__esp-dl" IN_LIST _build_components)
+    idf_component_get_property(_espdl_dir espressif__esp-dl COMPONENT_DIR)
+elseif("esp-dl" IN_LIST _build_components)
+    idf_component_get_property(_espdl_dir esp-dl COMPONENT_DIR)
+endif()
+if(_espdl_dir)
+    include("${_espdl_dir}/cmake/compile_register.cmake")
+    esp_dl_compile_add_yml("${CMAKE_CURRENT_LIST_DIR}/face_models.compile_req.yml")
+endif()
