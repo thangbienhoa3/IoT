@@ -1,0 +1,43 @@
+---
+name: esp32-s3-camera-ai
+description: >-
+  Quy trình build, cắt kernel ESP-DL, kiểm tra otadata/nạp ota_0 an toàn, thu log UART
+  và cấu hình Camera OV3660 cho bo ESP32-S3-CAM trong dự án IoT. Dùng khi làm việc với
+  firmware/face-smoke, tích hợp AI/camera (B0–B5), đo benchmark hoặc nạp/đọc UART trên ESP32-S3.
+---
+
+# Quy trình phần cứng ESP32-S3-CAM, ESP-DL và OV3660
+
+Luôn tuân thủ quy tắc an toàn flash trong `AGENTS.md` (chỉ nạp vào `0x20000` qua `scripts/flash-kit-app-only.sh`, tuyệt đối không ghi vùng `0x00000–0x1FFFF` hoặc `0x410000`).
+
+## 1. Kiểm tra trước khi nạp vào `ota_0 (0x20000)`
+
+1. **Kiểm tra ô boot đang hoạt động (chỉ-đọc `otadata` tại `0xD000`)**:
+   - Đọc `0xD000` (8 KiB) bằng `esptool read_flash` vào `.local/` (`umask 077`), so sánh `seq` của `otadata[0]` (`ota_0`) và `otadata[1]` (`ota_1`), rồi xóa file tạm.
+   - Nếu `ota_1` đang active (ví dụ sau một lượt OTA qua Wi-Fi), **không** ghi đè `otadata` hay `ota_1`. Chuyển ô boot về `ota_0` bằng 1 lượt OTA hợp lệ trước, sau đó mới nạp thử nghiệm vào `0x20000`.
+2. **Đảm bảo flash mode DIO**:
+   - `scripts/flash-kit-app-only.sh` nạp với `--flash_mode dio` rồi chạy `verify_flash`. Ảnh app nạp vào `0x20000` phải được build với `CONFIG_ESPTOOLPY_FLASHMODE_DIO=y` (ví dụ `bash scripts/face-smoke.sh build-b2`) hoặc chuyển qua `esptool elf2image --flash_mode dio`.
+3. **Cổng USB-UART & vào bootloader**:
+   - LCD SPI dùng `GPIO19/20` (trùng Native USB). Khi firmware LCD đang chạy mà `esptool` báo `No serial data received`, chuyển sang cổng UART0 hoặc giữ `BOOT` + bấm nhả `RST` rồi thả `BOOT`.
+4. **Thu log UART từ byte đầu**:
+   - Dùng `python` trong môi trường `scripts/idf-env.sh` (`pyserial`, `115200` baud, `dtr=False`, pulse `rts=True` 100 ms rồi `rts=False`), lưu log dưới `.local/` với `umask 077` và không in credential/NVS.
+5. **Khôi phục sau phiên đo**:
+   - Sau khi đo harness xong, nạp trả lại bản `kit-console` hợp lệ vào `0x20000` qua `scripts/flash-kit-app-only.sh --confirm-app-only --require-mqtt`.
+
+## 2. Cắt operator/kernel ESP-DL (giữ vừa ô OTA `3,94 MiB`)
+
+- Đăng ký `face_models.compile_req.yml` qua `esp_dl_compile_add_yml()` trong `CMakeLists.txt` để tắt `DL_COMPILE_ALL`.
+- Ngoài các op trích xuất từ 3 model ghim (`Add`, `Concat`, `Conv`, `PRelu`) và 10 kernel `tie728` (`esp32s3` / `pie_v1`), **bắt buộc giữ 2 op lõi runtime** `LUT` và `RequantizeLinear` (được gọi bởi `dl_module_creator.cpp` và `dl_tensor_base.cpp`).
+- Luôn kiểm tra bằng `scripts/verify-face-smoke.py` và chạy `SMOKE_PASS` thật trên bo khi thay đổi danh sách op/kernel.
+
+## 3. Hợp đồng phần cứng Camera OV3660 (đã nghiệm thu B2)
+
+- **Pinout đã xác minh** (`datasheet/esp32-s3-cam-pinout.png`, `bread-compact-wifi-s3cam`):
+  `D0..D7 = 11, 9, 8, 10, 12, 18, 17, 16`; `XCLK = 15 (20 MHz)`, `PCLK = 13`, `VSYNC = 6`, `HREF = 7`, `SIOC = 5`, `SIOD = 4`, `PWDN = -1`, `RESET = -1`.
+  Giữ `static_assert` đảm bảo không trùng 9 chân LCD/loa (`38, 20, 19, 47, 21, 45, 39, 40, 41`).
+- **Định dạng & hướng ảnh chuẩn**:
+  - `PID = 0x3660` (I2C `0x3c`), `FRAMESIZE_QVGA (320×240)`, `PIXFORMAT_RGB565`, `fb_count = 2` trong PSRAM, `CAMERA_GRAB_LATEST`.
+  - Truyền thẳng sang ESP-DL bằng **`DL_IMAGE_PIX_TYPE_RGB565BE`**, **`vflip = 0`**, **`hmirror = 0`**, góc gốc **`0°`** (không cần xoay phần mềm).
+- **Quản lý bộ nhớ & kiểm tra rò rỉ**:
+  - Luôn bọc `esp_camera_fb_get()` trong lớp RAII (`cam::Frame`) gọi `esp_camera_fb_return()` khi rời scope.
+  - `HumanFaceFeat` (`MFN_S8_V1`) **lazy-load** (~20 KiB RAM nội + ~924 KiB PSRAM) ở lần gọi `feature.run()` đầu tiên → chỉ đặt mốc đo rò bộ nhớ (steady-state) **sau khi lần trích xuất đầu tiên hoàn tất**.

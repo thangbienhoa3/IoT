@@ -1,0 +1,23 @@
+menu "Face Smoke / Camera B2"
+
+config FACE_SMOKE_CAMERA_B2
+    bool "Enable B2 live OV3660 camera + face detection harness"
+    default n
+    help
+      When disabled (default), runs B1 static sample image smoke test.
+      When enabled, initializes OV3660 camera using bread-compact-wifi-s3cam
+      pinout, verifies sensor ID, framebuffer lifecycle, live face detection
+      (0 / 1 / multiple faces), and heap/PSRAM stability.
+
+config FACE_SMOKE_CAMERA_VFLIP
+    bool "Start OV3660 camera with vertical flip enabled"
+    depends on FACE_SMOKE_CAMERA_B2
+    default n
+
+config FACE_SMOKE_CAMERA_FRAMES
+    int "Number of live frames to capture in B2 session"
+    depends on FACE_SMOKE_CAMERA_B2
+    range 10 600
+    default 80
+
+endmenu

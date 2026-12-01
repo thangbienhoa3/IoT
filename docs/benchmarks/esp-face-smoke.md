@@ -61,3 +61,14 @@ ESP-IDF Component Manager cần đọc thông tin tiến trình; sandbox mặc �
   - **Bộ nhớ đo sau 20 lượt**: `free_internal = 283.811 B` (~`277 KiB`), `min_internal = 235.747 B` (~`230 KiB`), `free_psram = 4.478.512 B` (~`4,27 MiB`).
   - Log UART đầy đủ lưu ngoài Git tại `.local/face-smoke-session/b1-uart-trimmed.log` (`umask 077`). Sau đo đã nạp trả lại `kit-console 0.2.2` vào `ota_0 (0x20000)` qua `scripts/flash-kit-app-only.sh --require-mqtt`.
 - **Giới hạn**: Phép thử B1 chạy trên 1 ảnh mẫu cố định (`bill1.jpg`), chưa khởi tạo camera OV3660, LCD, Wi-Fi/MQTT/TLS đồng thời và chưa đo độ chính xác so khớp người thật (thuộc B2–B5).
+
+## Nghiệm thu Camera OV3660 + Phát hiện mặt trực tiếp (B2) — 01/12/2026
+
+- Đã thêm module `firmware/face-smoke/main/camera_ov3660.hpp/.cpp` (pinout đúng [esp32-s3-cam-pinout.png](../../datasheet/esp32-s3-cam-pinout.png) và source vendor `bread-compact-wifi-s3cam`: `D0..D7=11,9,8,10,12,18,17,16`, `XCLK=15`, `PCLK=13`, `VSYNC=6`, `HREF=7`, `SIOC=5`, `SIOD=4`, có `static_assert` đảm bảo không trùng 9 chân LCD/loa), lớp bọc RAII `cam::Frame` tự gọi `esp_camera_fb_return()` và chế độ `bash scripts/face-smoke.sh build-b2` (`espressif/esp32-camera 2.1.4`, QVGA `320×240` `RGB565`, `fb_count=2` trong PSRAM, `CAMERA_GRAB_LATEST`).
+- **Kết quả đo thực tế trên bo ESP32-S3 thật** (nạp app-only `ota_0 0x20000` qua `scripts/flash-kit-app-only.sh`, bảo toàn 100% SHA-256 vùng `0x00000–0x1FFFF`: `3b99cecf...`, log lưu ngoài Git tại `.local/face-smoke-session/b2-camera-uart-4rot.log`):
+  - **Cảm biến thật**: `PID = 0x3660` (**OV3660**, I2C `0x3c`, `XCLK = 20 MHz`, `PCLK = 10 MHz`).
+  - **Định dạng & hướng ảnh chuẩn**: **`DL_IMAGE_PIX_TYPE_RGB565BE`**, **`vflip = 0`**, **`hmirror = 0`**, góc gốc **`0°`** (`rot0 = 13/13`, `rot90 = 0`, `rot180 = 0`, `rot270 = 0`; không cần xoay phần mềm).
+  - **Độ ổn định khung hình & suy luận**: `45/45` frame đạt (`fail = 0`), **0 mặt** (`f0 = 32`), **1 mặt thật** (`f1 = 13`, `score = 0.97–1.00`), trích xuất **3/3 vector 512D** (`MFN_S8_V1`, `norm2 = 1.000`, `feat = 251,3–251,5 ms` sau lần lazy-load đầu `338,6 ms`), `det_p50 = 35,40 ms`, `det_p95 = 41,98 ms`.
+  - **Bộ nhớ & chống rò (steady-state)**: **`CAM_B2_PASS`**, `free_internal = 241.687 B` (`~236 KiB`), **`min_internal = 193.207 B`** (`~188,7 KiB`), `largest_dma = 131.072 B` (`128 KiB`), `free_psram = 4.297.460 B` (`~4,10 MiB`), **`delta_int = +64 B`**, **`delta_psram = 0 B`** (không rò bộ nhớ).
+  - Sau đo đã nạp trả `kit-console 0.2.2` về `ota_0 (0x20000)` qua `scripts/flash-kit-app-only.sh --require-mqtt`.
+- **Giới hạn còn lại**: Chưa ghi nhận khung có `>= 2` khuôn mặt cùng lúc (`fmulti = 0`) trong lượt quét thực tế, chưa chạy đồng thời LCD + Wi-Fi/MQTT/TLS + Camera và chưa đo đăng ký/so khớp danh tính (thuộc B3–B5).
