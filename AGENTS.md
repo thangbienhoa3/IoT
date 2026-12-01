@@ -17,7 +17,10 @@
 
 Khi làm phần Wi-Fi, portal cấu hình, kết nối server riêng hoặc web quản lý kit, đọc [kế hoạch kết nối server riêng](docs/plans/ke-hoach-ket-noi-server-rieng.md) trước. Đối chiếu tiến độ cuối tài liệu, trạng thái repository và bằng chứng kiểm thử trước khi tiếp tục; phân biệt phần mềm đã build/test với phần cứng chưa kiểm chứng. Sau mỗi phiên triển khai, cập nhật tiến độ, quyết định mới và bước tiếp theo trong tài liệu này. Giữ nguyên pinout màn hình và loa đã ghi trong kế hoạch.
 
-Các skill của dự án được đặt tại `.agents/skills/`: `code-review`, `debug`, `testing` và `git-workflow`. Khi tạo hoặc đặt tên nhánh, chuẩn bị commit hoặc pull request theo yêu cầu, đọc [git-workflow](.agents/skills/git-workflow/SKILL.md). Codex có thể phát hiện và chọn skill phù hợp với công việc.
+Các skill của dự án được đặt tại `.agents/skills/`: `code-review`, `debug`, `testing`, `git-workflow` và `esp32-s3-camera-ai`. Khi tạo hoặc đặt tên nhánh, chuẩn bị commit hoặc pull request theo yêu cầu, đọc [git-workflow](.agents/skills/git-workflow/SKILL.md). Khi làm việc với firmware AI/camera ESP32-S3 (`face-smoke`, cắt kernel ESP-DL, camera OV3660, kiểm tra `otadata`/nạp `ota_0`/đọc UART), đọc [esp32-s3-camera-ai](.agents/skills/esp32-s3-camera-ai/SKILL.md). Codex có thể phát hiện và chọn skill phù hợp với công việc.
+
+- Khi khởi động/dừng/kiểm tra `https://iot.vuquangthang.xyz` trên máy local, dùng `scripts/kit-console-tunnel.sh [start|stop [--all]|restart|status|logs]` thay vì chạy tay rời rạc 3 lệnh (không dùng `nohup tsx` trong subshell vì dễ gây 502 khi đóng shell).
+- Với `tools/kit-console/web/`: không tải font/CDN bên ngoài (phải hoạt động trong LAN không có WAN), dùng đuôi `.js` cho import tương đối (`moduleResolution: nodenext`) và kiểm tra `npm run build --prefix tools/kit-console`.
 
 ## An toàn Git và dữ liệu
 
