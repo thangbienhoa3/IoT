@@ -53,6 +53,7 @@ Các skill của dự án được đặt tại `.agents/skills/`: `code-review`
 
 - **Cấm tuyệt đối** chạy `idf.py flash`, `idf.py erase-flash`, `esptool erase_flash`, `esptool erase_region`, `espefuse.py`, hoặc `esptool write_flash` vào bất kỳ địa chỉ nào ngoài `0x20000` (`ota_0`). Không bao giờ ghi đè bootloader, bảng phân vùng, NVS, `otadata` hoặc `phy_init` (`0x00000–0x1FFFF`).
 - Khi người dùng cho phép nạp firmware lên ESP32-S3 thật, **chỉ được dùng** script bảo vệ `bash scripts/flash-kit-app-only.sh --port "$KIT_SERIAL_PORT" --image <file.bin> --confirm-app-only --require-mqtt`. Script này tự kiểm tra ảnh ESP32-S3, sao lưu vùng `0x00000–0x1FFFF` ngoài Git, chỉ nạp `0x20000`, chạy `verify_flash` và xác minh SHA-256 vùng bảo vệ trùng khớp 100% trước/sau nạp.
+- Riêng harness B3 không có MQTT, khi được phép nạp để nghiệm thu vẫn dùng script trên với `--confirm-app-only` và bỏ `--require-mqtt`. Khi khôi phục Kit Console, bắt buộc dùng `--require-mqtt`.
 - Trong phiên kiểm thử phần cứng, không tự ý sửa `firmware/kit-console/partitions.csv`, `firmware/kit-console/main/board.hpp`, pinout màn hình/loa hay mã nguồn firmware nếu người dùng chỉ yêu cầu nạp và đo kiểm.
 - Không đọc hoặc in nội dung phân vùng NVS hay credential Wi-Fi/MQTT ra terminal, báo cáo hoặc Git; mọi bản sao lưu/log UART phải lưu dưới `.local/` với quyền `umask 077`.
 

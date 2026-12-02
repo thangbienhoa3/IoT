@@ -16,7 +16,8 @@ def require(condition, message):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=("b2",))
+    modes = {"b2": "CONFIG_FACE_SMOKE_CAMERA_B2=y", "b3": "CONFIG_FACE_SMOKE_B3=y"}
+    parser.add_argument("--profile", choices=tuple(modes))
     profile = parser.parse_args().profile
     registry = FirmwareRegistry()
     build, description, binary = build_artifact(registry, "face_recognition", profile)
@@ -31,6 +32,7 @@ def main():
     for entry in manifest["models"]:
         model = (source / entry["path"]).read_bytes()
         require(hashlib.sha256(model).hexdigest() == entry["sha256"], "Model khac SHA-256 da ghi nhan")
+    checks.append({"check": "source_model_sha256", "status": "PASS"})
     for name, expected in (("human_face_feat", 1), ("human_face_detect", 2)):
         packed = (build / "espdl_models" / (name + ".espdl")).read_bytes()
         require(packed[:4] == b"PDL3", "Sai dinh dang model")
@@ -46,20 +48,24 @@ def main():
         checks.append({"check": name + "_integrity_and_embedded", "status": "PASS"})
     limit = int(registry.sdk["ota_app_max_bytes"], 16)
     require(0 < len(firmware) <= limit, "App rỗng hoặc vượt dung lượng ota_0")
-    config = (local / ("sdkconfig-b2" if profile else "sdkconfig")).read_text()
+    config = (local / (f"sdkconfig-{profile}" if profile else "sdkconfig")).read_text().splitlines()
     if profile:
-        for option in ("CONFIG_FACE_SMOKE_CAMERA_B2=y", "CONFIG_ESPTOOLPY_FLASHMODE_DIO=y"):
-            require(option in config.splitlines(), "Cấu hình B2 không khớp: " + option)
+        for option in (modes[profile], "CONFIG_ESPTOOLPY_FLASHMODE_DIO=y"):
+            require(option in config, f"Cấu hình {profile} không khớp: {option}")
+    if profile == "b3":
+        require("CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200" in config, "B3 cần UART0 115200")
     for option in (f'CONFIG_IDF_TARGET="{registry.sdk["target"]}"', 'CONFIG_ESPTOOLPY_FLASHSIZE="16MB"',
                    "CONFIG_SPIRAM_MODE_OCT=y", "CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=240",
                    "CONFIG_ESP_CONSOLE_UART_DEFAULT=y"):
-        require(option in config.splitlines(), "Cau hinh khong khop: " + option)
+        require(option in config, "Cau hinh khong khop: " + option)
     python = idf_python(registry)
     result = subprocess.run([str(python), "-m", "esptool", "--chip", registry.sdk["target"], "image_info",
                              "--version", "2", str(binary)], capture_output=True, text=True, check=True)
     require("Checksum:" in result.stdout and "Validation hash:" in result.stdout
             and result.stdout.count("(valid)") >= 2
             and "Chip ID: 9 (ESP32-S3)" in result.stdout, "Image header/checksum khong hop le")
+    require("Flash mode: DIO" in result.stdout.splitlines(), "Image header không dùng flash mode DIO")
+    checks.append({"check": "esp32s3_dio_image_header_and_checksum", "status": "PASS"})
     label = profile or "current"
     (local / f"image-info-{label}.txt").write_text(result.stdout)
     report = {"build_smoke": "PASS", "build_context": build_context(registry, build, description), "esp_dl_commit": source_revision, "app_bytes": len(firmware),

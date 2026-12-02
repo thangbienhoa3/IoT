@@ -139,7 +139,9 @@ Auth quản trị gồm băm password, session có hạn/đăng xuất, cookie H
 
 Kit Console có app slot `0x3f0000`, face-smoke có app 8 MiB và offset khác. Phải build/đo firmware tích hợp model + TLS + camera trước quyết định layout. Assets không được coi là vùng trống; đổi partition cần phương án backup/migration/khôi phục riêng.
 
-**B3.1 (host)** đã có [FaceService C++17](../../firmware/kit-console/core/face_service.hpp) dùng chung. Core lọc khung mặt, chuẩn hóa embedding 512 chiều, quản lý ID mẫu tăng dần, tính khoảng cách điểm giữa hai người và kiểm tra toàn bộ snapshot trước khi thay kho mẫu trong RAM. Chạy `bash firmware/kit-console/test/run-host.sh` để kiểm thử các hành vi này với UBSan và chế độ tắt ngoại lệ. B3.2 sẽ nối adapter detector và MFN_S8_V1 của harness vào core rồi đo lại bộ nhớ và kiểm thử đăng ký, so khớp trên ESP32-S3.
+**B3.1 (host)** đã có [FaceService C++17](../../firmware/kit-console/core/face_service.hpp) dùng chung. Core lọc khung mặt, chuẩn hóa embedding 512 chiều, quản lý ID mẫu tăng dần, tính khoảng cách điểm giữa hai người và kiểm tra toàn bộ snapshot trước khi thay kho mẫu trong RAM. Chạy `bash firmware/kit-console/test/run-host.sh` để kiểm thử các hành vi này với UBSan và chế độ tắt ngoại lệ.
+
+**B3.2 (harness)** dùng profile `b3` để nối OV3660, MSR/MNP và MFN_S8_V1 vào FaceService. UART0 hỗ trợ đăng ký, so khớp, xóa mẫu và đo bộ nhớ theo lô. Sáu ca kiểm thử trên ESP32-S3 đang chờ nghiệm thu. Xem [hướng dẫn B3.2](../../firmware/face-ai/README.md#b32--faceservice-qua-uart0).
 
 Giữ LCD BL38/MOSI20/CLK19/DC47/RST21/CS45; loa DOUT39/BCLK40/LRCK41. Camera tham khảo D0..D7=11,9,8,10,12,18,17,16; XCLK15/PCLK13/VSYNC6/HREF7/SIOC5/SIOD4, phải đối chiếu board thật. Không dùng GPIO19/20 cho native USB.
 

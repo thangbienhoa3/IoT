@@ -4,9 +4,10 @@ if(NOT EXISTS "${SAMPLE_IMAGE}")
     message(FATAL_ERROR "Thieu anh mau Espressif trong .local; xem firmware/face-ai/README.md")
 endif()
 idf_component_register(
-    SRCS "app_main.cpp" "camera_ov3660.cpp"
-    INCLUDE_DIRS "."
-    REQUIRES human_face_recognition esp32-camera esp_driver_gpio esp_timer esp_psram esp_system
+    SRCS "app_main.cpp" "camera_ov3660.cpp" "face_b3_harness.cpp"
+         "../../kit-console/core/face_service.cpp"
+    INCLUDE_DIRS "." "../../kit-console/core"
+    REQUIRES human_face_recognition esp32-camera esp_driver_gpio esp_driver_uart esp_timer esp_psram esp_system
     EMBED_FILES "${SAMPLE_IMAGE}"
 )
 

@@ -59,6 +59,21 @@ class FirmwareRegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Logical ID không tồn tại"):
             self.registry.firmware_path("unknown")
 
+    def test_cli_forwards_face_profiles_to_verifier(self):
+        output = self.root / "scripts"
+        output.mkdir()
+        for name in ("firmware.py", "firmware_registry.py"):
+            shutil.copyfile(ROOT / "scripts" / name, output / name)
+        (output / "verify-face-ai.py").write_text("import sys\nprint(*sys.argv[1:])\n")
+        for profile in ("b2", "b3"):
+            with self.subTest(profile=profile):
+                result = subprocess.run(
+                    [sys.executable, str(output / "firmware.py"), "verify", self.logical_id,
+                     "--profile", profile],
+                    cwd=self.build_dir, check=True, text=True, capture_output=True,
+                )
+                self.assertEqual(result.stdout.strip(), f"--profile {profile}")
+
     def test_duplicate_logical_id(self):
         self.config.write_text('{"sdk": {}, "firmwares": {"face_recognition": {}, "face_recognition": {}}}')
         with self.assertRaisesRegex(ValueError, "Khóa JSON trùng: face_recognition"):

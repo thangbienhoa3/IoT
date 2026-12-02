@@ -74,7 +74,7 @@ def main():
         if command == "path":
             subparser.add_argument("--output", action="store_true")
         if command in ("build", "verify"):
-            subparser.add_argument("--profile", choices=("b2",))
+            subparser.add_argument("--profile", choices=("b2", "b3"))
     commands.add_parser("sdk-env", help="Xuất thiết lập cho idf-env.sh")
     args = parser.parse_args()
     registry = FirmwareRegistry()
@@ -93,7 +93,7 @@ def main():
                          ensure_ascii=False, indent=2))
     else:
         if args.profile and logical_id != "face_recognition":
-            parser.error("--profile b2 chỉ áp dụng cho face_recognition")
+            parser.error("--profile chỉ áp dụng cho face_recognition")
         if args.command == "build":
             build(registry, logical_id, args.profile)
         else:
