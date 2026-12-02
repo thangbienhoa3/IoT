@@ -2,10 +2,11 @@
 """Collect existing test results, never fabricate an unexecuted test result."""
 import hashlib
 import json
-from pathlib import Path
+from firmware_registry import FirmwareRegistry, ROOT
 
-root = Path(__file__).resolve().parents[1]
-local = root / '.local/kit-console'
+root = ROOT
+registry = FirmwareRegistry(root)
+local = registry.output_path('kit_console')
 backend = (local / 'backend-test.log').read_text()
 assert '# fail 0' in backend and '# tests 15' in backend
 cases = [json.loads(line[2:]) for line in backend.splitlines() if line.startswith('# {"case":')]
@@ -16,8 +17,8 @@ audit = json.loads((local / 'npm-audit.json').read_text())['metadata']['vulnerab
 assert audit['total'] == 0
 verification = json.loads((local / 'verification.json').read_text())
 paths = []
-for directory in ('firmware/kit-console', 'tools/kit-console'):
-    for path in (root / directory).rglob('*'):
+for directory in (registry.firmware_path('kit_console'), root / 'tools/kit-console'):
+    for path in directory.rglob('*'):
         if path.is_file() and not any(p in ('node_modules', 'managed_components', 'dist') for p in path.parts):
             paths.append(path)
 for path in (root / 'scripts').glob('*kit*'):

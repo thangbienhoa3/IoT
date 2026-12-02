@@ -3,10 +3,12 @@ name: esp32-s3-camera-ai
 description: >-
   Quy trình build, cắt kernel ESP-DL, kiểm tra otadata/nạp ota_0 an toàn, thu log UART
   và cấu hình Camera OV3660 cho bo ESP32-S3-CAM trong dự án IoT. Dùng khi làm việc với
-  firmware/face-smoke, tích hợp AI/camera (B0–B5), đo benchmark hoặc nạp/đọc UART trên ESP32-S3.
+  firmware Face AI (face_recognition), tích hợp AI/camera (B0–B5), đo benchmark hoặc nạp/đọc UART trên ESP32-S3.
 ---
 
 # Quy trình phần cứng ESP32-S3-CAM, ESP-DL và OV3660
+
+Dùng Logical ID `face_recognition` trong `config/firmware.json`. Tra thư mục bằng `python3 scripts/firmware.py path face_recognition` và lấy tên app từ `app_bin` trong `project_description.json`. Cấm gắn cứng đường dẫn firmware hoặc tên app `.bin` trong script. Offset nạp do script bảo vệ cố định.
 
 Luôn tuân thủ quy tắc an toàn flash trong `AGENTS.md` (chỉ nạp vào `0x20000` qua `scripts/flash-kit-app-only.sh`, tuyệt đối không ghi vùng `0x00000–0x1FFFF` hoặc `0x410000`).
 
@@ -16,7 +18,7 @@ Luôn tuân thủ quy tắc an toàn flash trong `AGENTS.md` (chỉ nạp vào `
    - Đọc `0xD000` (8 KiB) bằng `esptool read_flash` vào `.local/` (`umask 077`), so sánh `seq` của `otadata[0]` (`ota_0`) và `otadata[1]` (`ota_1`), rồi xóa file tạm.
    - Nếu `ota_1` đang active (ví dụ sau một lượt OTA qua Wi-Fi), **không** ghi đè `otadata` hay `ota_1`. Chuyển ô boot về `ota_0` bằng 1 lượt OTA hợp lệ trước, sau đó mới nạp thử nghiệm vào `0x20000`.
 2. **Đảm bảo flash mode DIO**:
-   - `scripts/flash-kit-app-only.sh` nạp với `--flash_mode dio` rồi chạy `verify_flash`. Ảnh app nạp vào `0x20000` phải được build với `CONFIG_ESPTOOLPY_FLASHMODE_DIO=y` (ví dụ `bash scripts/face-smoke.sh build-b2`) hoặc chuyển qua `esptool elf2image --flash_mode dio`.
+   - `scripts/flash-kit-app-only.sh` nạp với `--flash_mode dio` rồi chạy `verify_flash`. Ảnh app nạp vào `0x20000` phải được build với `CONFIG_ESPTOOLPY_FLASHMODE_DIO=y` (ví dụ `python3 scripts/firmware.py build face_recognition --profile b2`) hoặc chuyển qua `esptool elf2image --flash_mode dio`.
 3. **Cổng USB-UART & vào bootloader**:
    - LCD SPI dùng `GPIO19/20` (trùng Native USB). Khi firmware LCD đang chạy mà `esptool` báo `No serial data received`, chuyển sang cổng UART0 hoặc giữ `BOOT` + bấm nhả `RST` rồi thả `BOOT`.
 4. **Thu log UART từ byte đầu**:
@@ -28,7 +30,7 @@ Luôn tuân thủ quy tắc an toàn flash trong `AGENTS.md` (chỉ nạp vào `
 
 - Đăng ký `face_models.compile_req.yml` qua `esp_dl_compile_add_yml()` trong `CMakeLists.txt` để tắt `DL_COMPILE_ALL`.
 - Ngoài các op trích xuất từ 3 model ghim (`Add`, `Concat`, `Conv`, `PRelu`) và 10 kernel `tie728` (`esp32s3` / `pie_v1`), **bắt buộc giữ 2 op lõi runtime** `LUT` và `RequantizeLinear` (được gọi bởi `dl_module_creator.cpp` và `dl_tensor_base.cpp`).
-- Luôn kiểm tra bằng `scripts/verify-face-smoke.py` và chạy `SMOKE_PASS` thật trên bo khi thay đổi danh sách op/kernel.
+- Luôn kiểm tra bằng `python3 scripts/firmware.py verify face_recognition` và chạy `SMOKE_PASS` thật trên bo khi thay đổi danh sách op/kernel.
 
 ## 3. Hợp đồng phần cứng Camera OV3660 (đã nghiệm thu B2)
 

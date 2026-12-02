@@ -1,8 +1,12 @@
+#include "sdkconfig.h"
+
+#if CONFIG_FACE_SMOKE_B3
+#include "face_b3_harness.hpp"
+#else
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <vector>
-#include "sdkconfig.h"
 #include "dl_image_jpeg.hpp"
 #include "human_face_detect.hpp"
 #include "human_face_recognition.hpp"
@@ -247,8 +251,12 @@ static void run_static_smoke_b1() {
 }
 #endif
 
+#endif
+
 extern "C" void app_main(void) {
-#if CONFIG_FACE_SMOKE_CAMERA_B2
+#if CONFIG_FACE_SMOKE_B3
+    start_face_b3_harness();
+#elif CONFIG_FACE_SMOKE_CAMERA_B2
     run_camera_b2();
 #else
     run_static_smoke_b1();

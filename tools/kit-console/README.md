@@ -16,7 +16,11 @@ Script dùng bộ MariaDB tại `/opt/homebrew/opt/mariadb@10.6/bin`, có thể 
 
 Lần đầu tạo database mới, chạy migration MariaDB 1–5 và grants. Lần sau dùng dữ liệu cũ, kiểm tra phiên bản; không tự migration/reset. `database` chỉ chạy MariaDB, `status` kiểm tra server. `start` chạy backend 8080; chỉ mở một backend trên cổng này. Dự án chỉ duy trì MariaDB; công cụ nhập và dữ liệu local SQLite/PostgreSQL cũ đã được gỡ theo xác nhận của người dùng.
 
-Mở `http://localhost:8080` trên laptop. Kit dùng `http://<IPv4-LAN-laptop>:8080`. HTTP/WS LAN chưa mã hóa; trang quản trị dùng tài khoản và cookie phiên. Mất kết nối database cần restart backend sau phục hồi. Một backend giữ named lock theo database, không chạy nhiều replica.
+Mở `http://localhost:8080` trên laptop. Kit dùng `http://<IPv4-LAN-laptop>:8080`. HTTP/WS LAN chưa mã hóa. Trang quản trị dùng tài khoản và cookie phiên.
+
+Backend tự mở lại phiên MariaDB nếu mất kết nối trong lúc chạy. Phiên mới phải lấy lại khóa theo database và xác nhận phiên bản schema trước khi xử lý truy vấn. Khi DB vẫn ngừng hoặc khóa đang do tiến trình khác giữ, API cần DB trả `503 STORAGE_UNAVAILABLE`. Nếu mất phiên giữa thao tác ghi hoặc lúc commit, yêu cầu đó có thể trả lỗi và backend không tự phát lại câu lệnh.
+
+`GET /api/health` không yêu cầu đăng nhập, trả `200 {"ok":true}` khi truy vấn DB thành công hoặc `503 {"ok":false,"error":"STORAGE_UNAVAILABLE"}` khi chưa dùng được DB. Cả hai phản hồi đều có `Cache-Control: no-store`. Lệnh `bash scripts/kit-console-tunnel.sh status` hiển thị riêng kết quả DB của backend và mã HTTP của trang web.
 
 ## Quản lý MariaDB bằng phpMyAdmin local
 

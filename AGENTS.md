@@ -3,7 +3,7 @@
 ## Bối cảnh dự án
 
 - Đây là đồ án kiểm soát cửa bằng ESP32-S3, nhận diện khuôn mặt cục bộ và MQTT. Đọc [README.md](README.md) và tài liệu liên quan trong `docs/` trước khi thay đổi hành vi.
-- Repository có tài liệu, schema/kiểm thử SQL, face-smoke và demo Kit Console. Đọc README và báo cáo tương ứng để biết phần đã triển khai; không coi build/host test là bằng chứng phần cứng đã hoạt động.
+- Repository có tài liệu, schema/kiểm thử SQL, Face AI và demo Kit Console. Đọc README và báo cáo tương ứng để biết phần đã triển khai; không coi build/host test là bằng chứng phần cứng đã hoạt động.
 - Giữ tài liệu và thông báo hướng tới người dùng bằng tiếng Việt, trừ khi yêu cầu cụ thể có quy định khác.
 
 ## Khi thay đổi
@@ -17,10 +17,15 @@
 
 Khi làm phần Wi-Fi, portal cấu hình, kết nối server riêng hoặc web quản lý kit, đọc [kế hoạch kết nối server riêng](docs/plans/ke-hoach-ket-noi-server-rieng.md) trước. Đối chiếu tiến độ cuối tài liệu, trạng thái repository và bằng chứng kiểm thử trước khi tiếp tục; phân biệt phần mềm đã build/test với phần cứng chưa kiểm chứng. Sau mỗi phiên triển khai, cập nhật tiến độ, quyết định mới và bước tiếp theo trong tài liệu này. Giữ nguyên pinout màn hình và loa đã ghi trong kế hoạch.
 
-Các skill của dự án được đặt tại `.agents/skills/`: `code-review`, `debug`, `testing`, `git-workflow` và `esp32-s3-camera-ai`. Khi tạo hoặc đặt tên nhánh, chuẩn bị commit hoặc pull request theo yêu cầu, đọc [git-workflow](.agents/skills/git-workflow/SKILL.md). Khi làm việc với firmware AI/camera ESP32-S3 (`face-smoke`, cắt kernel ESP-DL, camera OV3660, kiểm tra `otadata`/nạp `ota_0`/đọc UART), đọc [esp32-s3-camera-ai](.agents/skills/esp32-s3-camera-ai/SKILL.md). Codex có thể phát hiện và chọn skill phù hợp với công việc.
+Các skill của dự án được đặt tại `.agents/skills/`: `code-review`, `debug`, `testing`, `git-workflow` và `esp32-s3-camera-ai`. Khi tạo hoặc đặt tên nhánh, chuẩn bị commit hoặc pull request theo yêu cầu, đọc [git-workflow](.agents/skills/git-workflow/SKILL.md). Khi làm việc với firmware AI/camera ESP32-S3 (`face_recognition`, cắt kernel ESP-DL, camera OV3660, kiểm tra `otadata`/nạp `ota_0`/đọc UART), đọc [esp32-s3-camera-ai](.agents/skills/esp32-s3-camera-ai/SKILL.md). Codex có thể phát hiện và chọn skill phù hợp với công việc.
 
 - Khi khởi động/dừng/kiểm tra `https://iot.vuquangthang.xyz` trên máy local, dùng `scripts/kit-console-tunnel.sh [start|stop [--all]|restart|status|logs]` thay vì chạy tay rời rạc 3 lệnh (không dùng `nohup tsx` trong subshell vì dễ gây 502 khi đóng shell).
 - Với `tools/kit-console/web/`: không tải font/CDN bên ngoài (phải hoạt động trong LAN không có WAN), dùng đuôi `.js` cho import tương đối (`moduleResolution: nodenext`) và kiểm tra `npm run build --prefix tools/kit-console`.
+
+## Cấu hình firmware
+
+- Dùng Logical ID trong [`config/firmware.json`](config/firmware.json) và tra thư mục qua `python3 scripts/firmware.py path <logical_id>`. Script build và kiểm tra dùng registry. Tên app lấy từ `app_bin` trong `project_description.json`. Cấm gắn cứng đường dẫn firmware hoặc tên app `.bin` trong script mới.
+- Địa chỉ nạp do script bảo vệ cố định. Metadata build chỉ dùng để xác định và kiểm tra artifact.
 
 ## An toàn Git và dữ liệu
 
@@ -48,6 +53,7 @@ Các skill của dự án được đặt tại `.agents/skills/`: `code-review`
 
 - **Cấm tuyệt đối** chạy `idf.py flash`, `idf.py erase-flash`, `esptool erase_flash`, `esptool erase_region`, `espefuse.py`, hoặc `esptool write_flash` vào bất kỳ địa chỉ nào ngoài `0x20000` (`ota_0`). Không bao giờ ghi đè bootloader, bảng phân vùng, NVS, `otadata` hoặc `phy_init` (`0x00000–0x1FFFF`).
 - Khi người dùng cho phép nạp firmware lên ESP32-S3 thật, **chỉ được dùng** script bảo vệ `bash scripts/flash-kit-app-only.sh --port "$KIT_SERIAL_PORT" --image <file.bin> --confirm-app-only --require-mqtt`. Script này tự kiểm tra ảnh ESP32-S3, sao lưu vùng `0x00000–0x1FFFF` ngoài Git, chỉ nạp `0x20000`, chạy `verify_flash` và xác minh SHA-256 vùng bảo vệ trùng khớp 100% trước/sau nạp.
+- Riêng harness B3 không có MQTT, khi được phép nạp để nghiệm thu vẫn dùng script trên với `--confirm-app-only` và bỏ `--require-mqtt`. Khi khôi phục Kit Console, bắt buộc dùng `--require-mqtt`.
 - Trong phiên kiểm thử phần cứng, không tự ý sửa `firmware/kit-console/partitions.csv`, `firmware/kit-console/main/board.hpp`, pinout màn hình/loa hay mã nguồn firmware nếu người dùng chỉ yêu cầu nạp và đo kiểm.
 - Không đọc hoặc in nội dung phân vùng NVS hay credential Wi-Fi/MQTT ra terminal, báo cáo hoặc Git; mọi bản sao lưu/log UART phải lưu dưới `.local/` với quyền `umask 077`.
 

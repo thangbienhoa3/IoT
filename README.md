@@ -6,7 +6,9 @@ Repository hiện có schema MariaDB v5, Web Console đăng nhập/ownership, OT
 
 - [Kit Console (Backend & Web)](tools/kit-console/README.md): Fastify + React/Vite + MariaDB v5, MQTT/TLS, đăng nhập/CSRF/ownership, OTA qua Wi-Fi và công cụ kiểm thử tự động (`scripts/auto-test.sh`).
 - [Firmware Kit Console](firmware/kit-console/README.md): ESP-IDF 5.4.3, Wi-Fi/portal, LCD tiếng Việt, MQTT/TLS, sự kiện `device.test` và OTA có tự kiểm 60 giây.
-- [Harness face-smoke](firmware/face-smoke/README.md) và [benchmark model/kit](docs/benchmarks/README.md): bản build thử model khuôn mặt ESP-DL cho ESP32-S3 (chưa tích hợp vào firmware điều khiển cửa).
+- [Harness Face AI](firmware/face-ai/README.md) và [benchmark model/kit](docs/benchmarks/README.md): bản build thử model khuôn mặt ESP-DL cho ESP32-S3 (chưa tích hợp vào firmware điều khiển cửa).
+
+Dùng `python3 scripts/firmware.py info face_recognition` hoặc `python3 scripts/firmware.py info kit_console` để tra cấu hình build. Xem [hướng dẫn build và kiểm tra](docs/how-to/build-va-ci.md).
 
 ## Tài liệu
 

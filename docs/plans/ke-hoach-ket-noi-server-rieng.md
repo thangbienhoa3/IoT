@@ -459,3 +459,22 @@ Bước tiếp theo: triển khai D6 (`https://iot.vuquangthang.xyz` qua Mắt B
   - Đạt **`CAM_B2_PASS`**: `45/45` frame (`fail = 0`), `det_p50 = 35,40 ms`, `det_p95 = 41,98 ms`, `feat = 251,3 ms`, **`delta_psram = 0 B`**, `delta_int = +64 B` (không rò bộ nhớ), `min_internal = 193.207 B` (`~188,7 KiB`), `largest_dma = 131.072 B`, `free_psram = 4.297.460 B` (`~4,10 MiB`).
 - Sau đo đã nạp trả `kit-console 0.2.2` về `ota_0 (0x20000)` qua `scripts/flash-kit-app-only.sh --require-mqtt`. Không sửa `kit-console/partitions.csv`, `board.hpp` hay pinout LCD/loa; chưa commit/push.
 - Giới hạn & Bước tiếp theo: lượt đo thực tế mới ghi nhận 0 mặt và 1 mặt thật (`fmulti = 0`, sẽ kiểm tra thêm nhiều mặt cùng lúc ở B3). Mốc tiếp theo là **B3 — Face Service (Enroll / Match / Unknown + ánh xạ `template_id → user_id` an toàn sau xóa)**.
+
+## 36. Tự phục hồi phiên MariaDB và kiểm tra DB của backend — 02/12/2026
+
+- Kit Console kiểm tra phiên trước khi gửi truy vấn. Khi phiên mất, các yêu cầu dùng chung một lần nối lại. Phiên mới thiết lập UTC, lấy lại `GET_LOCK` và xác nhận schema đang dùng trước khi chạy SQL. Transaction giữ nguyên phiên từ đầu đến cuối. Câu lệnh đã gửi không tự phát lại khi kết quả chưa rõ.
+- Thêm `GET /api/health` kiểm tra DB và hiển thị kết quả riêng trong `scripts/kit-console-tunnel.sh status`. Phản hồi không lưu cache và không đưa chi tiết kết nối ra ngoài. Hướng dẫn tại [README Kit Console](../../tools/kit-console/README.md#chạy-local).
+- Build TypeScript/Vite và kiểm tra cú pháp Bash đạt. MariaDB tạm đạt 68/68 ca, gồm 6 ca mới về mất phiên, truy vấn đồng thời, rollback, tranh khóa, đóng Store và dừng/bật lại MariaDB. `auto-test.sh --mode local` đạt 5/5 bước.
+- Bước tiếp theo là quan sát `status` khi máy Mac thức dậy trong phiên D7.1. Chưa thử sleep/wake thật hoặc kiểm tra qua domain và bo trong phiên sửa này.
+
+## 37. Nghiệm thu FaceService B3.1 & B3.2 trên ESP32-S3 thật — 02/12/2026
+
+- Trên nhánh `features/camera-face-b3` (tách từ `features/face-service-b3-1` có `kit::FaceService` C++17 B3.1), đã hoàn thiện harness B3.2 (`firmware/face-ai/main/face_b3_harness.hpp/.cpp`, `--profile b3`, task stack `16.384 B`, buffer embedding đặt vùng tĩnh ngoài stack, UART0 `115200` baud). Build `face_ai.bin` đạt **`2.616.352 / 4.128.768 B`** (dư ~`1,44 MiB`), `test_firmware_registry.py` đạt `10/10`, `auto-test.sh --mode local --skip-mariadb` đạt `6/6`.
+- Đã kiểm tra chỉ-đọc `otadata` (`ota_0 seq=3 VALID`), nạp app-only `0x20000` qua `scripts/flash-kit-app-only.sh --confirm-app-only` (SHA-256 vùng `0x00000–0x1FFFF` khớp 100%: `6610a282...`) và đo trực tiếp trên bo ESP32-S3 thật (**đạt 5/6 ca**):
+  - **Ca 1 (`selftest` + parser):** `B3_SELFTEST PASS`, giữ nguyên kho chính `count=0 next_id=1`.
+  - **Ca 2 (`u01`):** Enroll `tid=1..5`, `match 5` đạt **5/5 `MATCHED user=u01`** (`best = 0.85–0.91`).
+  - **Ca 3 (trống & người lạ):** `NO_FACE` (`feat_ran=0`) và **`UNKNOWN`** (`best = 0.10–0.13`), không tự enroll.
+  - **Ca 4 (xóa/thêm không lệch ID + `AMBIGUOUS` / `USER_LIMIT`):** `u02 (tid=6)` → `del 1` → `u03 (tid=7)` tăng đơn điệu; `match u02` giữ đúng `tid=6` (`best = 0.81, margin = 0.69`); trùng mặt `u01/u03` trả **`AMBIGUOUS`**; quá 5 mẫu trả **`USER_LIMIT`**.
+  - **Ca 6 (`match 100`, 5 lô, `errors = 0`):** Lô `f1 = 83/100` đạt **`delta_int = 0 B`, `delta_psram = 0 B`**, `min_int = 165.943 B`, `largest_dma = 104.448 B`, `stack_hwm = 10.912 / 16.384 B`, `det_p50 = 40,40 ms`, `det_p95 = 41,76 ms`, `feat_p50 = 253,74 ms`.
+- Đã nạp trả `kit-console 0.2.2` về `ota_0 (0x20000)` qua `scripts/flash-kit-app-only.sh --confirm-app-only --require-mqtt`. Không sửa `kit-console/partitions.csv`, `board.hpp` hay pinout LCD/loa.
+- **Giới hạn & Bước tiếp theo:** Bỏ qua **Ca 5 (`fmulti` 2 mặt thật cùng lúc)** trên bo do chỉ có 1 người thử (logic nhiều mặt đã đạt host unit test B3.1). Mốc tiếp theo là **B4 — Kho mẫu bền vững (model version/checksum, không tự format khi hỏng, giữ mẫu qua reboot)**.

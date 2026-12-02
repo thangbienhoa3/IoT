@@ -1,0 +1,41 @@
+menu "Face AI harness"
+
+choice FACE_SMOKE_MODE
+    prompt "Face AI harness mode"
+    default FACE_SMOKE_B1
+
+config FACE_SMOKE_B1
+    bool "B1 static image smoke test"
+
+config FACE_SMOKE_CAMERA_B2
+    bool "B2 OV3660 camera benchmark"
+
+config FACE_SMOKE_B3
+    bool "B3 FaceService UART harness"
+
+endchoice
+
+config FACE_SMOKE_CAMERA_VFLIP
+    bool "Start OV3660 camera with vertical flip enabled"
+    depends on FACE_SMOKE_CAMERA_B2
+    default n
+
+config FACE_SMOKE_CAMERA_FRAMES
+    int "Number of live frames to capture in B2 session"
+    depends on FACE_SMOKE_CAMERA_B2
+    range 10 600
+    default 80
+
+config FACE_B3_MATCH_THRESHOLD_X100
+    int "B3 match threshold (cosine similarity x 100)"
+    depends on FACE_SMOKE_B3
+    range 1 100
+    default 55
+
+config FACE_B3_MATCH_MARGIN_X100
+    int "B3 match margin between users (x 100)"
+    depends on FACE_SMOKE_B3
+    range 0 100
+    default 8
+
+endmenu

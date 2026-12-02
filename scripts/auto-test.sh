@@ -17,6 +17,7 @@ Cách dùng:
 
 Chế độ:
   local    (mặc định) Chạy trọn bộ tự động trên máy:
+           0) Kiểm tra cấu hình firmware và hồi quy đổi tên
            1) Host C++ test firmware (core + OTA image)
            2) Unit test simulator MQTT D2.2 + đo RTT
            3) Build TypeScript + Vite
@@ -74,7 +75,8 @@ case "$MODE" in
 esac
 
 STAMP="$(date -u +%Y-%m-%dT%H-%M-%SZ)"
-OUT_DIR="${IOT_OUTPUT_ROOT:-$ROOT/.local}/kit-console/auto-test-$STAMP"
+KIT_OUTPUT="$(python3 "$ROOT/scripts/firmware.py" path kit_console --output)"
+OUT_DIR="$KIT_OUTPUT/auto-test-$STAMP"
 mkdir -p "$OUT_DIR"
 
 SUMMARY_MD="$OUT_DIR/summary.md"
@@ -137,6 +139,11 @@ scan_dist_leaks() {
 }
 
 if [[ "$ONLY_MARIADB" -eq 0 ]]; then
+  run_step "00-repository" "Kiểm tra cấu hình firmware và tham chiếu" \
+    python3 "$ROOT/scripts/check_repository.py"
+  run_step "00-firmware-registry" "Kiểm tra hồi quy đổi tên firmware" \
+    bash -c 'cd "$1" && python3 -m unittest scripts/test_firmware_registry.py -v' _ "$ROOT"
+
   run_step "01-firmware-core" "Kiểm thử host C++ firmware (state-test + ota-image-test)" \
     bash "$ROOT/scripts/kit-console.sh" test-core
 

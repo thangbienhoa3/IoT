@@ -24,4 +24,5 @@ for attempt in {1..100}; do
   sleep 0.1
 done
 "$MDBIN/mariadb" --no-defaults --socket="$SESSION/server.sock" -u root -e "CREATE USER 'kit_test_app'@'localhost'; CREATE USER 'kit_test_reader'@'localhost';"
-KIT_TEST_DB_SOCKET="$SESSION/server.sock" npm test --prefix "$ROOT/tools/kit-console" 2>&1 | tee "$SESSION/test.log"
+KIT_TEST_DB_SOCKET="$SESSION/server.sock" KIT_TEST_MARIADB_INSTALL_DB="$INSTALL_DB" \
+  KIT_TEST_MARIADBD="$MARIADBD" npm test --prefix "$ROOT/tools/kit-console" 2>&1 | tee "$SESSION/test.log"
