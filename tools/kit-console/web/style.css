@@ -1,35 +1,35 @@
-/* Design tokens — Kit Console (Dark Hardware Ops) */
+/* Design tokens — Kit Console (Light Hardware Ops) */
 :root {
-  --bg-canvas: #0b1120;
-  --bg-surface: #111b2e;
-  --bg-elevated: #18253d;
-  --bg-input: #0d1526;
-  --bg-hover: #1e2d49;
+  --bg-canvas: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f1f5f9;
+  --bg-input: #ffffff;
+  --bg-hover: #e2e8f0;
 
-  --border-subtle: rgba(148, 163, 184, 0.16);
-  --border-strong: rgba(148, 163, 184, 0.3);
-  --border-accent: rgba(34, 197, 94, 0.55);
+  --border-subtle: rgba(15, 23, 42, 0.1);
+  --border-strong: rgba(15, 23, 42, 0.2);
+  --border-accent: rgba(21, 128, 61, 0.45);
 
-  --text-primary: #f1f5f9;
-  --text-secondary: #cbd5e1;
-  --text-muted: #94a3b8;
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #475569;
 
-  --accent: #22c55e;
-  --accent-hover: #16a34a;
-  --accent-text: #052e16;
-  --accent-soft: rgba(34, 197, 94, 0.14);
-  --accent-fg: #4ade80;
+  --accent: #15803d;
+  --accent-hover: #166534;
+  --accent-text: #ffffff;
+  --accent-soft: rgba(22, 163, 74, 0.1);
+  --accent-fg: #15803d;
 
-  --info-soft: rgba(56, 189, 248, 0.14);
-  --info-fg: #7dd3fc;
-  --warn-soft: rgba(245, 158, 11, 0.16);
-  --warn-fg: #fcd34d;
-  --danger: #ef4444;
-  --danger-soft: rgba(239, 68, 68, 0.16);
-  --danger-fg: #fca5a5;
-  --neutral-soft: rgba(148, 163, 184, 0.14);
+  --info-soft: rgba(2, 132, 199, 0.1);
+  --info-fg: #0369a1;
+  --warn-soft: rgba(217, 119, 6, 0.12);
+  --warn-fg: #b45309;
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.1);
+  --danger-fg: #b91c1c;
+  --neutral-soft: rgba(15, 23, 42, 0.06);
 
-  --focus-ring: #38bdf8;
+  --focus-ring: #0284c7;
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
@@ -38,10 +38,10 @@
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
 
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.22);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 6px 20px rgba(15, 23, 42, 0.06);
   --transition: 160ms ease;
 
-  color-scheme: dark;
+  color-scheme: light;
   font-family: var(--font-sans);
   color: var(--text-primary);
   background: var(--bg-canvas);
@@ -59,8 +59,8 @@ body {
   margin: 0;
   min-height: 100vh;
   background:
-    radial-gradient(900px 420px at 15% -10%, rgba(34, 197, 94, 0.08), transparent 60%),
-    radial-gradient(700px 360px at 90% 0%, rgba(56, 189, 248, 0.07), transparent 60%),
+    radial-gradient(900px 420px at 15% -10%, rgba(22, 163, 74, 0.05), transparent 60%),
+    radial-gradient(700px 360px at 90% 0%, rgba(2, 132, 199, 0.05), transparent 60%),
     var(--bg-canvas);
   -webkit-font-smoothing: antialiased;
 }
@@ -81,7 +81,7 @@ body {
   position: sticky;
   top: 0;
   z-index: 20;
-  background: rgba(11, 17, 32, 0.84);
+  background: rgba(255, 255, 255, 0.88);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -161,12 +161,12 @@ body {
   height: 8px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.22);
+  box-shadow: 0 0 0 3px rgba(21, 128, 61, 0.18);
 }
 
 .sync-pill.degraded .sync-dot {
   background: var(--warn-fg);
-  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.22);
+  box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.18);
 }
 
 .account-chip {
@@ -249,7 +249,7 @@ body {
 
 .alert-error {
   background: var(--danger-soft);
-  border-color: rgba(239, 68, 68, 0.35);
+  border-color: rgba(220, 38, 38, 0.28);
   color: var(--danger-fg);
 }
 
@@ -261,7 +261,7 @@ body {
 
 .alert-warn {
   background: var(--warn-soft);
-  border-color: rgba(245, 158, 11, 0.35);
+  border-color: rgba(217, 119, 6, 0.3);
   color: var(--warn-fg);
 }
 
@@ -392,7 +392,7 @@ body {
 }
 
 .device-card.active {
-  background: rgba(34, 197, 94, 0.08);
+  background: rgba(22, 163, 74, 0.08);
   border-color: var(--border-accent);
   box-shadow: inset 3px 0 0 var(--accent);
 }
@@ -554,7 +554,7 @@ select {
 input:hover,
 textarea:hover,
 select:hover {
-  border-color: rgba(148, 163, 184, 0.5);
+  border-color: rgba(15, 23, 42, 0.35);
 }
 
 input:focus,
@@ -562,7 +562,7 @@ textarea:focus,
 select:focus {
   border-color: var(--focus-ring);
   outline: none;
-  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2);
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.18);
 }
 
 input[type="file"] {
@@ -671,12 +671,12 @@ textarea {
 .btn-danger-ghost {
   background: transparent;
   color: var(--danger-fg);
-  border-color: rgba(239, 68, 68, 0.35);
+  border-color: rgba(220, 38, 38, 0.35);
 }
 
 .btn-danger-ghost:hover:not(:disabled) {
   background: var(--danger-soft);
-  border-color: rgba(239, 68, 68, 0.6);
+  border-color: rgba(220, 38, 38, 0.55);
 }
 
 .btn-sm {
@@ -825,7 +825,7 @@ tbody tr:last-child td {
 }
 
 tbody tr:hover {
-  background: rgba(148, 163, 184, 0.05);
+  background: rgba(15, 23, 42, 0.03);
 }
 
 .mono {
