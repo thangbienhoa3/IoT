@@ -201,6 +201,14 @@ show_status() {
   else
     echo "Backend     : STOPPED (HTTP $local_code)"
   fi
+  local health_code
+  health_code="$(http_code "http://$HOST:$PORT/api/health")"
+  case "$health_code" in
+    200) echo "DB backend  : SẴN SÀNG (HTTP 200)" ;;
+    503) echo "DB backend  : KHÔNG SẴN SÀNG (HTTP 503 STORAGE_UNAVAILABLE)" ;;
+    000) echo "DB backend  : CHƯA XÁC ĐỊNH (không nhận được phản hồi /api/health)" ;;
+    *) echo "DB backend  : CHƯA XÁC ĐỊNH (/api/health trả HTTP $health_code)" ;;
+  esac
 
   local public_code
   public_code="$(http_code "$PUBLIC_ORIGIN/")"

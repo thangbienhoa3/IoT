@@ -221,6 +221,16 @@ export async function createServer(options: {
       }
       sessions.set(req, { session, token });
     });
+    app.get("/api/health", async (_req, reply) => {
+      reply.header("Cache-Control", "no-store");
+      try {
+        await store.query("SELECT 1");
+        return { ok: true };
+      } catch (error) {
+        if (!(error instanceof StorageError)) throw error;
+        return reply.code(503).send({ ok: false, error: "STORAGE_UNAVAILABLE" });
+      }
+    });
     app.post("/api/auth/login", { bodyLimit: 8192 }, async (req, reply) => {
       requireOrigin(req);
       const { token, session } = await auth.login(req.ip, req.body);

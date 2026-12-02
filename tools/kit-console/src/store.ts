@@ -1,4 +1,5 @@
-import mariadb, { type Connection } from "mariadb";
+import { AsyncLocalStorage } from "node:async_hooks";
+import mariadb, { type Connection, type ConnectionConfig } from "mariadb";
 import type { DeviceTestEvent } from "./mqtt-protocol.ts";
 import { databaseConfig } from "./db-config.ts";
 export interface Device {
@@ -30,11 +31,41 @@ export class StorageError extends Error {
     super("STORAGE_UNAVAILABLE");
   }
 }
+type Session = { client: Connection; failed: boolean };
+type StoreTransaction = { session: Session; active: boolean };
+
 export class Store {
+  private tail: Promise<unknown> = Promise.resolve();
+  private reconnectFailures = 0;
+  private closing?: Promise<void>;
+  private readonly transactionContext =
+    new AsyncLocalStorage<StoreTransaction>();
+
   private constructor(
-    private readonly client: Connection,
+    private readonly config: ConnectionConfig,
+    private session: Session | undefined,
     readonly schemaVersion: number,
   ) {}
+
+  private static async connect(config: ConnectionConfig): Promise<Session> {
+    const client = await mariadb.createConnection(config);
+    const session = { client, failed: false };
+    client.on("error", () => {
+      session.failed = true;
+    });
+    try {
+      await client.query("SET SESSION time_zone='+00:00'");
+      const lock = await client.query(
+        "SELECT GET_LOCK(CONCAT('kit-console:',LEFT(SHA2(DATABASE(),256),32)),0) AS locked",
+      );
+      if (lock[0]?.locked !== 1) throw new Error("SERVER_ALREADY_RUNNING");
+      return session;
+    } catch (error) {
+      await client.end().catch(() => {});
+      throw error;
+    }
+  }
+
   static async open(
     connectionString?: string,
     options: {
@@ -43,17 +74,10 @@ export class Store {
       requireWebAuth?: boolean;
     } = {},
   ) {
-    const client = await mariadb.createConnection(
-      databaseConfig(connectionString),
-    );
-    // An idle connection failure must not become an unhandled EventEmitter error.
-    client.on("error", () => {});
+    const config = databaseConfig(connectionString);
+    const session = await Store.connect(config);
+    const { client } = session;
     try {
-      await client.query("SET SESSION time_zone='+00:00'");
-      const lock = await client.query(
-        "SELECT GET_LOCK(CONCAT('kit-console:',LEFT(SHA2(DATABASE(),256),32)),0) AS locked",
-      );
-      if (lock[0]?.locked !== 1) throw new Error("SERVER_ALREADY_RUNNING");
       const version = await client.query(
         "SELECT version FROM schema_migrations ORDER BY version",
       );
@@ -87,16 +111,91 @@ export class Store {
           [restartAt, restartAt],
         );
       }
-      return new Store(client, version.length);
+      return new Store(config, session, version.length);
     } catch (error) {
       await client.end().catch(() => {});
       throw error;
     }
   }
+
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.tail.then(operation);
+    this.tail = result.catch(() => {});
+    return result;
+  }
+
+  private usable(session: Session) {
+    return !session.failed && session.client.isValid();
+  }
+
+  private async releaseSession() {
+    const session = this.session;
+    this.session = undefined;
+    await session?.client.end().catch(() => {});
+  }
+
+  // Only the queue owner may replace the session. Requests queued during a
+  // failed reconnect share that failure, while a later request can try again.
+  private async connection(previousFailures: number): Promise<Session> {
+    if (this.closing) throw new StorageError();
+    const current = this.session;
+    if (current && this.usable(current)) {
+      try {
+        // Check before sending application SQL, whose outcome may be ambiguous
+        // if the connection dies after MariaDB receives it.
+        await current.client.ping();
+      } catch {
+        current.failed = true;
+      }
+      if (this.closing) throw new StorageError();
+      if (this.usable(current)) return current;
+    }
+    if (previousFailures !== this.reconnectFailures) throw new StorageError();
+    await this.releaseSession();
+    if (this.closing) throw new StorageError();
+    try {
+      this.session = await Store.connect(this.config);
+      if (this.closing) throw new StorageError();
+      const versions: { version: number }[] = await this.session.client.query(
+        "SELECT version FROM schema_migrations ORDER BY version",
+      );
+      if (
+        versions.length !== this.schemaVersion ||
+        versions.some(({ version }, i) => version !== i + 1) ||
+        !this.usable(this.session) ||
+        this.closing
+      )
+        throw new StorageError();
+      return this.session;
+    } catch {
+      await this.releaseSession();
+      this.reconnectFailures++;
+      throw new StorageError();
+    }
+  }
+
   async query<T = Record<string, any>>(
     sql: string,
     values: unknown[] = [],
   ): Promise<T[]> {
+    const transaction = this.transactionContext.getStore();
+    if (transaction) {
+      if (!transaction.active) throw new StorageError();
+      return this.execute<T>(transaction.session, sql, values);
+    }
+    if (this.closing) throw new StorageError();
+    const previousFailures = this.reconnectFailures;
+    return this.enqueue(async () =>
+      this.execute<T>(await this.connection(previousFailures), sql, values),
+    );
+  }
+
+  private async execute<T>(
+    session: Session,
+    sql: string,
+    values: unknown[] = [],
+  ): Promise<T[]> {
+    if (!this.usable(session)) throw new StorageError();
     try {
       // DATETIME is timezone-less; serialize Date values explicitly in UTC.
       const bound = values.map((value) =>
@@ -105,10 +204,11 @@ export class Store {
           : value,
       );
       const result = values.length
-        ? await this.client.execute(sql, bound)
-        : await this.client.query(sql);
+        ? await session.client.execute(sql, bound)
+        : await session.client.query(sql);
       return Array.isArray(result) ? (Array.from(result) as T[]) : [];
-    } catch {
+    } catch (error) {
+      if ((error as { fatal?: boolean })?.fatal) session.failed = true;
       throw new StorageError();
     }
   }
@@ -121,15 +221,38 @@ export class Store {
     )[0];
   }
   async transaction<T>(operation: () => Promise<T>): Promise<T> {
-    await this.query("START TRANSACTION");
-    try {
-      const result = await operation();
-      await this.query("COMMIT");
-      return result;
-    } catch (error) {
-      await this.query("ROLLBACK").catch(() => {});
-      throw error;
-    }
+    if (this.transactionContext.getStore() || this.closing)
+      throw new StorageError();
+    const previousFailures = this.reconnectFailures;
+    return this.enqueue(async () => {
+      let session = await this.connection(previousFailures);
+      try {
+        await this.execute(session, "START TRANSACTION");
+      } catch (error) {
+        if (this.usable(session)) throw error;
+        session = await this.connection(previousFailures);
+        await this.execute(session, "START TRANSACTION");
+      }
+      const transaction = { session, active: true };
+      try {
+        const result = await this.transactionContext.run(
+          transaction,
+          operation,
+        );
+        transaction.active = false;
+        await this.execute(session, "COMMIT");
+        return result;
+      } catch (error) {
+        transaction.active = false;
+        try {
+          await this.execute(session, "ROLLBACK");
+        } catch {
+          await this.releaseSession();
+          throw new StorageError();
+        }
+        throw error;
+      }
+    });
   }
   private get commandSelect() {
     const mqtt = this.schemaVersion >= 2;
@@ -306,10 +429,13 @@ export class Store {
     );
     return rows.map((row) => ({ ...row, payload: JSON.parse(row.payload) }));
   }
-  private closed = false;
-  async close() {
-    if (this.closed) return;
-    this.closed = true;
-    await this.client.end();
+  close(): Promise<void> {
+    const closing = (this.closing ??= this.enqueue(() =>
+      this.releaseSession(),
+    ));
+    // An active callback cannot wait for its own transaction to finish.
+    if (this.transactionContext.getStore()?.active)
+      return Promise.reject(new StorageError());
+    return closing;
   }
 }

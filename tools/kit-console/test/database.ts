@@ -5,9 +5,13 @@ import { applySchema } from "../src/migrate.ts";
 import { grantRuntime } from "../src/grant-runtime.ts";
 export async function testDatabase(
   seed?: (client: Connection) => Promise<void>,
-  options: { legacySchema?: boolean; schemaVersion?: 2 | 3 | 4 } = {},
+  options: {
+    legacySchema?: boolean;
+    schemaVersion?: 2 | 3 | 4;
+    socketPath?: string;
+  } = {},
 ) {
-  const socketPath = process.env.KIT_TEST_DB_SOCKET;
+  const socketPath = options.socketPath ?? process.env.KIT_TEST_DB_SOCKET;
   if (!socketPath)
     throw new Error(
       "Chạy bash scripts/test-kit-mariadb.sh để dùng MariaDB tạm.",
