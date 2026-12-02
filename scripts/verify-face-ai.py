@@ -50,11 +50,11 @@ def main():
     require(0 < len(firmware) <= limit, "App rỗng hoặc vượt dung lượng ota_0")
     config = (local / (f"sdkconfig-{profile}" if profile else "sdkconfig")).read_text().splitlines()
     if profile:
-        for option in (modes[profile], "CONFIG_ESPTOOLPY_FLASHMODE_DIO=y"):
-            require(option in config, f"Cấu hình {profile} không khớp: {option}")
+        require(modes[profile] in config, f"Cấu hình {profile} không khớp: {modes[profile]}")
     if profile == "b3":
         require("CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200" in config, "B3 cần UART0 115200")
-    for option in (f'CONFIG_IDF_TARGET="{registry.sdk["target"]}"', 'CONFIG_ESPTOOLPY_FLASHSIZE="16MB"',
+    for option in (f'CONFIG_IDF_TARGET="{registry.sdk["target"]}"', "CONFIG_ESPTOOLPY_FLASHMODE_DIO=y",
+                   'CONFIG_ESPTOOLPY_FLASHSIZE="16MB"',
                    "CONFIG_SPIRAM_MODE_OCT=y", "CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=240",
                    "CONFIG_ESP_CONSOLE_UART_DEFAULT=y"):
         require(option in config, "Cau hinh khong khop: " + option)
