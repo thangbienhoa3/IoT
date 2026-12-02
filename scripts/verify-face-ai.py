@@ -1,10 +1,12 @@
 """Kiem tra artifact build cuc bo, khong mo serial hoac ghi thiet bi."""
 
+import argparse
 import hashlib
 import json
 import struct
 import subprocess
-from build_context import ROOT, OUTPUT_ROOT, idf_python, build_context
+from build_context import build_artifact, build_context, idf_python
+from firmware_registry import FirmwareRegistry
 
 
 def require(condition, message):
@@ -13,18 +15,21 @@ def require(condition, message):
 
 
 def main():
-    repo = ROOT
-    local = OUTPUT_ROOT / "face-smoke-session"
-    source = repo / ".local/face-smoke-session"
-    build = local / "build"
-    binary = build / "face_model_smoke.bin"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", choices=("b2",))
+    profile = parser.parse_args().profile
+    registry = FirmwareRegistry()
+    build, description, binary = build_artifact(registry, "face_recognition", profile)
+    local = build.parent
+    # CMake và Component Manager vẫn dùng checkout ESP-DL cục bộ này.
+    source = registry.default_sdk_root / "esp-dl"
     firmware = binary.read_bytes()
     checks = []
-    manifest = json.loads((repo / "docs/benchmarks/esp-face-source.json").read_text())
-    source_revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source / "esp-dl", text=True).strip()
+    manifest = json.loads((registry.root / "docs/benchmarks/esp-face-source.json").read_text())
+    source_revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
     require(source_revision == manifest["commit"], "ESP-DL khac commit da ghi nhan")
     for entry in manifest["models"]:
-        model = (source / "esp-dl" / entry["path"]).read_bytes()
+        model = (source / entry["path"]).read_bytes()
         require(hashlib.sha256(model).hexdigest() == entry["sha256"], "Model khac SHA-256 da ghi nhan")
     for name, expected in (("human_face_feat", 1), ("human_face_detect", 2)):
         packed = (build / "espdl_models" / (name + ".espdl")).read_bytes()
@@ -39,25 +44,34 @@ def main():
             require(data_offset % 16 == 0 and name_offset + name_size <= len(packed), "Sai offset model")
             require(packed[data_offset:data_offset + 4] == b"EDL2", "Sai dinh dang model con")
         checks.append({"check": name + "_integrity_and_embedded", "status": "PASS"})
-    require(len(firmware) <= 8 * 1024 * 1024, "App vuot phan vung 8 MiB")
-    config = (local / "sdkconfig").read_text()
-    for option in ('CONFIG_IDF_TARGET="esp32s3"', 'CONFIG_ESPTOOLPY_FLASHSIZE="16MB"',
+    limit = int(registry.sdk["ota_app_max_bytes"], 16)
+    require(0 < len(firmware) <= limit, "App rỗng hoặc vượt dung lượng ota_0")
+    config = (local / ("sdkconfig-b2" if profile else "sdkconfig")).read_text()
+    if profile:
+        for option in ("CONFIG_FACE_SMOKE_CAMERA_B2=y", "CONFIG_ESPTOOLPY_FLASHMODE_DIO=y"):
+            require(option in config.splitlines(), "Cấu hình B2 không khớp: " + option)
+    for option in (f'CONFIG_IDF_TARGET="{registry.sdk["target"]}"', 'CONFIG_ESPTOOLPY_FLASHSIZE="16MB"',
                    "CONFIG_SPIRAM_MODE_OCT=y", "CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=240",
                    "CONFIG_ESP_CONSOLE_UART_DEFAULT=y"):
         require(option in config.splitlines(), "Cau hinh khong khop: " + option)
-    python = idf_python()
-    result = subprocess.run([str(python), "-m", "esptool", "--chip", "esp32s3", "image_info",
+    python = idf_python(registry)
+    result = subprocess.run([str(python), "-m", "esptool", "--chip", registry.sdk["target"], "image_info",
                              "--version", "2", str(binary)], capture_output=True, text=True, check=True)
     require("Checksum:" in result.stdout and "Validation hash:" in result.stdout
             and result.stdout.count("(valid)") >= 2
             and "Chip ID: 9 (ESP32-S3)" in result.stdout, "Image header/checksum khong hop le")
-    (local / "image-info-current.txt").write_text(result.stdout)
-    report = {"build_smoke": "PASS", "build_context": build_context(build), "esp_dl_commit": source_revision, "app_bytes": len(firmware),
+    label = profile or "current"
+    (local / f"image-info-{label}.txt").write_text(result.stdout)
+    report = {"build_smoke": "PASS", "build_context": build_context(registry, build, description), "esp_dl_commit": source_revision, "app_bytes": len(firmware),
+              "app_partition_bytes": limit,
               "firmware_sha256": hashlib.sha256(firmware).hexdigest(), "checks": checks,
               "device_runtime_smoke": "NOT_RUN", "camera_test": "NOT_RUN", "flash_performed": False}
-    (local / "verification-current.json").write_text(json.dumps(report, indent=2) + "\n")
+    (local / f"verification-{label}.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, OSError) as error:
+        raise SystemExit(str(error)) from error

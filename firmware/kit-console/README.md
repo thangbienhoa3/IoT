@@ -12,9 +12,9 @@ bash scripts/kit-console.sh build
 python3 scripts/verify-kit-console.py
 ```
 
-Script mặc định dùng SDK/toolchain tại `.local/face-smoke-session/`, hoặc nhận `IDF_PATH`/`IDF_TOOLS_PATH` ngoài repository. Cần ESP-IDF 5.4.3 và toolchain ESP32-S3 đã cài; `export.sh` tự chọn Python environment. Build gọi CMake qua `idf.py -G Ninja`, xuất `compile_commands.json` và tự verify artifact. Component Manager tải `esp_websocket_client 1.6.1`, `lvgl 9.2.2`; lockfile có hash. Không có tùy chọn flash, không mở serial. Xem [hướng dẫn build và CI](../../docs/how-to/build-va-ci.md).
+Script mặc định dùng SDK/toolchain theo [cấu hình firmware](../../config/firmware.json). Có thể dùng `IOT_SDK_ROOT` hoặc `IDF_PATH`/`IDF_TOOLS_PATH` ngoài repository. Cần ESP-IDF 5.4.3 và toolchain ESP32-S3 đã cài; `export.sh` tự chọn Python environment. Build gọi CMake qua `idf.py -G Ninja`, xuất `compile_commands.json` và tự verify artifact. Component Manager tải `esp_websocket_client 1.6.1`, `lvgl 9.2.2`; lockfile có hash. Không có tùy chọn flash, không mở serial. Xem [hướng dẫn build và CI](../../docs/how-to/build-va-ci.md).
 
-Artifacts, sdkconfig và log ở `.local/kit-console/`; file app là `build/kit_console.bin`. `verification.json` ghi kích thước/hash, `image-info.txt` ghi kiểm tra cấu trúc. `.bin/.elf/.map` nằm ngoài Git. File app không phải ảnh flash gộp để ghi tại offset 0.
+Artifacts, sdkconfig và log ở `.local/kit-console/`; verifier đọc tên file app trong `build/project_description.json`. `verification.json` ghi kích thước/hash, `image-info.txt` ghi kiểm tra cấu trúc. `.bin/.elf/.map` nằm ngoài Git. File app không phải ảnh flash gộp để ghi tại offset 0.
 
 ## D3.1 — Bản thử MQTT/TLS
 
@@ -104,7 +104,7 @@ Host test bao phủ JSON/ACK, retry mất ACK, giới hạn queue/tuổi/lượt
 
 ## OTA qua Wi-Fi
 
-Build MQTT dùng `sdkconfig.defaults;sdkconfig.mqtt.defaults`; mặc định có `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` và giữ kích hoạt OTA tắt. Truyền `-D KIT_APP_VERSION=0.2.0` lúc build để đặt phiên bản nhúng, và dùng duy nhất ảnh ứng dụng `kit_console.bin` khi tạo release. Chỉ thêm `CONFIG_KIT_OTA_ALLOW_ACTIVATION=y` qua fragment cấu hình dành riêng cho bo đã xác minh bootloader đang cài và ô hiện hành `VALID`. Build mặc định không thay đổi trạng thái của bo, và cũng không cấp quyền ghi bootloader.
+Build MQTT dùng `sdkconfig.defaults;sdkconfig.mqtt.defaults`; mặc định có `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` và giữ kích hoạt OTA tắt. Truyền `-D KIT_APP_VERSION=0.2.0` lúc build để đặt phiên bản nhúng, và dùng ảnh ứng dụng theo trường `app_bin` khi tạo release. Chỉ thêm `CONFIG_KIT_OTA_ALLOW_ACTIVATION=y` qua fragment cấu hình dành riêng cho bo đã xác minh bootloader đang cài và ô hiện hành `VALID`. Build mặc định không thay đổi trạng thái của bo, và cũng không cấp quyền ghi bootloader.
 
 Task FreeRTOS kiểm tra HTTPS qua certificate bundle, không theo redirect. Kiểm tra `Content-Length`, header ESP32-S3, phiên bản ảnh, dấu tương thích MQTT/rollback, kích thước nhận và SHA-256 trước khi hoàn tất. Chỉ ghi ô OTA không hoạt động có đúng địa chỉ/kích thước trong layout hiện tại. Lỗi giữa chừng hủy handle OTA; ảnh xác minh thất bại không được chọn để boot. Chỉ các API OTA chính thức cập nhật `otadata`. Luồng OTA không cập nhật eFuse hay cấu hình Wi-Fi.
 

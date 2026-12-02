@@ -11,29 +11,40 @@ export IDF_PATH=/duong/dan/esp-idf
 export IDF_TOOLS_PATH=/duong/dan/idf-tools
 ```
 
-Nếu không đặt `IDF_PATH`, script dùng `.local/face-smoke-session/esp-idf` và `idf-tools` cạnh đó. `export.sh` chọn Python environment; không cần sửa script khi đổi Python minor. Script từ chối IDF khác v5.4.3. Tham số `CMAKE_POLICY_VERSION_MINIMUM=3.5` hiện giữ tương thích với dependency khi máy local dùng CMake 4; không nâng minimum CMake của project theo workaround này.
+Cấu hình chung nằm trong [`config/firmware.json`](../../config/firmware.json). `IOT_SDK_ROOT` đổi thư mục chứa `esp-idf` và `idf-tools` mặc định. `IDF_PATH` và `IDF_TOOLS_PATH` chỉ định trực tiếp từng đường dẫn. SDK cài sẵn trong repo dùng `.local/face-smoke-session/`. `export.sh` chọn Python environment; không cần sửa script khi đổi Python minor. Script từ chối IDF khác v5.4.3. Tham số `CMAKE_POLICY_VERSION_MINIMUM=3.5` hiện giữ tương thích với dependency khi máy local dùng CMake 4; không nâng minimum CMake của project theo workaround này.
 
-Face-smoke còn cần ESP-DL tại `.local/face-smoke-session/esp-dl`, commit `512ed0b0dc5f5320f3d9ca5a5aea189803f87f31`, model/ảnh mẫu như [README](../../firmware/face-smoke/README.md). Workflow tự checkout nguồn hãng đúng commit vào thư mục ignored này. Không đưa model/ảnh vào Git. Component Manager cần mạng lần đầu và quyền đọc thông tin tiến trình; không vá SDK để bỏ qua lỗi sandbox.
+Face AI còn cần ESP-DL tại `.local/face-smoke-session/esp-dl`, commit `512ed0b0dc5f5320f3d9ca5a5aea189803f87f31`, model/ảnh mẫu như [README](../../firmware/face-ai/README.md). Checkout nguồn hãng đúng commit vào thư mục ignored này. Không đưa model/ảnh vào Git. Component Manager cần mạng lần đầu và quyền đọc thông tin tiến trình; không vá SDK để bỏ qua lỗi sandbox.
 
 ## Build và kiểm tra
 
 ```sh
 bash scripts/kit-console.sh test-core
-node firmware/kit-console/test/portal_test.mjs
-bash scripts/kit-console.sh build
-bash scripts/face-smoke.sh build
+node "$(python3 scripts/firmware.py path kit_console)/test/portal_test.mjs"
+python3 scripts/firmware.py build kit_console
+python3 scripts/firmware.py build face_recognition
+python3 scripts/firmware.py build face_recognition --profile b2
 ```
 
-Hai lệnh build gọi `idf.py -G Ninja`, xuất compilation database và tự verify artifact. Có thể kiểm tra lại mà không build:
+Các lệnh build gọi `idf.py -G Ninja`, xuất compilation database và tự verify artifact. Có thể kiểm tra lại mà không build:
 
 ```sh
-python3 scripts/verify-kit-console.py
-bash scripts/face-smoke.sh verify
+python3 scripts/firmware.py verify kit_console
+python3 scripts/firmware.py verify face_recognition
+python3 scripts/firmware.py verify face_recognition --profile b2
 ```
+
+Verifier đọc `app_bin`, tên project, phiên bản và target trong `build/project_description.json` hoặc `build-b2/project_description.json`. Thiếu metadata hoặc file app thì verify thất bại. Layout build của Face AI ghi `0x10000` trong `flasher_args.json`. Địa chỉ nạp app trên bo do script bảo vệ cố định tại `0x20000`. Cấm dùng offset từ metadata build để nạp.
 
 Output mặc định là `.local/kit-console` và `.local/face-smoke-session`; mỗi nơi có `build/`, sdkconfig và báo cáo JSON. Có thể đặt `IOT_OUTPUT_ROOT` thành đường dẫn tuyệt đối đến thư mục output mới để kiểm tra clean config mà không xóa cache/config hiện có. Biến này chỉ đổi output; vị trí nguồn ESP-DL vẫn là `.local/face-smoke-session/esp-dl`. Dùng cùng giá trị khi chạy verifier. Không đưa output ra Git.
 
 Nếu CMake báo khác generator/đường dẫn hoặc cần áp dụng defaults từ đầu, chọn một thư mục output mới thay vì xóa file có sẵn. `sdkconfig.defaults` không ép ghi đè mọi giá trị trong sdkconfig cũ; kiểm tra cấu hình thực tế và dùng build sạch để xác minh khả năng clone/build lại.
+
+Chế độ `local` của `scripts/auto-test.sh` chạy hai kiểm tra sau trước host test (trừ khi chọn `--only-mariadb`):
+
+```sh
+python3 scripts/check_repository.py
+python3 -m unittest scripts/test_firmware_registry.py -v
+```
 
 Web cần Node 22.23.5 (baseline CI; package yêu cầu >=22.13):
 
@@ -55,6 +66,6 @@ Mở lượt chạy trong tab Actions để xem lỗi ở đúng job. Artifact c
 - `kit-console-<commit>`: app `.bin`, `.elf`, CSV phân vùng tham chiếu, size và báo cáo hash/kiểm tra image. App không phải flash image gộp; không nạp vào offset 0.
 - `face-smoke-<commit>`: chỉ báo cáo kiểm tra/hash và image info; không có binary/ELF nhúng ảnh mẫu.
 
-`build_context` trong JSON ghi revision/dirty state tại lúc verify, IDF, version app, phiên bản CMake/Ninja/compiler và hash config/lockfile. Verify độc lập trên binary cũ không chứng minh binary được build từ source hiện tại; CI dùng workspace sạch và build rồi verify trong cùng bước. Local dirty không tương đương build đúng commit sạch. Không upload nguyên `.local`, sdkconfig, cache, source ESP-DL, flash/NVS, database, backup hoặc raw log vận hành. Không công bố artifact chứa dữ liệu mặt. Không dùng checksum như chữ ký tin cậy nếu chưa có chuỗi phát hành được xác thực.
+`build_context` trong JSON ghi tên project và app binary từ metadata, revision/dirty state tại lúc verify, IDF, version app, phiên bản CMake/Ninja/compiler và hash config/lockfile. Verify độc lập trên binary cũ không chứng minh binary được build từ source hiện tại; CI dùng workspace sạch và build rồi verify trong cùng bước. Local dirty không tương đương build đúng commit sạch. Không upload nguyên `.local`, sdkconfig, cache, source ESP-DL, flash/NVS, database, backup hoặc raw log vận hành. Không công bố artifact chứa dữ liệu mặt. Không dùng checksum như chữ ký tin cậy nếu chưa có chuỗi phát hành được xác thực.
 
 Khi CI xanh, phần mềm đạt các kiểm tra của lượt đó. Chưa có bằng chứng bo mới, camera hay khóa hoạt động. Quy trình CD/secrets/SemVer hiện là [đề xuất](../plans/ke-hoach-cmake-ninja-ci-cd.md#4-cd-phiên-bản-và-secrets--đề-xuất-chưa-bật); chưa cấu hình deployment hoặc secrets trên remote.

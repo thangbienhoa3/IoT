@@ -1,26 +1,24 @@
 #!/usr/bin/env bash
 # Được source bởi các script build; không mở serial hoặc ghi flash.
 IOT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IOT_SDK_ROOT="$IOT_ROOT/.local/face-smoke-session"
+settings="$(python3 "$IOT_ROOT/scripts/firmware.py" sdk-env)" || return 1
+IFS=$'\n' read -r -d '' IOT_SDK_ROOT IDF_PATH IDF_TOOLS_PATH IDF_TARGET IOT_EXPECTED_IDF <<< "$settings" || [[ -n "$IOT_EXPECTED_IDF" ]] || return 1
+export IDF_PATH IDF_TOOLS_PATH
 export IOT_OUTPUT_ROOT="${IOT_OUTPUT_ROOT:-$IOT_ROOT/.local}"
-if [[ -z "${IDF_PATH:-}" ]]; then
-  export IDF_PATH="$IOT_SDK_ROOT/esp-idf"
-  export IDF_TOOLS_PATH="${IDF_TOOLS_PATH:-$IOT_SDK_ROOT/idf-tools}"
-fi
 if [[ ! -f "$IDF_PATH/export.sh" ]]; then
-  echo 'Thiếu ESP-IDF 5.4.3; xem docs/how-to/build-va-ci.md.' >&2
+  echo "Thiếu $IOT_EXPECTED_IDF tại $IDF_PATH. Xem docs/how-to/build-va-ci.md." >&2
   return 1
 fi
-# export.sh tự chọn môi trường Python theo bản IDF, không cố định Python 3.9.
-source "$IDF_PATH/export.sh"
-export IDF_TARGET=esp32s3
+# export.sh tự chọn môi trường Python theo bản IDF.
+source "$IDF_PATH/export.sh" || return 1
+export IDF_TARGET
 export IDF_COMPONENT_CACHE_PATH="${IDF_COMPONENT_CACHE_PATH:-$IOT_SDK_ROOT/component-cache}"
 export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$IOT_SDK_ROOT/pip-cache}"
-IOT_IDF_VERSION="$(python "$IDF_PATH/tools/idf.py" --version)"
-if [[ "$IOT_IDF_VERSION" != 'ESP-IDF v5.4.3' ]]; then
-  echo "Cần ESP-IDF v5.4.3; nhận được: $IOT_IDF_VERSION" >&2
+IOT_IDF_VERSION="$(python "$IDF_PATH/tools/idf.py" --version)" || return 1
+if [[ "$IOT_IDF_VERSION" != "$IOT_EXPECTED_IDF" ]]; then
+  echo "Cần $IOT_EXPECTED_IDF. Đang dùng $IOT_IDF_VERSION." >&2
   return 1
 fi
-printf 'ESP-IDF: %s\n' "$IOT_IDF_VERSION"
+printf '%s\n' "$IOT_IDF_VERSION"
 cmake --version
 ninja --version
