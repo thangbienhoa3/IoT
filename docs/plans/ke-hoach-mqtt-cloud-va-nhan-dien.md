@@ -139,6 +139,8 @@ Auth quản trị gồm băm password, session có hạn/đăng xuất, cookie H
 
 Kit Console có app slot `0x3f0000`, face-smoke có app 8 MiB và offset khác. Phải build/đo firmware tích hợp model + TLS + camera trước quyết định layout. Assets không được coi là vùng trống; đổi partition cần phương án backup/migration/khôi phục riêng.
 
+**B3.1 (host)** đã có [FaceService C++17](../../firmware/kit-console/core/face_service.hpp) dùng chung. Core lọc khung mặt, chuẩn hóa embedding 512 chiều, quản lý ID mẫu tăng dần, tính khoảng cách điểm giữa hai người và kiểm tra toàn bộ snapshot trước khi thay kho mẫu trong RAM. Chạy `bash firmware/kit-console/test/run-host.sh` để kiểm thử các hành vi này với UBSan và chế độ tắt ngoại lệ. B3.2 sẽ nối adapter detector và MFN_S8_V1 của harness vào core rồi đo lại bộ nhớ và kiểm thử đăng ký, so khớp trên ESP32-S3.
+
 Giữ LCD BL38/MOSI20/CLK19/DC47/RST21/CS45; loa DOUT39/BCLK40/LRCK41. Camera tham khảo D0..D7=11,9,8,10,12,18,17,16; XCLK15/PCLK13/VSYNC6/HREF7/SIOC5/SIOD4, phải đối chiếu board thật. Không dùng GPIO19/20 cho native USB.
 
 ## 9. Tổ chức song song và điểm ghép
