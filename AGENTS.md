@@ -10,6 +10,7 @@
 
 - Giữ phạm vi theo yêu cầu; bảo toàn các thay đổi sẵn có. Khi triển khai, cập nhật tài liệu liên quan nếu thiết kế hoặc cách vận hành thay đổi.
 - Kiểm tra phù hợp với thay đổi và báo rõ những gì chưa thể kiểm chứng, đặc biệt là thử nghiệm trên thiết bị thật.
+- Với script Bash nằm trong phạm vi `shellcheck` của CI (`scripts/*.sh`, `tests/host/run.sh`), luôn bọc ngoặc kép các phần tử mảng có dấu phẩy (ví dụ `"-fsanitize=address,undefined"`) để tránh lỗi `SC2054`.
 - Không đưa mật khẩu, PIN, khóa truy cập, ảnh mặt hay mẫu sinh trắc học thật vào repository. Không coi nhận diện là chống giả mạo; chú ý hành vi khi mất mạng, mất điện và đồng bộ quyền khi thiết kế điều khiển cửa.
 - Không commit, push hoặc thực hiện thao tác Git khác thay đổi repository trừ khi người dùng yêu cầu.
 
@@ -57,6 +58,7 @@ Các skill của dự án được đặt tại `.agents/skills/`: `code-review`
 - Riêng harness B3/B4 không có MQTT, khi được phép nạp để nghiệm thu vẫn dùng script trên với `--confirm-app-only` và bỏ `--require-mqtt`. Khi khôi phục Kit Console, bắt buộc dùng `--require-mqtt`.
 - Trong phiên kiểm thử phần cứng, không tự ý sửa `firmware/kit-console/partitions.csv`, `firmware/kit-console/main/board.hpp`, pinout màn hình/loa hay mã nguồn firmware nếu người dùng chỉ yêu cầu nạp và đo kiểm.
 - Không đọc hoặc in nội dung phân vùng NVS hay credential Wi-Fi/MQTT ra terminal, báo cáo hoặc Git; mọi bản sao lưu/log UART phải lưu dưới `.local/` với quyền `umask 077`.
+- Mọi ngoại lệ mới liên quan đến ghi vùng flash bảo vệ (`0x00000–0x1FFFF`) phải được thống nhất và cập nhật vào `AGENTS.md` cùng skill liên quan trong **cùng một PR** với script thực thi, tránh lệch chính sách.
 
 ### Kiểm tra và báo cáo
 
