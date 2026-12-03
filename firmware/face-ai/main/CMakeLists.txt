@@ -3,11 +3,21 @@ set(SAMPLE_IMAGE "${REPO_ROOT}/.local/face-smoke-session/esp-dl/examples/human_f
 if(NOT EXISTS "${SAMPLE_IMAGE}")
     message(FATAL_ERROR "Thieu anh mau Espressif trong .local; xem firmware/face-ai/README.md")
 endif()
+set(FACE_B4_SOURCES)
+if(CONFIG_FACE_SMOKE_B4)
+    set(FACE_B4_SOURCES
+        "face_b4_harness.cpp" "esp32_face_storage.cpp" "../../kit-console/core/face_store.cpp")
+    set_source_files_properties(${FACE_B4_SOURCES} PROPERTIES
+        COMPILE_OPTIONS "-Wall;-Wextra;-Werror;-fno-exceptions")
+    set_property(SOURCE "esp32_face_storage.cpp" "../../kit-console/core/face_store.cpp"
+                 APPEND PROPERTY COMPILE_OPTIONS "-std=c++17")
+endif()
 idf_component_register(
     SRCS "app_main.cpp" "camera_ov3660.cpp" "face_b3_harness.cpp"
-         "../../kit-console/core/face_service.cpp"
+         "../../kit-console/core/face_service.cpp" ${FACE_B4_SOURCES}
     INCLUDE_DIRS "." "../../kit-console/core"
-    REQUIRES human_face_recognition esp32-camera esp_driver_gpio esp_driver_uart esp_timer esp_psram esp_system
+    REQUIRES human_face_recognition esp32-camera esp_driver_gpio esp_driver_uart esp_timer esp_psram
+             esp_system esp_partition
     EMBED_FILES "${SAMPLE_IMAGE}"
 )
 

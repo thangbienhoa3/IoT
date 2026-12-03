@@ -13,6 +13,9 @@ config FACE_SMOKE_CAMERA_B2
 config FACE_SMOKE_B3
     bool "B3 FaceService UART harness"
 
+config FACE_SMOKE_B4
+    bool "B4 persistent FaceStore UART harness"
+
 endchoice
 
 config FACE_SMOKE_CAMERA_VFLIP
@@ -35,6 +38,23 @@ config FACE_B3_MATCH_THRESHOLD_X100
 config FACE_B3_MATCH_MARGIN_X100
     int "B3 match margin between users (x 100)"
     depends on FACE_SMOKE_B3
+    range 0 100
+    default 8
+
+config FACE_B4_FAULT_INJECTION
+    bool "Enable B4 UART commands that write test faults to flash"
+    depends on FACE_SMOKE_B4
+    default n
+
+config FACE_B4_MATCH_THRESHOLD_X100
+    int "B4 match threshold (cosine similarity x 100)"
+    depends on FACE_SMOKE_B4
+    range 1 100
+    default 55
+
+config FACE_B4_MATCH_MARGIN_X100
+    int "B4 match margin between users (x 100)"
+    depends on FACE_SMOKE_B4
     range 0 100
     default 8
 
