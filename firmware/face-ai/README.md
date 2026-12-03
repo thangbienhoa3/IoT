@@ -59,3 +59,41 @@ Sáu ca nghiệm thu trên ESP32-S3:
 4. Đưa hai mặt hợp lệ vào khung. Với `policy reject`, kỳ vọng `MULTI_FACE feat_ran=0` khi match. Với `policy largest`, kiểm tra box được chọn và `feat_ran=1`. `enroll` phải trả `MULTI_FACE attempts=1` ở cả hai chính sách và giữ nguyên kho.
 5. Thử `del <id>`, đăng ký lại và kiểm tra ID tăng. Dùng `deluser u_a` và `list` để kiểm tra mẫu đã xóa và `next_id` vẫn được giữ.
 6. Khi MFN đã nạp và kho cố định, chạy `mem`, lặp `match 100` và chạy `mem` lại. Đối chiếu delta heap/PSRAM, `largest_dma`, `stack_hwm`, p50/p95 và số lỗi qua các lượt.
+
+## B4 — Kho mẫu khuôn mặt bền vững
+
+```bash
+python3 scripts/firmware.py build face_recognition --profile b4
+python3 scripts/firmware.py verify face_recognition --profile b4
+bash firmware/kit-console/test/run-host.sh
+```
+
+Profile B4 dùng bảng phân vùng của Kit Console. Backend chỉ truy cập phân vùng `face_store`
+(`0xFC0000`, 256 KiB), với hai sector metadata, hai slot dữ liệu 120 KiB và hai sector dự phòng.
+KFDB v1 lưu theo thứ tự byte little-endian, kiểm tra CRC-32 và dùng SHA-256 của model MFN_S8_V1 đã ghim
+cùng phiên bản tiền xử lý, chuẩn hóa và metric. CRC-32 phát hiện lỗi dữ liệu. Xác thực bằng HMAC,
+mã hóa flash và phối hợp stamp kết quả nhận diện với MQTT thuộc mốc B5.
+
+Giao dịch ghi vào slot dự phòng và đọc lại trước khi ghi dấu commit. Metadata giữ thế hệ mới nhất
+đáng tin cậy để tránh dùng lại quyền đã thu hồi. `del` và `deluser` báo thành công sau khi xác minh
+slot cũ đã bị xóa. Nếu kết quả commit chưa rõ, chạy `reload` để xác định lại trạng thái. Khi kho ở
+`WIPE_PENDING`, `wipe confirm` tiếp tục xóa cả hai slot và tăng epoch khi hoàn tất. Nếu cả hai
+bản metadata đều hỏng, firmware khóa kho và giữ dữ liệu để xử lý riêng vì không còn mốc epoch
+đáng tin cậy. Khi snapshot đang dùng đã được xác minh theo metadata, `reload` có thể hoàn tất
+việc xóa slot cũ bị ngắt.
+
+Harness thử nghiệm dùng UART0 115200. `store` xem trạng thái A/B và stamp `epoch` / `gen`.
+`enroll <user_id>`, `match [1..100]`, `del <tid>` và `deluser <user_id>` dùng kho chính.
+`selftest` chạy với kho RAM tạm. `mem` báo heap/PSRAM và stack high-water mark. Các lệnh
+`fault` chỉ có trong B4 khi bật `CONFIG_FACE_B4_FAULT_INJECTION` và dành cho kho kiểm thử.
+
+Trên kit có layout cũ, B4.0 là bước migration bảng phân vùng có bảo vệ riêng. Thực hiện trên
+bo thật chỉ trong phiên được cấp phép ghi flash. Script trong `scripts/migrate-partition-table-face-store.sh`
+yêu cầu `--backup`, `--backup-sha256` và `--confirm-face-store-migration`. Giữ mọi bản sao lưu và log UART dưới
+`.local/` với `umask 077`. Dùng dữ liệu mẫu riêng cho nghiệm thu và giữ embedding khỏi log.
+
+Các ca nghiệm thu trên bo gồm reboot giữ mẫu và bộ đếm, xóa vật lý rồi đăng ký lại, ghi dở
+trước commit, khóa nhận diện khi mất bản mới nhất, model sai với CRC hợp lệ, tiếp tục wipe dở
+và ngắt nguồn thật trong lúc ghi kèm đo bộ nhớ. Để tái hiện `RECOVERED_UNTRUSTED`, tạo hai
+generation bằng enroll trước khi làm hỏng slot đang dùng. Nếu thao tác xóa đã dọn sạch slot cũ,
+`CORRUPT` cũng phải khóa nhận diện.

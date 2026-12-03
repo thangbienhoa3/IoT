@@ -1,21 +1,23 @@
 #include "sdkconfig.h"
 
-#if CONFIG_FACE_SMOKE_B3
+#if CONFIG_FACE_SMOKE_B4
+#include "face_b4_harness.hpp"
+#elif CONFIG_FACE_SMOKE_B3
 #include "face_b3_harness.hpp"
 #else
-#include <algorithm>
-#include <cmath>
-#include <cstdint>
-#include <vector>
 #include "dl_image_jpeg.hpp"
-#include "human_face_detect.hpp"
-#include "human_face_recognition.hpp"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_psram.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "human_face_detect.hpp"
+#include "human_face_recognition.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
 #if CONFIG_FACE_SMOKE_CAMERA_B2
 #include "camera_ov3660.hpp"
 #include "driver/gpio.h"
@@ -110,9 +112,12 @@ static void run_camera_b2() {
         detect_us_list.push_back(t1 - t0);
 
         const int nfaces = int(faces.size());
-        if (nfaces == 0) ++frames_0;
-        else if (nfaces == 1) ++frames_1;
-        else ++frames_multi;
+        if (nfaces == 0)
+            ++frames_0;
+        else if (nfaces == 1)
+            ++frames_1;
+        else
+            ++frames_multi;
 
         int64_t feat_us = -1;
         float norm2 = 0.0f;
@@ -129,21 +134,30 @@ static void run_camera_b2() {
                 const float *v = emb->get_element_ptr<float>();
                 ok = (v != nullptr);
                 for (int k = 0; ok && k < 512; ++k) {
-                    if (!std::isfinite(v[k])) ok = false;
-                    else norm2 += v[k] * v[k];
+                    if (!std::isfinite(v[k]))
+                        ok = false;
+                    else
+                        norm2 += v[k] * v[k];
                 }
                 ok = ok && std::isfinite(norm2) && norm2 > 0.9f && norm2 < 1.1f;
             }
-            if (ok) ++embeddings_ok;
-            else ++embeddings_fail;
+            if (ok)
+                ++embeddings_ok;
+            else
+                ++embeddings_fail;
         }
 
         int bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
         float bscore = 0.0f;
         if (!faces.empty()) {
-            auto best = std::max_element(faces.begin(), faces.end(),
-                                         [](const auto &a, const auto &b) { return a.box_area() < b.box_area(); });
-            bx0 = best->box[0]; by0 = best->box[1]; bx1 = best->box[2]; by1 = best->box[3];
+            auto best =
+                std::max_element(faces.begin(), faces.end(), [](const auto &a, const auto &b) {
+                    return a.box_area() < b.box_area();
+                });
+            bx0 = best->box[0];
+            by0 = best->box[1];
+            bx1 = best->box[2];
+            by1 = best->box[3];
             bscore = best->score;
         }
         frame.release();
@@ -163,9 +177,10 @@ static void run_camera_b2() {
 
         if (nfaces > 0 || (i % 5 == 0)) {
             ESP_LOGI(TAG,
-                     "frame=%d cap_us=%lld det_us=%lld faces=%d score=%.2f box=[%d,%d,%d,%d] feat_us=%lld norm2=%.3f vflip=%d free_int=%u",
-                     i, (long long)(t_cap1 - t_cap0), (long long)(t1 - t0), nfaces, bscore,
-                     bx0, by0, bx1, by1, (long long)feat_us, norm2, vflip ? 1 : 0, unsigned(free_int));
+                     "frame=%d cap_us=%lld det_us=%lld faces=%d score=%.2f box=[%d,%d,%d,%d] "
+                     "feat_us=%lld norm2=%.3f vflip=%d free_int=%u",
+                     i, (long long)(t_cap1 - t_cap0), (long long)(t1 - t0), nfaces, bscore, bx0,
+                     by0, bx1, by1, (long long)feat_us, norm2, vflip ? 1 : 0, unsigned(free_int));
         }
         vTaskDelay(pdMS_TO_TICKS(220));
     }
@@ -179,16 +194,19 @@ static void run_camera_b2() {
     }
 
     const size_t min_int = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
-    const size_t largest_dma = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    const size_t largest_dma =
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     const long int_delta = (ref_internal > 0) ? long(last_internal) - long(ref_internal) : 0;
     const long ps_delta = (ref_psram > 0) ? long(last_psram) - long(ref_psram) : 0;
 
     ESP_LOGI(TAG,
-             "CAM_B2_SUMMARY pid=0x%04x ov3660=%d ok=%d fail=%d f0=%d f1=%d fmulti=%d emb_ok=%d emb_fail=%d det_p50_ms=%.2f det_p95_ms=%.2f",
-             unsigned(sensor.pid), sensor.is_ov3660 ? 1 : 0, frames_ok, frames_fail,
-             frames_0, frames_1, frames_multi, embeddings_ok, embeddings_fail, det_p50, det_p95);
+             "CAM_B2_SUMMARY pid=0x%04x ov3660=%d ok=%d fail=%d f0=%d f1=%d fmulti=%d emb_ok=%d "
+             "emb_fail=%d det_p50_ms=%.2f det_p95_ms=%.2f",
+             unsigned(sensor.pid), sensor.is_ov3660 ? 1 : 0, frames_ok, frames_fail, frames_0,
+             frames_1, frames_multi, embeddings_ok, embeddings_fail, det_p50, det_p95);
     ESP_LOGI(TAG,
-             "CAM_B2_MEM free_int=%u min_int=%u largest_dma=%u free_psram=%u delta_int=%ld delta_psram=%ld",
+             "CAM_B2_MEM free_int=%u min_int=%u largest_dma=%u free_psram=%u delta_int=%ld "
+             "delta_psram=%ld",
              unsigned(last_internal), unsigned(min_int), unsigned(largest_dma),
              unsigned(last_psram), int_delta, ps_delta);
 
@@ -197,14 +215,17 @@ static void run_camera_b2() {
     const bool leak_ok = (int_delta >= -4096) && (ps_delta >= -8192);
     const bool stable_ok = (frames_ok >= total_frames - 2) && (embeddings_fail == 0);
     if (stable_ok && leak_ok) {
-        ESP_LOGI(TAG, "CAM_B2_PASS: stable QVGA RGB565BE frames, no memory leak, detector/feature verified");
+        ESP_LOGI(
+            TAG,
+            "CAM_B2_PASS: stable QVGA RGB565BE frames, no memory leak, detector/feature verified");
     } else {
         ESP_LOGE(TAG, "CAM_B2_FAIL: stable_ok=%d leak_ok=%d", stable_ok ? 1 : 0, leak_ok ? 1 : 0);
     }
 }
 #else
 static void run_static_smoke_b1() {
-    ESP_LOGI(TAG, "MFN_S8_V1 + MSR/MNP; fixed vendor image; no camera/LCD/audio/storage initialization");
+    ESP_LOGI(TAG,
+             "MFN_S8_V1 + MSR/MNP; fixed vendor image; no camera/LCD/audio/storage initialization");
     require(esp_psram_is_initialized(), "PSRAM unavailable");
     ESP_LOGI(TAG, "PSRAM bytes=%u", unsigned(esp_psram_get_size()));
     const auto image_size = static_cast<size_t>(reinterpret_cast<uintptr_t>(image_end) -
@@ -216,47 +237,65 @@ static void run_static_smoke_b1() {
     HumanFaceFeat feature(HumanFaceFeat::MFN_S8_V1);
     constexpr int warmup = 5, samples = 20;
     std::vector<int64_t> detection, extraction, total;
-    detection.reserve(samples); extraction.reserve(samples); total.reserve(samples);
-    for (int i=0; i<warmup+samples; ++i) {
-        const auto t0=esp_timer_get_time();
-        auto &faces=detector.run(img);
-        const auto t1=esp_timer_get_time();
+    detection.reserve(samples);
+    extraction.reserve(samples);
+    total.reserve(samples);
+    for (int i = 0; i < warmup + samples; ++i) {
+        const auto t0 = esp_timer_get_time();
+        auto &faces = detector.run(img);
+        const auto t1 = esp_timer_get_time();
         require(!faces.empty(), "no face in vendor sample");
-        auto face=std::max_element(faces.begin(), faces.end(), [](const auto &a, const auto &b) {return a.box_area()<b.box_area();});
-        auto *embedding=feature.run(img, face->keypoint);
-        const auto t2=esp_timer_get_time();
-        require(embedding && embedding->get_size()==512 && embedding->get_dtype()==dl::DATA_TYPE_FLOAT, "unexpected embedding");
-        const auto *values=embedding->get_element_ptr<float>();
+        auto face = std::max_element(faces.begin(), faces.end(), [](const auto &a, const auto &b) {
+            return a.box_area() < b.box_area();
+        });
+        auto *embedding = feature.run(img, face->keypoint);
+        const auto t2 = esp_timer_get_time();
+        require(embedding && embedding->get_size() == 512 &&
+                    embedding->get_dtype() == dl::DATA_TYPE_FLOAT,
+                "unexpected embedding");
+        const auto *values = embedding->get_element_ptr<float>();
         require(values != nullptr, "null embedding");
-        float norm2=0;
-        for (int k=0;k<embedding->get_size();++k) {
+        float norm2 = 0;
+        for (int k = 0; k < embedding->get_size(); ++k) {
             require(std::isfinite(values[k]), "nonfinite embedding");
-            norm2+=values[k]*values[k];
+            norm2 += values[k] * values[k];
         }
-        require(std::isfinite(norm2) && norm2>0.9f && norm2<1.1f, "embedding normalization failed");
-        if(i>=warmup) {
-            detection.push_back(t1-t0); extraction.push_back(t2-t1); total.push_back(t2-t0);
-            ESP_LOGI(TAG, "sample=%d detect_us=%lld feature_us=%lld pipeline_us=%lld", i-warmup, (long long)(t1-t0), (long long)(t2-t1), (long long)(t2-t0));
+        require(std::isfinite(norm2) && norm2 > 0.9f && norm2 < 1.1f,
+                "embedding normalization failed");
+        if (i >= warmup) {
+            detection.push_back(t1 - t0);
+            extraction.push_back(t2 - t1);
+            total.push_back(t2 - t0);
+            ESP_LOGI(TAG, "sample=%d detect_us=%lld feature_us=%lld pipeline_us=%lld", i - warmup,
+                     (long long)(t1 - t0), (long long)(t2 - t1), (long long)(t2 - t0));
         }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
-    auto report=[](const char *name,std::vector<int64_t> values) {
-        std::sort(values.begin(),values.end());
-        const double median=(values[9]+values[10])/2000.0;
-        const double p95=values[18]/1000.0;
-        ESP_LOGI(TAG, "%s samples=20 p50_ms=%.3f p95_ms=%.3f",name,median,p95);
+    auto report = [](const char *name, std::vector<int64_t> values) {
+        std::sort(values.begin(), values.end());
+        const double median = (values[9] + values[10]) / 2000.0;
+        const double p95 = values[18] / 1000.0;
+        ESP_LOGI(TAG, "%s samples=20 p50_ms=%.3f p95_ms=%.3f", name, median, p95);
     };
-    report("detection",detection); report("feature",extraction); report("fixed_image_pipeline",total);
-    ESP_LOGI(TAG, "free_internal=%u free_psram=%u min_internal=%u", unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)), unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)), unsigned(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)));
+    report("detection", detection);
+    report("feature", extraction);
+    report("fixed_image_pipeline", total);
+    ESP_LOGI(TAG, "free_internal=%u free_psram=%u min_internal=%u",
+             unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+             unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
+             unsigned(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)));
     heap_caps_free(img.data);
-    ESP_LOGI(TAG, "SMOKE_PASS: image decode, detection, finite normalized 512D embedding, 20 timed iterations; accuracy and camera not tested");
+    ESP_LOGI(TAG, "SMOKE_PASS: image decode, detection, finite normalized 512D embedding, 20 timed "
+                  "iterations; accuracy and camera not tested");
 }
 #endif
 
 #endif
 
 extern "C" void app_main(void) {
-#if CONFIG_FACE_SMOKE_B3
+#if CONFIG_FACE_SMOKE_B4
+    start_face_b4_harness();
+#elif CONFIG_FACE_SMOKE_B3
     start_face_b3_harness();
 #elif CONFIG_FACE_SMOKE_CAMERA_B2
     run_camera_b2();

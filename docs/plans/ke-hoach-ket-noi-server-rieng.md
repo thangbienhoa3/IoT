@@ -483,3 +483,23 @@ Bước tiếp theo: triển khai D6 (`https://iot.vuquangthang.xyz` qua Mắt B
 
 - Thêm hai job CI kiểm tra mã nguồn/pinout và build Web Console/chạy host test OTA với ASan/UBSan. Cấu hình ClangFormat chỉ áp dụng cho file C/C++ thay đổi trong PR. Cách chạy local và phạm vi kiểm tra nằm trong [hướng dẫn build và CI](../how-to/build-va-ci.md).
 - Trên máy local, build TypeScript/Vite, pinout (10 GPIO), 2 test pinout, 10 test registry và test OTA với ASan/UBSan đều đạt. Bước tiếp theo là xác nhận lượt chạy GitHub Actions, gồm Gitleaks và Cppcheck. Lượt này chưa build ESP-IDF hoặc thử trên bo.
+
+## 39. B4 — Kho mẫu khuôn mặt bền vững (03/12/2026)
+
+- Tách 256 KiB cuối flash thành phân vùng `face_store`. `FaceStore` dùng hai slot dữ liệu KFDB v1, hai sector metadata KFDM v1, ghi hai pha và khóa nhận diện khi phát hiện rollback, commit chưa rõ hoặc wipe dở. Harness B4 có UART0 115200 và mã tiêm lỗi riêng cho kiểm thử. [Hướng dẫn B4](../../firmware/face-ai/README.md#b4--kho-mẫu-khuôn-mặt-bền-vững)
+- Kiểm thử host dùng ASan/UBSan, mô phỏng flash NOR và 2.048 đầu vào fuzz xác định. Build B4 đạt **2.632.048 / 4.128.768 B** trong `ota_0`, kiểm tra model nhúng và SHA-256 của schema đạt. Build B3 và Kit Console đạt, gồm kiểm tra T23 trên artifact Kit Console. Core và backend dùng C++17. Harness giữ chuẩn C++ của ESP-IDF 5.4.3 do các header ESP-DL đã ghim dùng cú pháp C++20 trở lên.
+- Rà soát đã bổ sung phục hồi xóa slot cũ bị ngắt, khóa kho nếu có footer đã commit nhưng payload mới bị hỏng, và từ chối snapshot thiếu cả hai bản metadata.
+- **Nghiệm thu phần cứng B4.0 & B4 trên ESP32-S3 thật (03/12/2026):**
+  - Đã kiểm tra chỉ-đọc `otadata` (`ota_0 seq=3 VALID`), sao lưu toàn flash 16 MiB ngoài Git (SHA-256 `ddb7da47...`, xác nhận `0xFC0000–0xFFFFFF` trống 100% `0xFF`) và chạy `scripts/migrate-partition-table-face-store.sh` chỉ ghi `3.072 B` tại `0x8000` (`verify_flash` đạt, SHA-256 `0x0000–0x7FFF` và `0x9000–0x1FFFF` khớp 100%). Reset xác nhận `kit-console 0.2.2` vẫn boot bình thường (`state=VALID`, giữ nguyên NVS Wi-Fi, nhận IP STA `192.168.16.30`).
+  - Đã nạp app-only `face_ai.bin` B4 (`2.632.048 B`, SHA-256 `51217c49...`) vào `ota_0 (0x20000)` qua `scripts/flash-kit-app-only.sh --confirm-app-only` (SHA-256 vùng bảo vệ `0x00000–0x1FFFF` khớp 100%: `d576406c...`).
+  - Đạt **7/7 ca nghiệm thu trên bo thật** (log lưu ngoài Git tại `.local/b4-hw-2026-12-03/b4-uart-session.log`, `0600`):
+    - **Khởi động & `selftest`:** `B4_READY health=HEALTHY store=EMPTY epoch=1`, `B4_SELFTEST PASS`.
+    - **Ca 1 (Reboot giữ mẫu + match):** `enroll u01` (`tid=1,2`, `gen=1,2`) → hard-reset RTS → giữ đúng `count=2 next_id=3 slot=B`, `match 3` đạt **3/3 `MATCHED user=u01`** (`epoch=5 gen=2`).
+    - **Ca 2 (Xóa vật lý F09 + không lệch ID + reboot):** `del 1` và `deluser u01` đều xác nhận `slot=B state=EMPTY` (xóa vật lý slot cũ), `enroll u03` tăng đơn điệu `tid=3 next_id=4`, sau hard-reset `list` chỉ còn `u03 (tid=3)` và `match` trả **`MATCHED user=u03 tid=3 epoch=6 gen=5`**.
+    - **Ca 3 (`UNCOMMITTED` Pha 1 + T11):** có dữ liệu (`gen=2 slot=B`) + `fault uncommitted A` → sau hard-reset giữ `health=HEALTHY gen=2 slot=B`; ở lần ghi đầu khi kho rỗng (`T11`), `fault uncommitted A` → sau 2 lần hard-reset giữ `health=CORRUPT match_allowed=0`, không tự format.
+    - **Ca 4 (Chống rollback quyền F01):** có 2 generation (`slot=B gen=2`, `slot=A gen=3`) + `fault corrupt A` → sau 2 lần hard-reset đều khóa **`health=RECOVERED_UNTRUSTED match_allowed=0 reason=ROLLBACK_DETECTED`**, `match` trả `STORE_UNHEALTHY`, không tự format.
+    - **Ca 5 (`MODEL_MISMATCH` CRC hợp lệ):** `fault model A` → sau hard-reset khóa **`health=MODEL_MISMATCH match_allowed=0`**, `match` trả `STORE_UNHEALTHY`.
+    - **Ca 6 (`WIPE_PENDING` F06):** `fault wipe-pending` → sau hard-reset giữ **`health=WIPE_PENDING match_allowed=0`**, chặn `match`; chạy `wipe confirm` hoàn tất xóa sạch và tăng `epoch` (`3 → 4`).
+    - **Ca 7 (Bộ nhớ & dọn sạch):** khi MFN đã nạp (`feat_loaded=1`), `free_int=205.559 B`, `min_internal=157.111 B`, `largest_dma=94.208 B`, `free_psram=4.284.952 B`, **`delta_int=0 B`, `delta_psram=0 B`**, `stack_hwm=9.496–9.720 / 16.384 B`; kho `face_store` đã được `wipe confirm` sạch (`epoch=7`).
+  - Đã nạp trả `kit-console 0.2.2` (MQTT, `1.276.352 B`, SHA-256 `8b5255c9...`) về `ota_0 (0x20000)` qua `scripts/flash-kit-app-only.sh --confirm-app-only --require-mqtt` (SHA-256 vùng bảo vệ `0x00000–0x1FFFF` khớp 100%: `d576406c...`). Không đổi pinout LCD/loa/camera; chưa commit/push Git.
+  - **Giới hạn & Bước tiếp theo:** Chưa thực hiện rút cáp nguồn USB vật lý đúng thời điểm đang lập trình flash (`T22`); tích hợp chéo `FaceStore` + camera + MQTT + LCD trong cùng firmware `kit-console` cùng `HMAC-SHA256` thuộc **Mốc B5**.

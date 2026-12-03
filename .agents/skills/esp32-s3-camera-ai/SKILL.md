@@ -10,7 +10,7 @@ description: >-
 
 Dùng Logical ID `face_recognition` trong `config/firmware.json`. Tra thư mục bằng `python3 scripts/firmware.py path face_recognition` và lấy tên app từ `app_bin` trong `project_description.json`. Cấm gắn cứng đường dẫn firmware hoặc tên app `.bin` trong script. Offset nạp do script bảo vệ cố định.
 
-Luôn tuân thủ quy tắc an toàn flash trong `AGENTS.md` (chỉ nạp vào `0x20000` qua `scripts/flash-kit-app-only.sh`, tuyệt đối không ghi vùng `0x00000–0x1FFFF` hoặc `0x410000`).
+Luôn tuân thủ quy tắc an toàn flash trong `AGENTS.md` (mặc định chỉ nạp vào `0x20000` qua `scripts/flash-kit-app-only.sh`, tuyệt đối không ghi vùng `0x00000–0x1FFFF` hoặc `0x410000`). Ngoại lệ duy nhất cho migration bảng phân vùng B4.0 một lần tại `0x8000` phải dùng `scripts/migrate-partition-table-face-store.sh` với bản sao lưu 16 MiB đã xác minh SHA-256, nguồn ổn định và sự cho phép tường minh của người dùng theo `AGENTS.md`.
 
 ## 1. Kiểm tra trước khi nạp vào `ota_0 (0x20000)`
 
