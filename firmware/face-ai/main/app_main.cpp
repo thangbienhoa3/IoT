@@ -207,7 +207,9 @@ static void run_static_smoke_b1() {
     ESP_LOGI(TAG, "MFN_S8_V1 + MSR/MNP; fixed vendor image; no camera/LCD/audio/storage initialization");
     require(esp_psram_is_initialized(), "PSRAM unavailable");
     ESP_LOGI(TAG, "PSRAM bytes=%u", unsigned(esp_psram_get_size()));
-    dl::image::jpeg_img_t jpeg = {.data = (void *)image_start, .data_len = size_t(image_end-image_start)};
+    const auto image_size = static_cast<size_t>(reinterpret_cast<uintptr_t>(image_end) -
+                                                reinterpret_cast<uintptr_t>(image_start));
+    dl::image::jpeg_img_t jpeg = {.data = (void *)image_start, .data_len = image_size};
     auto img = dl::image::sw_decode_jpeg(jpeg, dl::image::DL_IMAGE_PIX_TYPE_RGB888);
     require(img.data && img.width > 0 && img.height > 0, "JPEG decode failed");
     HumanFaceDetect detector;
