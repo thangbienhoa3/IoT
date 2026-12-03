@@ -6,8 +6,10 @@ kit="$(python3 "$root/scripts/firmware.py" path kit_console)"
 out="$(mktemp -d "${TMPDIR:-/tmp}/iot-host.XXXXXXXX")"
 trap 'rm -f "$out/ota-image-test" "$out/face-service-test" "$out/face-store-test"; rmdir "$out"' EXIT
 
-flags=(-std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined \
-  -fno-omit-frame-pointer -fno-sanitize-recover=all -I "$kit/core")
+flags=(
+  -std=c++17 -Wall -Wextra -Werror "-fsanitize=address,undefined"
+  -fno-omit-frame-pointer -fno-sanitize-recover=all -I "$kit/core"
+)
 "${CXX:-c++}" "${flags[@]}" \
   "$root/tests/host/ota_image_test.cpp" -o "$out/ota-image-test"
 "$out/ota-image-test"
