@@ -56,16 +56,13 @@ bash scripts/test-kit-mariadb.sh
 
 Runner MariaDB mặc định dùng Homebrew MariaDB 10.6. Trên Linux đã cài MariaDB, chạy `MARIADB_BIN=/usr/bin bash scripts/test-kit-mariadb.sh`. Script tạo instance tạm riêng, chỉ Unix socket, tự dừng sau test và giữ dữ liệu/log thử nghiệm trong thư mục tạm. Không truyền database thật, không chạy bằng root. Xem vị trí log ở dòng cuối output; test dùng dữ liệu giả.
 
-## GitHub Actions và artifact
+## GitHub Actions
 
-Workflow CI chạy trên PR, push hoặc thủ công sau khi mã được đưa lên GitHub theo yêu cầu. Job `host` kiểm core/portal, build web và test MariaDB tạm; matrix firmware build cả hai app trong `espressif/idf:v5.4.3`. Một job đỏ làm lượt CI thất bại; không có auto deploy.
+[Workflow CI](../../.github/workflows/ci.yml) chạy trên PR, push và khi được kích hoạt thủ công.
 
-Mở lượt chạy trong tab Actions để xem lỗi ở đúng job. Artifact chỉ được tải lên khi các bước kiểm tra trước đó thành công, giữ 14 ngày:
+- `stage1-source-verification` quét secret trong cây mã nguồn hiện tại bằng Gitleaks, chạy Cppcheck trên mã firmware `main/`, Ruff, ShellCheck (mức cảnh báo trở lên), kiểm tra pinout và registry. ClangFormat 18 chỉ kiểm tra toàn bộ nội dung các file C/C++ được thêm hoặc thay đổi trong PR, bỏ qua font sinh tự động và thư mục build/dependency. File cũ được sửa trong PR có thể cần định dạng lại.
+- `stage2-web-and-host-sanitizers` kiểm tra URL HTTP(S) dạng literal trong mã web, cài dependency theo lockfile và build Web Console. Chạy lại test OTA với `bash tests/host/run.sh` trên máy có trình biên dịch C++17 hỗ trợ ASan/UBSan.
 
-- `web-<commit>`: frontend `dist`, checksum, revision và log core. Đây chưa phải bundle server để deploy.
-- `kit-console-<commit>`: app `.bin`, `.elf`, CSV phân vùng tham chiếu, size và báo cáo hash/kiểm tra image. App không phải flash image gộp; không nạp vào offset 0.
-- `face-smoke-<commit>`: chỉ báo cáo kiểm tra/hash và image info; không có binary/ELF nhúng ảnh mẫu.
+Hai job chạy độc lập. Gitleaks kiểm tra snapshot checkout, nên secret đã bị xóa khỏi snapshot cần được phát hiện bằng lượt quét lịch sử riêng. Cppcheck chạy thiếu cấu hình biên dịch ESP-IDF nên độ bao phủ thấp hơn build thật. Build firmware, MariaDB, tạo artifact và kiểm thử trên bo vẫn dùng các quy trình riêng.
 
-`build_context` trong JSON ghi tên project và app binary từ metadata, revision/dirty state tại lúc verify, IDF, version app, phiên bản CMake/Ninja/compiler và hash config/lockfile. Verify độc lập trên binary cũ không chứng minh binary được build từ source hiện tại; CI dùng workspace sạch và build rồi verify trong cùng bước. Local dirty không tương đương build đúng commit sạch. Không upload nguyên `.local`, sdkconfig, cache, source ESP-DL, flash/NVS, database, backup hoặc raw log vận hành. Không công bố artifact chứa dữ liệu mặt. Không dùng checksum như chữ ký tin cậy nếu chưa có chuỗi phát hành được xác thực.
-
-Khi CI xanh, phần mềm đạt các kiểm tra của lượt đó. Chưa có bằng chứng bo mới, camera hay khóa hoạt động. Quy trình CD/secrets/SemVer hiện là [đề xuất](../plans/ke-hoach-cmake-ninja-ci-cd.md#4-cd-phiên-bản-và-secrets--đề-xuất-chưa-bật); chưa cấu hình deployment hoặc secrets trên remote.
+`build_context` trong JSON ghi tên project và app binary từ metadata, revision/dirty state tại lúc verify, IDF, version app, phiên bản CMake/Ninja/compiler và hash config/lockfile. Verify độc lập trên binary cũ chỉ xác minh binary đó. Không upload nguyên `.local`, sdkconfig, cache, source ESP-DL, flash/NVS, database, backup hoặc raw log vận hành. Không công bố artifact chứa dữ liệu mặt.

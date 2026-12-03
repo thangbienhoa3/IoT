@@ -478,3 +478,8 @@ Bước tiếp theo: triển khai D6 (`https://iot.vuquangthang.xyz` qua Mắt B
   - **Ca 6 (`match 100`, 5 lô, `errors = 0`):** Lô `f1 = 83/100` đạt **`delta_int = 0 B`, `delta_psram = 0 B`**, `min_int = 165.943 B`, `largest_dma = 104.448 B`, `stack_hwm = 10.912 / 16.384 B`, `det_p50 = 40,40 ms`, `det_p95 = 41,76 ms`, `feat_p50 = 253,74 ms`.
 - Đã nạp trả `kit-console 0.2.2` về `ota_0 (0x20000)` qua `scripts/flash-kit-app-only.sh --confirm-app-only --require-mqtt`. Không sửa `kit-console/partitions.csv`, `board.hpp` hay pinout LCD/loa.
 - **Giới hạn & Bước tiếp theo:** Bỏ qua **Ca 5 (`fmulti` 2 mặt thật cùng lúc)** trên bo do chỉ có 1 người thử (logic nhiều mặt đã đạt host unit test B3.1). Mốc tiếp theo là **B4 — Kho mẫu bền vững (model version/checksum, không tự format khi hỏng, giữ mẫu qua reboot)**.
+
+## 38. Kiểm tra mã nguồn và host sanitizer trong CI — 03/12/2026
+
+- Thêm hai job CI kiểm tra mã nguồn/pinout và build Web Console/chạy host test OTA với ASan/UBSan. Cấu hình ClangFormat chỉ áp dụng cho file C/C++ thay đổi trong PR. Cách chạy local và phạm vi kiểm tra nằm trong [hướng dẫn build và CI](../how-to/build-va-ci.md).
+- Trên máy local, build TypeScript/Vite, pinout (10 GPIO), 2 test pinout, 10 test registry và test OTA với ASan/UBSan đều đạt. Bước tiếp theo là xác nhận lượt chạy GitHub Actions, gồm Gitleaks và Cppcheck. Lượt này chưa build ESP-IDF hoặc thử trên bo.

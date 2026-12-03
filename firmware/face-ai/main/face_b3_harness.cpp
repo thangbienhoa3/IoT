@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string_view>
@@ -269,8 +270,10 @@ private:
 
     const char *selftest_failure() {
         kit::FaceService temporary(config_);
+        const auto image_size = static_cast<size_t>(reinterpret_cast<uintptr_t>(image_end) -
+                                                    reinterpret_cast<uintptr_t>(image_start));
         dl::image::jpeg_img_t jpeg = {.data = const_cast<uint8_t *>(image_start),
-                                      .data_len = size_t(image_end - image_start)};
+                                      .data_len = image_size};
         auto img = dl::image::sw_decode_jpeg(jpeg, dl::image::DL_IMAGE_PIX_TYPE_RGB888);
         if (!img.data || img.width <= 0 || img.height <= 0) {
             heap_caps_free(img.data);

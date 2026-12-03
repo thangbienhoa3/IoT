@@ -22,7 +22,8 @@ for directory in (registry.firmware_path('kit_console'), root / 'tools/kit-conso
         if path.is_file() and not any(p in ('node_modules', 'managed_components', 'dist') for p in path.parts):
             paths.append(path)
 for path in (root / 'scripts').glob('*kit*'):
-    if path.is_file(): paths.append(path)
+    if path.is_file():
+        paths.append(path)
 output = {
     'date': '2026-11-12', 'environment': {'node':'22.23.3', 'esp_idf':'5.4.3', 'host':'macOS', 'native_sanitizer':'UBSan'},
     'backend_cases': cases, 'native_cases': core, 'artifact': verification,

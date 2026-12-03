@@ -1,0 +1,77 @@
+name: CI
+
+on: [pull_request, push, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  stage1-source-verification:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Quét secret trong cây mã nguồn
+        run: |
+          docker run --rm --network none -v "$PWD:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1 dir --redact /repo
+      - name: Cài công cụ phân tích
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-format-18 cppcheck shellcheck
+          python3 -m venv "$RUNNER_TEMP/ci-lint"
+          "$RUNNER_TEMP/ci-lint/bin/pip" install ruff==0.11.13
+      - name: Kiểm tra định dạng C/C++ thay đổi trong PR
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          git diff --name-only -z --diff-filter=ACMRT "$BASE_SHA...$HEAD_SHA" -- \
+            '*.c' '*.cc' '*.cpp' '*.cxx' '*.h' '*.hh' '*.hpp' '*.hxx' \
+            ':(exclude)firmware/kit-console/main/kit_font_vi.c' \
+            ':(exclude,glob)**/managed_components/**' ':(exclude,glob)**/build/**' |
+            xargs -0 -r clang-format-18 --dry-run --Werror --
+      - name: Phân tích C/C++
+        run: |
+          kit="$(python3 scripts/firmware.py path kit_console)"
+          cppcheck --enable=warning,performance,portability --error-exitcode=1 \
+            --suppress=missingIncludeSystem -i"$kit/main/kit_font_vi.c" "$PWD"/firmware/*/main/
+      - name: Kiểm tra Python
+        run: '"$RUNNER_TEMP/ci-lint/bin/ruff" check scripts/'
+      - name: Kiểm tra Bash
+        run: shellcheck --severity=warning scripts/*.sh tests/host/run.sh
+      - name: Kiểm tra pinout và registry firmware
+        run: |
+          python3 scripts/check_pinout.py
+          python3 -m unittest discover -s scripts -p test_pinout.py
+          python3 -m unittest scripts/test_firmware_registry.py
+
+  stage2-web-and-host-sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: '22'
+      - name: Kiểm tra URL bên ngoài trong Web Console
+        shell: bash
+        run: |
+          if grep -riInE 'https?://' tools/kit-console/web/; then
+            echo 'Web Console phải dùng tài nguyên cục bộ.' >&2
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
+      - name: Build Kit Console
+        working-directory: tools/kit-console
+        run: |
+          npm ci
+          npm run build
+      - name: Chạy C++17 host test với ASan và UBSan
+        run: bash tests/host/run.sh
