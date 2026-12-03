@@ -2,9 +2,31 @@
 """Verify local build artifacts without opening a serial port."""
 import hashlib
 import json
+from pathlib import Path
+import re
 import subprocess
 from build_context import build_artifact, build_context, idf_python
-from firmware_registry import FirmwareRegistry
+from firmware import face_store_partition_artifact
+from firmware_registry import FirmwareRegistry, relative_path
+
+
+def verify_production_isolation(build, description):
+    config = Path(description["config_file"]).read_text().splitlines()
+    if any(line.startswith(("CONFIG_FACE_B4_FAULT_INJECTION=", "CONFIG_FACE_SMOKE_B4="))
+           for line in config):
+        raise ValueError("Kit Console chứa cấu hình dành riêng harness B4")
+    elf = (build / relative_path(description["app_elf"], "app_elf")).resolve()
+    if build.resolve() not in elf.parents or not elf.is_file():
+        raise ValueError("Thiếu ELF trong thư mục build Kit Console")
+    compiler = Path(description["c_compiler"])
+    nm = compiler.with_name(compiler.name.removesuffix("-gcc") + "-nm")
+    symbols = subprocess.check_output([str(nm), "--defined-only", "--demangle", str(elf)], text=True)
+    if re.search(r"face_b4|fault_injection|inject_(?:corrupt_slot|model_mismatch|partial_wipe|uncommitted_slot)",
+                 symbols, re.IGNORECASE):
+        raise ValueError("Kit Console chứa symbol harness hoặc tiêm lỗi B4")
+    if re.search(r"\besp_vfs_spiffs_register\b", symbols):
+        raise ValueError("Kit Console chứa chức năng mount SPIFFS có thể ghi đè assets")
+
 
 def main():
     registry = FirmwareRegistry()
@@ -19,7 +41,8 @@ def main():
         raise SystemExit('Image header/checksum không hợp lệ')
     if not 0 < image.stat().st_size <= limit:
         raise SystemExit('App vượt phân vùng hoặc rỗng')
-    partition = build / 'partition_table/partition-table.bin'
+    partition = face_store_partition_artifact(build)
+    verify_production_isolation(build, description)
     for filename in (image, partition, build / 'bootloader/bootloader.bin'):
         if not filename.is_file() or filename.stat().st_size == 0:
             raise SystemExit('Thiếu artifact: ' + filename.name)
@@ -34,6 +57,7 @@ def main():
         'app_partition_bytes': limit,
         'app_free_bytes': limit - image.stat().st_size,
         'portal_source_bytes': len(text.encode()),
+        'face_store_partition_and_production_isolation': 'PASS',
         'physical_device_tested': False,
         'runtime_heap_measured': False,
     }
@@ -44,5 +68,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as error:
         raise SystemExit(str(error)) from error

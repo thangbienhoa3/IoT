@@ -2,12 +2,46 @@
 """Build và kiểm tra firmware bằng Logical ID, chỉ thao tác trên file."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
 
-from firmware_registry import FirmwareRegistry, ROOT
+from firmware_registry import FirmwareRegistry, ROOT, read_json, relative_path
+
+
+def face_store_partition_table(*, legacy=False):
+    """Bảng chuẩn B4.0 theo định dạng binary ESP-IDF, kể cả phần đệm và checksum."""
+    entries = [
+        (1, 0x02, 0x9000, 0x4000, b"nvs"),
+        (1, 0x00, 0xD000, 0x2000, b"otadata"),
+        (1, 0x01, 0xF000, 0x1000, b"phy_init"),
+        (0, 0x10, 0x20000, 0x3F0000, b"ota_0"),
+        (0, 0x11, 0x410000, 0x3F0000, b"ota_1"),
+        (1, 0x82, 0x800000, 0x800000 if legacy else 0x7C0000, b"assets"),
+    ]
+    if not legacy:
+        entries.append((1, 0x40, 0xFC0000, 0x40000, b"face_store"))
+    table = b"".join(struct.pack("<HBBII16sI", 0x50AA, *entry, 0) for entry in entries)
+    checksum = bytes.fromhex("ebeb") + b"\xff" * 14 + hashlib.md5(table, usedforsecurity=False).digest()
+    return (table + checksum).ljust(0xC00, b"\xff")
+
+
+def face_store_partition_artifact(build):
+    build = build.resolve()
+    flasher = read_json(build / "flasher_args.json")
+    entry = flasher["partition-table"]
+    relative = relative_path(entry["file"], "partition-table.file")
+    artifact = (build / relative).resolve()
+    if (entry["offset"] != "0x8000" or entry["encrypted"] != "false"
+            or flasher["flash_files"].get("0x8000") != entry["file"]
+            or build not in artifact.parents):
+        raise ValueError("Metadata bảng phân vùng B4.0 không khớp")
+    if artifact.read_bytes() != face_store_partition_table():
+        raise ValueError("Artifact bảng phân vùng B4.0 không khớp layout được phép")
+    return artifact
 
 
 def verifier_args(logical_id, profile):
@@ -74,7 +108,7 @@ def main():
         if command == "path":
             subparser.add_argument("--output", action="store_true")
         if command in ("build", "verify"):
-            subparser.add_argument("--profile", choices=("b2", "b3"))
+            subparser.add_argument("--profile", choices=("b2", "b3", "b4"))
     commands.add_parser("sdk-env", help="Xuất thiết lập cho idf-env.sh")
     args = parser.parse_args()
     registry = FirmwareRegistry()
