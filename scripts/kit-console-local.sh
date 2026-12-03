@@ -23,7 +23,7 @@ start_database() {
  fi
  if ! "$MDBIN/mariadb-admin" --no-defaults --socket="$LOCAL_SOCKET" -u root ping >/dev/null 2>&1; then
   nohup "$MDBIN/mariadbd" --no-defaults --datadir="$LOCAL_DATA" --socket="$LOCAL_SOCKET" --pid-file="$LOCAL_ROOT/server.pid" --skip-networking --innodb-buffer-pool-size=64M --log-error="$LOCAL_ROOT/server.log" > "$LOCAL_ROOT/launcher.log" 2>&1 < /dev/null &
-  for attempt in {1..100}; do
+  for _attempt in {1..100}; do
    if "$MDBIN/mariadb-admin" --no-defaults --socket="$LOCAL_SOCKET" -u root ping >/dev/null 2>&1; then break; fi
    sleep 0.1
   done

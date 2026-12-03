@@ -18,7 +18,7 @@ SESSION="$(mktemp -d "/tmp/kit-console-maria.XXXXXX")"
 "$MARIADBD" --no-defaults --datadir="$SESSION/data" --socket="$SESSION/server.sock" --pid-file="$SESSION/server.pid" --skip-networking --log-error="$SESSION/server.log" --innodb-buffer-pool-size=64M &
 DBPID=$!
 trap '"$MDBIN/mariadb-admin" --no-defaults --socket="$SESSION/server.sock" -u root shutdown >/dev/null 2>&1 || true; wait "$DBPID" || true; echo "Log/data test giữ tại: $SESSION"' EXIT
-for attempt in {1..100}; do
+for _attempt in {1..100}; do
   if "$MDBIN/mariadb-admin" --no-defaults --socket="$SESSION/server.sock" -u root ping >/dev/null 2>&1; then break; fi
   kill -0 "$DBPID"
   sleep 0.1
