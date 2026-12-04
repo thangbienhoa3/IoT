@@ -182,6 +182,7 @@ class Worker {
     std::optional<FaceCommand> enrolled_;
     std::optional<FaceEvent> unlogged_;
     Notice notice_{};
+    uint64_t led_activity_until_ = 0;
     std::string route_, device_;
     uint64_t next_frame_ = 0, next_watch_ = 0, next_camera_ = 0, next_flush_ = 0;
     uint64_t capture_until_ = 0, hold_since_ = 0, next_embedding_ = 0, session_ = 0, notice_at_ = 0;
@@ -213,7 +214,8 @@ void Worker::refresh(uint64_t now) {
                    stamp(),
                    notice_,
                    model_ready_,
-                   enrolled_.has_value()};
+                   enrolled_.has_value(),
+                   led_activity_until_};
 }
 
 void Worker::notice(Icon icon, const char *text, uint64_t now, bool enroll, unsigned progress) {
@@ -227,6 +229,8 @@ void Worker::notice(Icon icon, const char *text, uint64_t now, bool enroll, unsi
     notice_.enroll = enroll;
     notice_.icon = icon;
     notice_.progress = progress;
+    if (icon == Icon::kSuccess)
+        led_activity_until_ = now_ms() + 400;
     std::snprintf(notice_.text, sizeof(notice_.text), "%s", text);
     refresh(now);
 }
@@ -569,6 +573,7 @@ void Worker::watch(uint64_t now) {
         match.status != MatchStatus::kAmbiguous)
         return;
     now = now_ms();
+    led_activity_until_ = std::max(led_activity_until_, now + 150);
     if (now < next_watch_)
         return;
     next_watch_ = now + watch_gap_ms;

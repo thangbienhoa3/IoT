@@ -45,6 +45,24 @@ void display_priority_and_stamp() {
     assert(!face_notice_current({7, 2, 2}, now, 199, 200));
 }
 
+void face_led_patterns() {
+    using I = FaceIcon;
+    assert(!face_status_led_on(false, false, false, I::kText, 0, 0));
+    assert(face_status_led_on(false, false, false, I::kText, 1149, 1150));
+    assert(!face_status_led_on(false, false, false, I::kText, 1150, 1150));
+    assert(face_status_led_on(false, false, true, I::kAligning, 499, 0));
+    assert(!face_status_led_on(false, false, true, I::kAligning, 500, 0));
+    assert(face_status_led_on(false, false, true, I::kAligning, 1000, 0));
+    assert(face_status_led_on(false, false, true, I::kHolding, 149, 0));
+    assert(!face_status_led_on(false, false, true, I::kHolding, 150, 400));
+    assert(face_status_led_on(false, false, true, I::kHolding, 300, 0));
+    assert(!face_status_led_on(false, false, false, I::kHolding, 300, 0));
+    assert(face_status_led_on(false, false, false, I::kSuccess, 1399, 1400));
+    assert(!face_status_led_on(false, false, false, I::kSuccess, 1400, 1400));
+    assert(!face_status_led_on(true, false, true, I::kHolding, 0, 400));
+    assert(!face_status_led_on(false, true, false, I::kSuccess, 0, 400));
+}
+
 void firmware_health() {
     assert(!face_firmware_healthy(false, 6000, 1000, 5800));
     assert(!face_firmware_healthy(true, 10, 1000, 5800));
@@ -59,5 +77,6 @@ int main() {
     button_edges();
     display_priority_and_stamp();
     firmware_health();
-    std::puts("B5.2 điều phối runtime: 3 nhóm kiểm thử đạt");
+    face_led_patterns();
+    std::puts("Điều phối Face AI: 4 nhóm kiểm thử đạt");
 }

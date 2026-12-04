@@ -30,6 +30,8 @@ Hai profile tách riêng build, sdkconfig, log và báo cáo verify bằng hậu
 
 Task `kit_face` chạy ở Core 1. Sau khi bật Wi-Fi, Kit lấy hoặc tạo khóa HMAC trong namespace NVS `face_sec`. Nếu kho đã chuyển sang HMAC mà thiếu khóa, Kit khóa kho mẫu và vẫn kết nối MQTT. Kết quả ghi mẫu và các sự kiện Watch/thử được lưu trong KFEO. Trang đối soát `face.catalog` chỉ nằm trong RAM. Kit đóng camera trước khi OTA kiểm tra bộ nhớ. Khi đổi đích MQTT, log đang chờ chỉ được gửi về đích cũ để tránh lộ thông tin nhận diện. Hãy chờ các sự kiện ở đích cũ được xác nhận trước khi đổi đích.
 
+Profile `face` dùng LED đơn trên IO2 để báo trạng thái. Đèn nháy chậm khi căn mặt, nháy nhanh khi giữ yên, sáng 150 ms sau lần quét Watch có khuôn mặt hợp lệ và 400 ms khi báo thành công. Đèn tắt khi nhàn rỗi, trong OTA và khi xác minh bản cập nhật. Đặt `CONFIG_KIT_FACE_STATUS_LED_GPIO=-1` để tắt tính năng, hoặc tắt `CONFIG_KIT_FACE_STATUS_LED_ACTIVE_HIGH` nếu dùng LED kích mức thấp. Vòng lặp chính cập nhật LED cùng màn hình, theo nhịp xử lý hiện có.
+
 Khi màn hình báo khoảng cách phù hợp, nhả BOOT sau 50–800 ms để bắt đầu giữ yên 3 giây. Giữ BOOT từ 3 giây vẫn mở portal Wi-Fi. Màn hình ưu tiên OTA, ghi mẫu, tin nhắn từ Web rồi đến nhận diện. Hành vi, ngân sách heap động và hiển thị cần nghiệm thu trên bo ở B5.5. [Hợp đồng MQTT v1.1](../../docs/reference/kit-console-mqtt-protocol.md#b5--lệnh-và-sự-kiện-nhận-diện-khuôn-mặt)
 
 ## D3.1 — Bản thử MQTT/TLS

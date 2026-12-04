@@ -4,7 +4,7 @@
 #include "mqtt_protocol.hpp"
 
 namespace face_worker {
-enum class Icon : uint8_t { kText, kAligning, kHolding, kSuccess, kError };
+using Icon = kit::FaceIcon;
 
 struct Notice {
     kit::FaceDisplayStamp stamp{};
@@ -20,6 +20,7 @@ struct Snapshot {
     kit::FaceDisplayStamp stamp{};
     Notice notice{};
     bool firmware_ready = false, enrolling = false;
+    uint64_t led_activity_until = 0;
 };
 
 struct Reply {

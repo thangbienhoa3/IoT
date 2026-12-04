@@ -46,6 +46,15 @@ config KIT_FACE_AI
     bool "Bật Face AI"
     depends on KIT_TRANSPORT_MQTT
     default n
+config KIT_FACE_STATUS_LED_GPIO
+    int "GPIO đèn trạng thái Face AI (-1 để tắt)"
+    depends on KIT_FACE_AI
+    range -1 48
+    default 2
+config KIT_FACE_STATUS_LED_ACTIVE_HIGH
+    bool "Đèn trạng thái sáng ở mức cao"
+    depends on KIT_FACE_AI
+    default y
 config KIT_FACE_MATCH_INTERVAL_MS
     int "Chu kỳ nhận diện (ms)"
     depends on KIT_FACE_AI

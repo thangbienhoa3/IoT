@@ -50,6 +50,19 @@ constexpr bool face_firmware_healthy(bool models, uint64_t now, uint64_t ready_s
            now - heartbeat < 8000;
 }
 
+enum class FaceIcon : uint8_t { kText, kAligning, kHolding, kSuccess, kError };
+
+constexpr bool face_status_led_on(bool ota_active, bool ota_verifying, bool enrolling,
+                                  FaceIcon icon, uint64_t now_ms, uint64_t activity_until_ms) {
+    if (ota_active || ota_verifying)
+        return false;
+    if (enrolling && icon == FaceIcon::kHolding)
+        return now_ms % 300 < 150;
+    if (enrolling && icon == FaceIcon::kAligning)
+        return now_ms % 1000 < 500;
+    return now_ms < activity_until_ms;
+}
+
 enum class FaceDisplayPriority { kIdle, kWatch, kWeb, kEnroll, kOta };
 
 constexpr FaceDisplayPriority face_display_priority(bool ota, bool enroll, uint64_t now,

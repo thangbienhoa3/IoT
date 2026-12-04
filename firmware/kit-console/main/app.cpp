@@ -4,6 +4,9 @@
 #ifdef CONFIG_KIT_FACE_AI
 #include "display.hpp"
 #include "face_worker.hpp"
+#if CONFIG_KIT_FACE_STATUS_LED_GPIO >= 0
+#include "camera_ov3660.hpp"
+#endif
 #endif
 #ifndef CONFIG_KIT_TRANSPORT_MQTT
 #include "auth.hpp"
@@ -42,6 +45,33 @@
 #include <mutex>
 #include <string>
 namespace {
+#if defined(CONFIG_KIT_FACE_AI) && CONFIG_KIT_FACE_STATUS_LED_GPIO >= 0
+constexpr auto face_led_gpio = static_cast<gpio_num_t>(CONFIG_KIT_FACE_STATUS_LED_GPIO);
+#ifdef CONFIG_KIT_FACE_STATUS_LED_ACTIVE_HIGH
+constexpr bool face_led_active_high = true;
+#else
+constexpr bool face_led_active_high = false;
+#endif
+
+constexpr bool face_led_pin_available(int gpio) {
+    constexpr int reserved[] = {board::lcd_bl,       board::lcd_mosi,     board::lcd_clk,
+                                board::lcd_dc,       board::lcd_rst,      board::lcd_cs,
+                                board::speaker_dout, board::speaker_bclk, board::speaker_lrck,
+                                board::boot};
+    for (int pin : reserved) {
+        if (gpio == pin)
+            return false;
+    }
+    for (int pin : cam::guard::camera_pins) {
+        if (gpio == pin)
+            return false;
+    }
+    return GPIO_IS_VALID_OUTPUT_GPIO(gpio) && (gpio < 26 || gpio > 37) && gpio != 43 && gpio != 44;
+}
+static_assert(face_led_pin_available(face_led_gpio),
+              "GPIO đèn Face AI không dùng được hoặc bị trùng");
+#endif
+
 constexpr const char *NS = "kit_console";
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
 constexpr bool mqtt_mode = true;
@@ -918,6 +948,11 @@ extern "C" void app_main() {
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
     mqtt_transport::init();
 #endif
+#if defined(CONFIG_KIT_FACE_AI) && CONFIG_KIT_FACE_STATUS_LED_GPIO >= 0
+    bool led_state = false;
+    ESP_ERROR_CHECK(gpio_set_level(face_led_gpio, !face_led_active_high));
+    ESP_ERROR_CHECK(gpio_set_direction(face_led_gpio, GPIO_MODE_OUTPUT));
+#endif
     ESP_ERROR_CHECK(display_init() ? ESP_OK : ESP_FAIL);
     gpio_set_direction(static_cast<gpio_num_t>(board::boot), GPIO_MODE_INPUT);
     gpio_set_pull_mode(static_cast<gpio_num_t>(board::boot), GPIO_PULLUP_ONLY);
@@ -1074,7 +1109,19 @@ extern "C" void app_main() {
             face_worker::resume_after_ota();
         if (!ota_verifying)
             face_worker::boot_verified();
-        display_tick(now_ms(), ota_busy, ota_verifying, face);
+        const auto display_now = now_ms();
+        display_tick(display_now, ota_busy, ota_verifying, face);
+#if CONFIG_KIT_FACE_STATUS_LED_GPIO >= 0
+        const bool enrolling =
+            face.enrolling && face.notice.enroll && face.notice.stamp == face.stamp;
+        const bool want =
+            kit::face_status_led_on(ota_busy, ota_verifying, enrolling, face.notice.icon,
+                                    display_now, face.led_activity_until);
+        if (want != led_state) {
+            gpio_set_level(face_led_gpio, want == face_led_active_high);
+            led_state = want;
+        }
+#endif
         const bool face_ready = face.firmware_ready, lcd_ready = display_ready();
 #else
         constexpr bool face_ready = true, lcd_ready = true;
