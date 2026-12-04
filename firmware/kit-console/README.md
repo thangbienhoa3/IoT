@@ -1,6 +1,6 @@
 # Firmware Kit Console
 
-Firmware ESP32-S3 độc lập dựa trên pinout và cơ chế tham khảo từ kit XiaoZhi. Tự quản lý Wi-Fi và portal. Bản mặc định đăng ký/ghép nối qua WebSocket LAN. Bản thử D3.1 dùng MQTT/TLS. Firmware chưa tích hợp cloud XiaoZhi, camera, nhận diện, microphone hay điều khiển khóa. Giữ chân loa nhưng chưa khởi tạo I2S/phát âm báo.
+Firmware ESP32-S3 độc lập dựa trên pinout và cơ chế tham khảo từ kit XiaoZhi. Tự quản lý Wi-Fi và portal. Bản mặc định đăng ký/ghép nối qua WebSocket LAN. Bản thử D3.1 dùng MQTT/TLS. Profile Face B5.2 chạy camera và model để nhận diện cục bộ, ghi mẫu theo lệnh MQTT và gửi sự kiện về Backend. Điều khiển khóa thật thuộc mốc sau. Giữ chân loa nhưng chưa khởi tạo I2S/phát âm báo.
 
 [Bản thảo bàn giao lịch sử ngày 12/11/2026](../../docs/archive/dac-ta-ban-giao-kit-console.md) giải thích từng hàm, luồng gọi, state machine, dữ liệu, API và giới hạn kiểm chứng tại mốc phân tích. Đối chiếu hash khi tra firmware; phần backend trong bản thảo không phải hướng dẫn vận hành hiện hành. Quy ước tài liệu của dự án ở [mục lục docs](../../docs/README.md).
 
@@ -15,6 +15,22 @@ python3 scripts/verify-kit-console.py
 Script mặc định dùng SDK/toolchain theo [cấu hình firmware](../../config/firmware.json). Có thể dùng `IOT_SDK_ROOT` hoặc `IDF_PATH`/`IDF_TOOLS_PATH` ngoài repository. Cần ESP-IDF 5.4.3 và toolchain ESP32-S3 đã cài; `export.sh` tự chọn Python environment. Build gọi CMake qua `idf.py -G Ninja`, xuất `compile_commands.json` và tự verify artifact. Component Manager tải `esp_websocket_client 1.6.1`, `lvgl 9.2.2`; lockfile có hash. Không có tùy chọn flash, không mở serial. Xem [hướng dẫn build và CI](../../docs/how-to/build-va-ci.md).
 
 Artifacts, sdkconfig và log ở `.local/kit-console/`; verifier đọc tên file app trong `build/project_description.json`. `verification.json` ghi kích thước/hash, `image-info.txt` ghi kiểm tra cấu trúc. `.bin/.elf/.map` nằm ngoài Git. File app không phải ảnh flash gộp để ghi tại offset 0.
+
+## B5.2 — Build profile MQTT và Face
+
+```sh
+python3 scripts/firmware.py build kit_console
+python3 scripts/firmware.py build kit_console --profile mqtt
+python3 scripts/firmware.py build kit_console --profile face
+```
+
+Bản mặc định dùng WebSocket. Profile `mqtt` thêm `sdkconfig.mqtt.defaults`. Profile `face` thêm tiếp `sdkconfig.face.defaults`, lấy ESP-DL ghim từ `.local/face-smoke-session/esp-dl` và dùng lại các component đã tải trong `firmware/face-ai/managed_components/` của Face AI. Nếu thiếu thư mục component, chuẩn bị SDK và chạy lệnh build `face_recognition` trong [hướng dẫn Face AI](../face-ai/README.md) để Component Manager tải đúng các phiên bản.
+
+Hai profile tách riêng build, sdkconfig, log và báo cáo verify bằng hậu tố `-mqtt` hoặc `-face`. Nếu đã build Face trước B5.2, dùng `IOT_OUTPUT_ROOT="$PWD/.local/b52"` cho lần build đầu để sdkconfig mới nhận cấu hình ghim LwIP và MQTT vào Core 0. Bản Face dùng lockfile riêng trong `build-face/`. Ví dụ, kiểm tra lại ảnh đã build bằng `python3 scripts/firmware.py verify kit_console --profile face` và đọc `verification-face.json` cùng `firmware-size-face.log` dưới thư mục output.
+
+Task `kit_face` chạy ở Core 1. Sau khi bật Wi-Fi, Kit lấy hoặc tạo khóa HMAC trong namespace NVS `face_sec`. Nếu kho đã chuyển sang HMAC mà thiếu khóa, Kit khóa kho mẫu và vẫn kết nối MQTT. Kết quả ghi mẫu và các sự kiện Watch/thử được lưu trong KFEO. Trang đối soát `face.catalog` chỉ nằm trong RAM. Kit đóng camera trước khi OTA kiểm tra bộ nhớ. Khi đổi đích MQTT, log đang chờ chỉ được gửi về đích cũ để tránh lộ thông tin nhận diện. Hãy chờ các sự kiện ở đích cũ được xác nhận trước khi đổi đích.
+
+Khi màn hình báo khoảng cách phù hợp, nhả BOOT sau 50–800 ms để bắt đầu giữ yên 3 giây. Giữ BOOT từ 3 giây vẫn mở portal Wi-Fi. Màn hình ưu tiên OTA, ghi mẫu, tin nhắn từ Web rồi đến nhận diện. Hành vi, ngân sách heap động và hiển thị cần nghiệm thu trên bo ở B5.5. [Hợp đồng MQTT v1.1](../../docs/reference/kit-console-mqtt-protocol.md#b5--lệnh-và-sự-kiện-nhận-diện-khuôn-mặt)
 
 ## D3.1 — Bản thử MQTT/TLS
 

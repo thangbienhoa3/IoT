@@ -40,7 +40,9 @@ def build_context(registry, build, description):
               for line in cache.splitlines() if ":" in line and "=" in line and not line.startswith(("#", "//"))}
     def version(command):
         return subprocess.check_output([command, "--version"], text=True).splitlines()[0]
-    lock = Path(description["project_path"]) / "dependencies.lock"
+    lock = build / "dependencies.lock"
+    if not lock.is_file():
+        lock = Path(description["project_path"]) / "dependencies.lock"
     return {"generator": "Ninja", "idf_version": description["git_revision"],
             "project_name": description["project_name"], "app_bin": description["app_bin"],
             "project_version": description["project_version"], "revision": revision,

@@ -12,6 +12,9 @@ import sys
 from firmware_registry import FirmwareRegistry, ROOT, read_json, relative_path
 
 
+PROFILES = {"face_recognition": ("b2", "b3", "b4"), "kit_console": ("mqtt", "face")}
+
+
 def face_store_partition_table(*, legacy=False):
     """Bảng chuẩn B4.0 theo định dạng binary ESP-IDF, kể cả phần đệm và checksum."""
     entries = [
@@ -69,10 +72,13 @@ def build(registry, logical_id, profile):
                                  "Đặt IOT_OUTPUT_ROOT tới thư mục output mới.")
     sdkconfig = output / f"sdkconfig{suffix}"
     defaults = [str(project / "sdkconfig.defaults")]
+    if logical_id == "kit_console" and profile == "face":
+        defaults.append(str(project / "sdkconfig.mqtt.defaults"))
     if profile:
         defaults.append(str(project / f"sdkconfig.{profile}.defaults"))
     output.mkdir(parents=True, exist_ok=True)
-    log_name = "firmware-build.log" if logical_id == "kit_console" else f"build-{profile or 'current'}.log"
+    log_name = (f"firmware-build{suffix}.log" if logical_id == "kit_console"
+                else f"build-{profile or 'current'}.log")
     subprocess.run(
         ["bash", "-e", "-o", "pipefail", "-c", '''
 source "$1"
@@ -92,7 +98,7 @@ if [[ -n "$size_log" ]]; then
 fi
 python "$@"
 ''', "firmware-build", str(ROOT / "scripts/idf-env.sh"), str(output / log_name),
-         str(output / "firmware-size.log") if logical_id == "kit_console" else "",
+         str(output / f"firmware-size{suffix}.log") if logical_id == "kit_console" else "",
          str(project), str(build_dir), str(sdkconfig), ";".join(defaults),
          *verifier_args(logical_id, profile)],
         check=True,
@@ -108,7 +114,7 @@ def main():
         if command == "path":
             subparser.add_argument("--output", action="store_true")
         if command in ("build", "verify"):
-            subparser.add_argument("--profile", choices=("b2", "b3", "b4"))
+            subparser.add_argument("--profile")
     commands.add_parser("sdk-env", help="Xuất thiết lập cho idf-env.sh")
     args = parser.parse_args()
     registry = FirmwareRegistry()
@@ -126,8 +132,9 @@ def main():
                           "sdk_root": str(registry.sdk_root), "idf_path": str(registry.idf_path)},
                          ensure_ascii=False, indent=2))
     else:
-        if args.profile and logical_id != "face_recognition":
-            parser.error("--profile chỉ áp dụng cho face_recognition")
+        if args.profile is not None and args.profile not in PROFILES.get(logical_id, ()):
+            allowed = ", ".join(PROFILES.get(logical_id, ()))
+            parser.error(f"--profile không hợp lệ cho {logical_id}. Giá trị hỗ trợ: {allowed}")
         if args.command == "build":
             build(registry, logical_id, args.profile)
         else:
