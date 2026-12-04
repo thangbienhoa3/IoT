@@ -10,31 +10,31 @@ import { InfoTip } from "./info-tip.js";
 
 const faceTips = {
   health: {
-    label: "Sức khỏe kho (health)",
-    text: 'Tình trạng xác thực toàn vẹn dữ liệu sinh trắc học (HMAC-SHA256) trên bộ nhớ flash face_store của ESP32-S3. Chỉ khi "Hoạt động bình thường" kit mới cho phép nhận diện.',
+    label: "Trạng thái kho",
+    text: 'Tình trạng xác thực toàn vẹn dữ liệu sinh trắc học (HMAC-SHA256) trên bộ nhớ flash face_store của ESP32-S3. Chỉ khi "Bình thường" kit mới cho phép nhận diện.',
   },
   capacity: {
-    label: "Số mẫu (count / capacity)",
+    label: "Số mẫu",
     text: "Số mẫu khuôn mặt đang lưu cục bộ trên kit (tối đa 32 mẫu, mỗi người tối đa 5 mẫu). Chỉ lưu vector đặc trưng trên bo, không gửi ảnh mặt lên máy chủ.",
   },
   epoch: {
-    label: "Epoch",
+    label: "Chu kỳ kho (epoch)",
     text: "Số chu kỳ của kho mẫu. Tự động tăng thêm 1 sau mỗi lần xóa trắng toàn bộ kho để đảm bảo mã mẫu mới không bị nhầm với mẫu đã xóa trước đó.",
   },
   generation: {
-    label: "Thế hệ (Generation)",
-    text: "Số phiên bản tăng dần sau mỗi lần thêm hoặc xóa mẫu trong cùng một Epoch. Dùng để chặn thao tác từ tab cũ bị lỗi thời (STALE_STATE) và phát hiện khôi phục dữ liệu cũ.",
+    label: "Phiên bản dữ liệu (generation)",
+    text: "Số phiên bản tăng dần sau mỗi lần thêm hoặc xóa mẫu trong cùng chu kỳ kho. Dùng để chặn thao tác từ tab cũ bị lỗi thời (STALE_STATE) và phát hiện khôi phục dữ liệu cũ.",
   },
   camera: {
-    label: "Camera (OV3660)",
-    text: "Trạng thái cảm biến camera trên kit. Camera sẽ tự tạm tắt trong lúc cập nhật OTA để nhường RAM và tự bật lại nếu OTA hủy.",
+    label: "Camera",
+    text: "Trạng thái cảm biến camera (OV3660) trên kit. Camera sẽ tự tạm tắt trong lúc cập nhật OTA để nhường RAM và tự bật lại nếu OTA hủy.",
   },
   outboxPending: {
-    label: "Hàng đợi bền (Outbox pending)",
+    label: "Sự kiện chờ gửi (outbox)",
     text: "Số sự kiện nhận diện hoặc kết quả lệnh đang được lưu bền trên flash KFEO của kit chờ máy chủ ghi DB và gửi xác nhận (không mất khi mất mạng hay mất điện).",
   },
   outboxDropped: {
-    label: "Đã bỏ mục (Outbox dropped)",
+    label: "Sự kiện bị bỏ (outbox)",
     text: "Số sự kiện nhận diện bị bỏ do hàng đợi đầy, quá hạn 24 giờ hoặc vượt giới hạn ghi offline trong ngày. Kết quả lệnh đăng ký/xóa có 4 ô riêng nên không bị đẩy mất.",
   },
   sync: {
@@ -121,7 +121,7 @@ type FaceStatus = FaceFlags & {
 };
 
 const healthLabels: Record<FaceHealth, string> = {
-  healthy: "Hoạt động bình thường",
+  healthy: "Bình thường",
   recovered_untrusted: "Đã phục hồi, chưa xác minh",
   commit_unknown: "Chưa xác nhận lần ghi",
   wipe_pending: "Đang chờ hoàn tất xóa kho",
@@ -249,7 +249,7 @@ function FaceTable({
       </div>
       {children.length > 0 ? (
         <div
-          className="table-wrap"
+          className="table-wrap table-wrap-scroll"
           tabIndex={0}
           role="region"
           aria-label={title}
@@ -529,7 +529,7 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
             <dl className="face-metrics">
               <div className="face-metric-card">
                 <dt className="metric-label-row">
-                  <span>Sức khỏe kho</span>
+                  <span>Trạng thái kho</span>
                   <InfoTip {...faceTips.health} />
                 </dt>
                 <dd
@@ -553,14 +553,14 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
               </div>
               <div className="face-metric-card">
                 <dt className="metric-label-row">
-                  <span>Epoch</span>
+                  <span>Chu kỳ kho</span>
                   <InfoTip {...faceTips.epoch} />
                 </dt>
                 <dd className="metric-value mono tabular">{face.epoch}</dd>
               </div>
               <div className="face-metric-card">
                 <dt className="metric-label-row">
-                  <span>Thế hệ</span>
+                  <span>Phiên bản dữ liệu</span>
                   <InfoTip {...faceTips.generation} />
                 </dt>
                 <dd className="metric-value mono tabular">{face.generation}</dd>
@@ -582,14 +582,14 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
               </div>
               <div className="face-metric-card">
                 <dt className="metric-label-row">
-                  <span>Hàng đợi bền</span>
+                  <span>Sự kiện chờ gửi</span>
                   <InfoTip {...faceTips.outboxPending} />
                 </dt>
                 <dd className="metric-value tabular">{face.outbox_pending}</dd>
               </div>
               <div className="face-metric-card">
                 <dt className="metric-label-row">
-                  <span>Đã bỏ mục</span>
+                  <span>Sự kiện bị bỏ</span>
                   <InfoTip {...faceTips.outboxDropped} />
                 </dt>
                 <dd
@@ -905,7 +905,7 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
 
           <div className="face-logs-grid">
             <FaceTable
-              title="Nhật ký nhận diện"
+              title="Lịch sử nhận diện"
               count={data.events.length}
               headers={[
                 "Sự kiện",
@@ -959,7 +959,7 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
             </FaceTable>
 
             <FaceTable
-              title="Lịch sử lệnh Face gần đây"
+              title="Lịch sử thao tác"
               count={commands.length}
               headers={[
                 "Lệnh",
@@ -968,7 +968,7 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
                 "Tạo lúc",
                 "Kết thúc lúc",
               ]}
-              empty="Chưa có lệnh Face."
+              empty="Chưa có thao tác nào được ghi nhận."
             >
               {commands.map((command) => (
                 <tr key={command.id}>

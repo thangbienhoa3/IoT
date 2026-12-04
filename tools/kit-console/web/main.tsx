@@ -1000,7 +1000,12 @@ function Dashboard({
                 <p>Chưa có lệnh LCD nào được gửi.</p>
               </div>
             ) : (
-              <div className="table-wrap">
+              <div
+                className="table-wrap table-wrap-scroll"
+                tabIndex={0}
+                role="region"
+                aria-labelledby="commands-heading"
+              >
                 <table>
                   <thead>
                     <tr>
@@ -1085,7 +1090,12 @@ function Dashboard({
                 <p>Chưa có sự kiện thử nào được ghi nhận.</p>
               </div>
             ) : (
-              <div className="table-wrap">
+              <div
+                className="table-wrap table-wrap-scroll"
+                tabIndex={0}
+                role="region"
+                aria-labelledby="events-heading"
+              >
                 <table>
                   <thead>
                     <tr>
