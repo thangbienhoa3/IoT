@@ -92,3 +92,9 @@ export const RefreshIcon = (p: IconProps) => (
     <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
   </Svg>
 );
+
+export const FaceIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M8 9v1m8-1v1m-7 5c1.7 1.3 4.3 1.3 6 0" />
+  </Svg>
+);

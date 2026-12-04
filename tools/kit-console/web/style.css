@@ -966,3 +966,134 @@ tbody tr:hover {
     transition-duration: 0.01ms !important;
   }
 }
+
+.face-panel {
+  margin-bottom: 20px;
+  min-width: 0;
+}
+
+.face-overview {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.face-metrics {
+  display: grid;
+  flex: 1 1 480px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.face-metrics > div {
+  min-width: 0;
+  padding: 9px 11px;
+  background: var(--bg-elevated);
+  border-radius: var(--radius-sm);
+}
+
+.face-metrics dt {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.face-metrics dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.face-section,
+.face-danger {
+  margin-top: 20px;
+}
+
+.face-section h3,
+.face-danger h3,
+.face-confirm h4 {
+  margin: 0 0 10px;
+  font-size: 1rem;
+}
+
+.face-actions,
+.face-form,
+.face-alert {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.face-form {
+  align-items: flex-start;
+}
+
+.face-form .field {
+  flex: 1 1 240px;
+  max-width: 420px;
+  margin-bottom: 0;
+}
+
+.face-form button {
+  margin-top: 26px;
+}
+
+.face-alert svg {
+  vertical-align: text-bottom;
+  margin-right: 4px;
+}
+
+.face-alert p,
+.face-progress p {
+  margin: 4px 0 0;
+}
+
+.face-progress,
+.face-confirm {
+  background: var(--bg-elevated);
+}
+
+.face-confirm {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+}
+
+.face-timeout {
+  max-width: 200px;
+}
+
+.face-progress {
+  margin-top: 12px;
+}
+
+.face-danger {
+  padding: 14px;
+  color: var(--danger-fg);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-fg);
+  border-radius: var(--radius-md);
+}
+
+.face-danger p {
+  margin: 0 0 10px;
+}
+
+.face-danger .face-confirm {
+  background: var(--bg-surface);
+}
+
+.face-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.face-checkbox input {
+  width: 16px;
+  min-height: 16px;
+}
