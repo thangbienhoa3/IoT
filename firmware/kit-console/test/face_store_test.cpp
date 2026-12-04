@@ -628,6 +628,32 @@ void migrate_b4() {
         assert(resumed.status().generation == 0 && resumed.status().count == 0);
     }
 
+    // Kho B4 thật sau wipe(): bản metadata cũ hơn giữ (epoch-1, old_gen, wipe_pending=true).
+    for (const bool cut_mid_migration : {false, true}) {
+        auto storage = empty_b4();
+        {
+            FaceStore legacy(storage, FaceStore::LegacyCrc{});
+            assert(legacy.load() == StoreHealth::kHealthy);
+            assert(legacy.enroll("u01", axis(0)).status == StoreSaveStatus::kOk);
+            assert(legacy.wipe() == StoreSaveStatus::kOk);
+            assert(legacy.status().store_epoch == 8 && legacy.status().generation == 0);
+        }
+        assert(storage.at(kMetaA)[7] != storage.at(kMetaB)[7]);
+        if (cut_mid_migration) {
+            FaceStore first(storage, mac);
+            storage.cut({Op::kErase, kMetaA, 0, 0});
+            const auto first_health = first.load();
+            assert(first_health == StoreHealth::kCommitUnknown ||
+                   first_health == StoreHealth::kHealthy);
+            storage.reboot();
+        }
+        FaceStore migrated(storage, mac);
+        assert(migrated.load() == StoreHealth::kHealthy);
+        assert(migrated.status().store_epoch == 8 && migrated.status().generation == 0);
+        assert(migrated.status().count == 0);
+        assert(storage.at(kMetaA)[6] == 1 && storage.at(kMetaB)[6] == 1);
+    }
+
     for (bool enrolled : {false, true}) {
         auto storage = empty_b4();
         if (enrolled) {

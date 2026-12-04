@@ -290,7 +290,10 @@ StoreHealth FaceStore::read_meta() {
             meta_known_ = false;
             return StoreHealth::kCorrupt;
         }
-        mixed_meta_ = eligible(older) && (older.meta.generation != 0 || older.meta.wipe_pending);
+        const bool completed_wipe_prev =
+            older.meta.wipe_pending && older.meta.epoch + 1 == meta_.epoch;
+        mixed_meta_ = eligible(older) && !completed_wipe_prev &&
+                      (older.meta.generation != 0 || older.meta.wipe_pending);
         return StoreHealth::kLegacyMigrationRequired;
     }
     if (meta_.wipe_pending)
