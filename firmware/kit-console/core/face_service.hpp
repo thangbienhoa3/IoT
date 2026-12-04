@@ -54,8 +54,41 @@ struct FaceSelection {
     std::size_t valid_count = 0;
 };
 
+enum class EnrollGuidance {
+    kNoFace,
+    kMultipleFaces,
+    kMoveCloser,
+    kMoveFarther,
+    kCenterFace,
+    kHoldStill
+};
+
+struct EnrollFrameAssessment {
+    EnrollGuidance guidance = EnrollGuidance::kNoFace;
+    std::size_t selected_index = 0;
+};
+
+class EnrollHoldTracker {
+  public:
+    void start(uint64_t now_ms);
+    uint64_t started_ms() const { return started_ms_; }
+    bool observe(EnrollGuidance guidance, const Embedding *raw, uint64_t now_ms, Embedding &result);
+
+  private:
+    std::array<Embedding, 2> samples_{};
+    uint64_t started_ms_ = 0, last_ms_ = 0;
+    std::size_t count_ = 0;
+    bool active_ = false;
+};
+
 enum class EnrollStatus {
-    kOk, kInvalidConfig, kInvalidUserId, kInvalidEmbedding, kDatabaseFull, kUserLimit, kIdExhausted
+    kOk,
+    kInvalidConfig,
+    kInvalidUserId,
+    kInvalidEmbedding,
+    kDatabaseFull,
+    kUserLimit,
+    kIdExhausted
 };
 
 struct EnrollResult {
@@ -64,11 +97,26 @@ struct EnrollResult {
 };
 
 enum class RestoreStatus {
-    kOk, kInvalidConfig, kModelMismatch, kInvalidNextId, kDatabaseFull,
-    kInvalidTemplateId, kDuplicateTemplateId, kInvalidUserId, kUserLimit, kInvalidEmbedding
+    kOk,
+    kInvalidConfig,
+    kModelMismatch,
+    kInvalidNextId,
+    kDatabaseFull,
+    kInvalidTemplateId,
+    kDuplicateTemplateId,
+    kInvalidUserId,
+    kUserLimit,
+    kInvalidEmbedding
 };
 
-enum class MatchStatus { kMatched, kUnknown, kAmbiguous, kEmptyDatabase, kInvalidEmbedding, kInvalidConfig };
+enum class MatchStatus {
+    kMatched,
+    kUnknown,
+    kAmbiguous,
+    kEmptyDatabase,
+    kInvalidEmbedding,
+    kInvalidConfig
+};
 
 struct MatchResult {
     MatchStatus status;
@@ -89,6 +137,9 @@ class FaceService {
     explicit FaceService(FaceConfig config = {});
     bool config_valid() const { return config_valid_; }
 
+    EnrollFrameAssessment evaluate_enroll_frame(const std::vector<FaceBox> &boxes,
+                                                int frame_width = 320,
+                                                int frame_height = 240) const;
     FaceSelection select_for_enroll(const std::vector<FaceBox> &boxes) const;
     FaceSelection select_for_match(const std::vector<FaceBox> &boxes) const;
     EnrollResult enroll(std::string_view user_id, const Embedding &raw);

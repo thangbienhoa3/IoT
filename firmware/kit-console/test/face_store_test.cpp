@@ -1,8 +1,11 @@
+#include "face_binary.hpp"
+#include "face_event_outbox.hpp"
 #include "face_store.hpp"
 
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
+#include <fstream>
 #include <limits>
 #include <random>
 
@@ -40,6 +43,13 @@ class NorFlashMockStorage final : public FaceStorageBackend {
         }
         const auto partial = operation(Op::kWrite, region, offset, size);
         auto *dest = at(region, offset);
+        if (region == StoreRegion::kEventLogA || region == StoreRegion::kEventLogB) {
+            const auto start = static_cast<std::size_t>(dest - image.data()) / kFaceStoreAlignment;
+            for (std::size_t block = 0; block * kFaceStoreAlignment < partial; ++block) {
+                assert(!programmed[start + block]);
+                programmed[start + block] = true;
+            }
+        }
         for (std::size_t i = 0; i < partial; ++i) {
             if ((dest[i] & data[i]) != data[i]) {
                 return StorageIoStatus::kIoError;
@@ -53,6 +63,8 @@ class NorFlashMockStorage final : public FaceStorageBackend {
         ++erases;
         const auto partial = operation(Op::kErase, region, 0, face_store_region(region).size);
         std::fill_n(at(region), partial, 0xff);
+        const auto start = face_store_region(region).offset / kFaceStoreAlignment;
+        std::fill_n(programmed.begin() + start, partial / kFaceStoreAlignment, false);
         return result;
     }
 
@@ -85,6 +97,7 @@ class NorFlashMockStorage final : public FaceStorageBackend {
     bool powered_off = false;
 
   private:
+    std::array<bool, kFaceStorePartitionBytes / kFaceStoreAlignment> programmed{};
     bool armed = false;
     Fault scheduled{};
     StorageIoStatus result = StorageIoStatus::kOk;
@@ -154,7 +167,7 @@ void retag(uint8_t *slot, std::size_t payload) {
 
 NorFlashMockStorage one_sample() {
     NorFlashMockStorage storage;
-    FaceStore store(storage);
+    FaceStore store(storage, FaceStore::LegacyCrc{});
     assert(store.load() == StoreHealth::kHealthy);
     assert(store.enroll("u01", axis()).status == StoreSaveStatus::kOk);
     return storage;
@@ -174,7 +187,7 @@ void crc_and_round_trip() {
         std::equal(kDefaultMfnS8V1Sha256.begin(), kDefaultMfnS8V1Sha256.end(), storage.at(kA, 48)));
     assert(std::all_of(storage.at(kA, kHeader + 8 + 3), storage.at(kA, kHeader + 80),
                        [](uint8_t byte) { return byte == 0; }));
-    FaceStore restored(storage);
+    FaceStore restored(storage, FaceStore::LegacyCrc{});
     assert(restored.load() == StoreHealth::kHealthy);
     assert(restored.status().slot == DataSlot::kA && restored.status().store_epoch == 1);
     assert(restored.status().next_template_id == 2 && matched(restored, "u01"));
@@ -182,7 +195,7 @@ void crc_and_round_trip() {
 
 void deletion_and_stamps() {
     auto storage = one_sample();
-    FaceStore store(storage);
+    FaceStore store(storage, FaceStore::LegacyCrc{});
     assert(store.load() == StoreHealth::kHealthy);
     assert(store.enroll("u02", axis(1)).enrollment.template_id == 2);
     const auto before = store.match(axis());
@@ -209,7 +222,7 @@ void deletion_and_stamps() {
 
 void rollback_guard() {
     auto storage = one_sample();
-    FaceStore store(storage);
+    FaceStore store(storage, FaceStore::LegacyCrc{});
     assert(store.load() == StoreHealth::kHealthy);
     storage.cut({Op::kErase, kA, 0, 0});
     assert(store.remove_user("u01").status == StoreSaveStatus::kCleanupFailed);
@@ -217,7 +230,7 @@ void rollback_guard() {
     // Thao tác xóa đã commit, nhưng lần dọn slot cũ bị cắt điện trước byte đầu tiên.
     auto recover_storage = storage;
     recover_storage.reboot();
-    FaceStore recovery(recover_storage);
+    FaceStore recovery(recover_storage, FaceStore::LegacyCrc{});
     assert(recovery.load() == StoreHealth::kHealthy);
     bool erased = false;
     assert(recover_storage.is_region_erased(kA, erased) == StorageIoStatus::kOk && erased);
@@ -228,7 +241,7 @@ void rollback_guard() {
 
     storage.reboot();
     *storage.at(kB, 0) ^= 1;
-    FaceStore rebooted(storage);
+    FaceStore rebooted(storage, FaceStore::LegacyCrc{});
     const auto before = storage.image;
     assert(rebooted.load() == StoreHealth::kRecoveredUntrusted);
     blocked(rebooted);
@@ -242,7 +255,7 @@ void rollback_guard() {
 
 void interrupted_delete_and_lost_metadata() {
     auto storage = one_sample();
-    FaceStore store(storage);
+    FaceStore store(storage, FaceStore::LegacyCrc{});
     assert(store.load() == StoreHealth::kHealthy);
     assert(store.enroll("u02", axis(1)).status == StoreSaveStatus::kOk);
     assert(store.enroll("u03", axis(2)).status == StoreSaveStatus::kOk);
@@ -260,7 +273,7 @@ void interrupted_delete_and_lost_metadata() {
     assert(orphan.erase(kMetaA) == StorageIoStatus::kOk);
     assert(orphan.erase(kMetaB) == StorageIoStatus::kOk);
     const auto bytes = orphan.image;
-    FaceStore without_meta(orphan);
+    FaceStore without_meta(orphan, FaceStore::LegacyCrc{});
     assert(without_meta.load() == StoreHealth::kCorrupt);
     blocked(without_meta);
     assert(orphan.image == bytes);
@@ -268,7 +281,7 @@ void interrupted_delete_and_lost_metadata() {
 
 void corrupt_committed_successor() {
     auto storage = one_sample();
-    FaceStore store(storage);
+    FaceStore store(storage, FaceStore::LegacyCrc{});
     assert(store.load() == StoreHealth::kHealthy);
     assert(store.enroll("u02", axis(1)).status == StoreSaveStatus::kOk);
     storage.cut({Op::kErase, kMetaB, 0, 0});
@@ -284,7 +297,7 @@ void corrupt_committed_successor() {
 void prepare_failure() {
     {
         NorFlashMockStorage storage;
-        FaceStore store(storage);
+        FaceStore store(storage, FaceStore::LegacyCrc{});
         assert(store.load() == StoreHealth::kHealthy);
         storage.cut({Op::kWrite, kA, 0, 21});
         assert(store.enroll("u01", axis()).status == StoreSaveStatus::kIoError);
@@ -303,7 +316,7 @@ void prepare_failure() {
                              NorFlashMockStorage::Fault{Op::kRead, kB, 0, 35},
                              NorFlashMockStorage::Fault{Op::kRead, kB, kHeader, 50}}) {
         auto storage = initial;
-        FaceStore store(storage);
+        FaceStore store(storage, FaceStore::LegacyCrc{});
         assert(store.load() == StoreHealth::kHealthy);
         storage.cut(fault);
         assert(store.enroll("u02", axis(1)).status == StoreSaveStatus::kIoError);
@@ -311,7 +324,7 @@ void prepare_failure() {
         storage.reboot();
         assert(store.reload() == StoreHealth::kHealthy && matched(store, "u01"));
     }
-    FaceStore store(initial);
+    FaceStore store(initial, FaceStore::LegacyCrc{});
     assert(store.load() == StoreHealth::kHealthy);
     initial.cut({Op::kWrite, kB, 0, 0, StorageIoStatus::kNoSpace});
     assert(store.remove_template(1).status == StoreSaveStatus::kNoSpace && matched(store, "u01"));
@@ -321,7 +334,7 @@ void uncertain_commit() {
     const auto initial = one_sample();
     for (std::size_t bytes = 0; bytes <= kFooter; ++bytes) {
         auto storage = initial;
-        FaceStore store(storage);
+        FaceStore store(storage, FaceStore::LegacyCrc{});
         assert(store.load() == StoreHealth::kHealthy);
         storage.cut({Op::kWrite, kB, kHeader + 2 * kRecord, bytes});
         assert(store.enroll("u02", axis(1)).status == StoreSaveStatus::kCommitUnknown);
@@ -336,7 +349,7 @@ void uncertain_commit() {
 
     for (std::size_t bytes = 0; bytes <= kFaceStoreMetaBytes; ++bytes) {
         auto storage = initial;
-        FaceStore store(storage);
+        FaceStore store(storage, FaceStore::LegacyCrc{});
         assert(store.load() == StoreHealth::kHealthy);
         storage.cut({Op::kWrite, kMetaA, 0, bytes});
         assert(store.enroll("u02", axis(1)).status == StoreSaveStatus::kCommitUnknown);
@@ -351,7 +364,7 @@ void partial_wipe() {
     const auto initial = one_sample();
     for (const auto region : {kA, kB}) {
         auto storage = initial;
-        FaceStore store(storage);
+        FaceStore store(storage, FaceStore::LegacyCrc{});
         assert(store.load() == StoreHealth::kHealthy && matched(store, "u01"));
         storage.cut({Op::kErase, region, 0, kFaceStoreSectorBytes});
         assert(store.wipe() == StoreSaveStatus::kCleanupFailed);
@@ -372,19 +385,19 @@ void conflicts_and_model() {
         std::copy_n(storage.at(kA), kHeader + kRecord + kFooter, storage.at(kB));
         storage.at(kB, kHeader + 8)[0] = 'v';
         retag(storage.at(kB), kRecord);
-        FaceStore store(storage);
+        FaceStore store(storage, FaceStore::LegacyCrc{});
         assert(store.load() == StoreHealth::kCorrupt);
         blocked(store);
     }
     {
         auto storage = initial;
-        FaceStore writer(storage);
+        FaceStore writer(storage, FaceStore::LegacyCrc{});
         assert(writer.load() == StoreHealth::kHealthy);
         assert(writer.enroll("u02", axis(1)).status == StoreSaveStatus::kOk);
         storage.at(kB, 48)[0] ^= 1;
         retag(storage.at(kB), 2 * kRecord);
         const auto before = storage.image;
-        FaceStore store(storage);
+        FaceStore store(storage, FaceStore::LegacyCrc{});
         assert(store.load() == StoreHealth::kModelMismatch);
         blocked(store);
         assert(storage.image == before);
@@ -392,7 +405,7 @@ void conflicts_and_model() {
     {
         auto storage = initial;
         std::fill_n(storage.at(kB), 1, 0);
-        FaceStore store(storage);
+        FaceStore store(storage, FaceStore::LegacyCrc{});
         assert(store.inspect_slots()[1].state == SlotState::kCorrupt);
         assert(store.load() == StoreHealth::kHealthy);
         assert(store.inspect_slots()[1].state == SlotState::kEmpty);
@@ -408,7 +421,7 @@ void bounds_and_invariants() {
         auto storage = initial;
         put(storage.at(kA, offset), value);
         retag(storage.at(kA), kRecord);
-        FaceStore store(storage);
+        FaceStore store(storage, FaceStore::LegacyCrc{});
         assert(store.load() == StoreHealth::kCorrupt);
         blocked(store);
     };
@@ -424,7 +437,7 @@ void bounds_and_invariants() {
         auto storage = initial;
         put(storage.at(kMetaB, 8), UINT64_MAX);
         put(storage.at(kMetaB, 32), face_store_crc32(storage.at(kMetaB), 32));
-        FaceStore store(storage);
+        FaceStore store(storage, FaceStore::LegacyCrc{});
         assert(store.load() == StoreHealth::kHealthy);
         assert(store.enroll("u02", axis(1)).status == StoreSaveStatus::kCounterExhausted);
         assert(store.wipe() == StoreSaveStatus::kCounterExhausted);
@@ -432,7 +445,7 @@ void bounds_and_invariants() {
     }
 
     NorFlashMockStorage storage;
-    FaceStore store(storage);
+    FaceStore store(storage, FaceStore::LegacyCrc{});
     assert(store.load() == StoreHealth::kHealthy);
     for (std::size_t i = 0; i < kDefaultMaxTemplates; ++i) {
         assert(store.enroll("user" + std::to_string(i), axis(i)).status == StoreSaveStatus::kOk);
@@ -462,7 +475,7 @@ void parser_fuzz() {
         if (i % 2 == 0) {
             retag(slot, kRecord);
         }
-        FaceStore store(storage);
+        FaceStore store(storage, FaceStore::LegacyCrc{});
         const auto health = store.load();
         if (health != StoreHealth::kHealthy) {
             blocked(store);
@@ -472,9 +485,418 @@ void parser_fuzz() {
         assert(storage.erases == initial.erases && storage.writes == initial.writes);
     }
 }
+FaceKey golden_key() {
+    FaceKey key{};
+    for (std::size_t i = 0; i < key.size(); ++i)
+        key[i] = static_cast<uint8_t>(i + 1);
+    return key;
+}
+
+std::vector<uint8_t> hex(std::string_view encoded) {
+    assert(encoded.size() % 2 == 0);
+    std::vector<uint8_t> bytes;
+    for (std::size_t i = 0; i < encoded.size(); i += 2)
+        bytes.push_back(
+            static_cast<uint8_t>(std::stoul(std::string(encoded.substr(i, 2)), nullptr, 16)));
+    return bytes;
+}
+
+void rfc4231() {
+    const auto check = [](std::vector<uint8_t> key, std::vector<uint8_t> msg,
+                          std::string_view expected) {
+        FaceMacStream stream;
+        FaceTag tag;
+        assert(stream.start(key.data(), key.size()));
+        assert(stream.update(msg.data(), 1));
+        assert(stream.update(msg.data() + 1, msg.size() - 1));
+        assert(stream.finish(tag));
+        const auto known = hex(expected);
+        assert(face_tags_equal(known.data(), tag.data(), tag.size()));
+        tag[0] ^= 1;
+        assert(!face_tags_equal(known.data(), tag.data(), tag.size()));
+    };
+    check(std::vector<uint8_t>(20, 0x0b), hex("4869205468657265"),
+          "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
+    check(hex("4a656665"), hex("7768617420646f2079612077616e7420666f72206e6f7468696e673f"),
+          "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+    check(std::vector<uint8_t>(20, 0xaa), std::vector<uint8_t>(50, 0xdd),
+          "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe");
+    check(hex("0102030405060708090a0b0c0d0e0f10111213141516171819"), std::vector<uint8_t>(50, 0xcd),
+          "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b");
+}
+
+constexpr auto kLogA = StoreRegion::kEventLogA;
+constexpr auto kLogB = StoreRegion::kEventLogB;
+using Evt = mqtt::FaceEventKind;
+using Box = FaceEventOutbox;
+using Out = FaceOutboxStatus;
+
+mqtt::FaceEvent sample_event(uint32_t seq, Evt kind = Evt::kUnknown) {
+    mqtt::FaceEvent event;
+    event.kind = kind;
+    event.id = {"boot-abc", seq};
+    event.epoch = event.generation = 1;
+    if (kind == Evt::kUnknown)
+        event.score = 0.42;
+    if (kind == Evt::kAmbiguous) {
+        event.score = 0.75;
+        event.margin = 0.03;
+    }
+    if (kind == Evt::kRecognized) {
+        event.template_id = 1;
+        event.user_id = "u01";
+    }
+    if (kind == Evt::kCommandResult) {
+        event.command_id = "cmd-" + std::to_string(seq);
+        event.command_type = mqtt::FaceCommandKind::kEnroll;
+        event.outcome = mqtt::FaceOutcome::kCompleted;
+        event.health = StoreHealth::kHealthy;
+        event.template_id = 1;
+        event.user_id = "u01";
+        event.count = 1;
+    }
+    return event;
+}
+
+void golden(const char *path) {
+    std::ifstream input(path);
+    assert(input);
+    const auto verify = [&](std::string_view name, const uint8_t *actual, std::size_t size) {
+        std::string label, encoded;
+        assert(input >> label >> encoded);
+        const auto expected = hex(encoded);
+        assert(label == name && expected.size() == size);
+        assert(std::equal(expected.begin(), expected.end(), actual));
+    };
+    const auto key = golden_key();
+    NorFlashMockStorage storage;
+    FaceStore store(storage, FaceMacProvider(key));
+    assert(store.load() == StoreHealth::kHealthy);
+    assert(store.enroll("u01", axis(0)).status == StoreSaveStatus::kOk);
+    verify("KFDM_A", storage.at(kMetaA), kFaceStoreMetaBytes);
+    verify("KFDM_B", storage.at(kMetaB), kFaceStoreMetaBytes);
+    verify("KFDB", storage.at(kA), kHeader);
+    verify("RECORD", storage.at(kA, kHeader), kRecord);
+    verify("KFCM", storage.at(kA, kHeader + kRecord), kFooter);
+
+    FaceOutboxUsage usage;
+    Box outbox(storage, FaceMacProvider(key), usage);
+    assert(outbox.load({}) == Out::kOk);
+    assert(outbox.enqueue(sample_event(1), {}, false) == Out::kOk);
+    verify("KFEO", storage.at(kLogA), Box::record_bytes);
+    assert(outbox.ack("boot-abc-1", {}) == Out::kOk);
+    verify("ACK", storage.at(kLogA, Box::body_bytes), Box::marker_bytes);
+    const auto writes = storage.writes;
+    assert(outbox.ack("boot-abc-1", {}) == Out::kOk && storage.writes == writes);
+    std::string extra;
+    assert(!(input >> extra));
+}
+
+NorFlashMockStorage empty_b4() {
+    NorFlashMockStorage storage;
+    uint64_t seq = 0;
+    for (const auto region : {kMetaA, kMetaB}) {
+        auto *bytes = storage.at(region);
+        std::fill_n(bytes, kFaceStoreMetaBytes, 0);
+        std::copy_n("KFDM", 4, bytes);
+        bytes[4] = 1;
+        face_binary::put_le(bytes + 8, ++seq);
+        face_binary::put_le(bytes + 16, uint64_t{7});
+        put(bytes + 32, face_store_crc32(bytes, 32));
+    }
+    return storage;
+}
+
+void migrate_b4() {
+    const auto key = golden_key();
+    const FaceMacProvider mac(key);
+    for (const auto &fault : {NorFlashMockStorage::Fault{Op::kWrite, kMetaA, 0, 32},
+                              {Op::kErase, kMetaB, 0, 0},
+                              {Op::kWrite, kMetaB, 0, 48},
+                              {Op::kRead, kMetaB, 0, kFaceStoreMetaBytes}}) {
+        auto storage = empty_b4();
+        FaceStore first(storage, mac);
+        // Lỗi đọc ban đầu chỉ xác nhận đường I/O, các lỗi còn lại cắt giao dịch migrate.
+        storage.cut(fault);
+        const auto status = first.load();
+        assert(status ==
+               (fault.op == Op::kRead ? StoreHealth::kIoError : StoreHealth::kCommitUnknown));
+        storage.reboot();
+        FaceStore resumed(storage, mac);
+        assert(resumed.load() == StoreHealth::kHealthy && resumed.status().store_epoch == 7);
+        assert(storage.at(kMetaA)[6] == 1 && storage.at(kMetaB)[6] == 1);
+        assert(resumed.status().generation == 0 && resumed.status().count == 0);
+    }
+
+    for (bool enrolled : {false, true}) {
+        auto storage = empty_b4();
+        if (enrolled) {
+            FaceStore legacy(storage, FaceStore::LegacyCrc{});
+            assert(legacy.load() == StoreHealth::kHealthy);
+            assert(legacy.enroll("u01", axis(0)).status == StoreSaveStatus::kOk);
+        } else {
+            storage.at(kB, kFaceStoreSectorBytes)[0] = 0;
+        }
+        FaceStore store(storage, mac);
+        assert(store.load() == StoreHealth::kLegacyMigrationRequired);
+        blocked(store);
+        const auto before = storage.image;
+        assert(store.wipe() == StoreSaveStatus::kStoreUnhealthy && storage.image == before);
+        storage.cut({Op::kErase, kB, 0, 128});
+        assert(store.wipe(true) == StoreSaveStatus::kCleanupFailed);
+        storage.reboot();
+        FaceStore pending(storage, mac);
+        assert(pending.load() == StoreHealth::kWipePending);
+        assert(pending.wipe(true) == StoreSaveStatus::kOk);
+        assert(pending.load() == StoreHealth::kHealthy && pending.status().store_epoch == 8);
+        assert(storage.at(kMetaA)[6] == 1 && storage.at(kMetaB)[6] == 1);
+    }
+
+    auto storage = empty_b4();
+    FaceStore missing(storage, FaceMacProvider{});
+    assert(missing.load() == StoreHealth::kKeyMissing);
+    const auto legacy = storage.image;
+    assert(missing.wipe(true) == StoreSaveStatus::kStoreUnhealthy && storage.image == legacy);
+    FaceStore store(storage, mac);
+    assert(store.load() == StoreHealth::kHealthy);
+    FaceStore downgrade(storage, FaceStore::LegacyCrc{});
+    assert(downgrade.load() == StoreHealth::kCorrupt);
+    const auto authenticated = storage.image;
+    assert(missing.load() == StoreHealth::kKeyMissing);
+    blocked(missing);
+    assert(missing.wipe(true) == StoreSaveStatus::kStoreUnhealthy &&
+           storage.image == authenticated);
+    storage.image = legacy;
+    assert(store.load() == StoreHealth::kCorrupt);
+    FaceStore durable_floor(storage, FaceMacProvider(key, true));
+    assert(durable_floor.load() == StoreHealth::kCorrupt);
+    assert(durable_floor.wipe(true) == StoreSaveStatus::kStoreUnhealthy && storage.image == legacy);
+}
+
+void hmac_tamper_and_power_loss() {
+    const auto key = golden_key();
+    const FaceMacProvider mac(key);
+    NorFlashMockStorage initial;
+    FaceStore original(initial, mac);
+    assert(original.load() == StoreHealth::kHealthy);
+    assert(original.enroll("u01", axis(0)).status == StoreSaveStatus::kOk);
+    assert(original.enroll("u02", axis(1)).status == StoreSaveStatus::kOk);
+    for (const auto &change : {std::pair{kB, kHeader + 81},
+                               {kB, 8},
+                               {kB, 48},
+                               {kMetaA, 32},
+                               {kB, kHeader + 2 * kRecord + 33}}) {
+        auto storage = initial;
+        storage.at(change.first, change.second)[0] ^= 1;
+        FaceStore store(storage, mac);
+        assert(store.load() == StoreHealth::kCorrupt);
+        blocked(store);
+    }
+
+    NorFlashMockStorage twin;
+    FaceStore alternative(twin, mac);
+    assert(alternative.load() == StoreHealth::kHealthy);
+    assert(alternative.enroll("u01", axis(0)).status == StoreSaveStatus::kOk);
+    assert(alternative.enroll("u03", axis(2)).status == StoreSaveStatus::kOk);
+    auto mixed = initial;
+    const auto footer = kHeader + 2 * kRecord;
+    std::copy_n(twin.at(kB, footer), kFooter, mixed.at(kB, footer));
+    FaceStore spliced(mixed, mac);
+    assert(spliced.load() == StoreHealth::kCorrupt);
+    blocked(spliced);
+
+    const auto new_footer = kHeader + 3 * kRecord;
+    for (const auto &fault : {NorFlashMockStorage::Fault{Op::kErase, kA, 0, 256},
+                              {Op::kWrite, kA, 0, 80},
+                              {Op::kWrite, kA, kHeader, 2048},
+                              {Op::kRead, kA, kHeader, 0},
+                              {Op::kWrite, kA, new_footer, 32},
+                              {Op::kRead, kA, new_footer, 0},
+                              {Op::kWrite, kA, new_footer, kFooter},
+                              {Op::kErase, kMetaB, 0, 32},
+                              {Op::kWrite, kMetaB, 0, 45}}) {
+        auto storage = initial;
+        FaceStore store(storage, mac);
+        assert(store.load() == StoreHealth::kHealthy);
+        storage.cut(fault);
+        assert(store.enroll("u03", axis(2)).status != StoreSaveStatus::kOk);
+        storage.reboot();
+        FaceStore reboot(storage, mac);
+        assert(reboot.load() == StoreHealth::kHealthy);
+        const bool committed =
+            fault.region == kMetaB ||
+            (fault.op == Op::kWrite && fault.offset == new_footer && fault.bytes == kFooter);
+        assert(reboot.status().count == (committed ? 3 : 2));
+        assert(matched(reboot, "u01"));
+    }
+    auto storage = initial;
+    FaceStore store(storage, mac);
+    assert(store.load() == StoreHealth::kHealthy);
+    storage.cut({Op::kErase, kB, 0, 1024});
+    assert(store.remove_user("u02").status == StoreSaveStatus::kCleanupFailed);
+    storage.reboot();
+    FaceStore reboot(storage, mac);
+    assert(reboot.load() == StoreHealth::kHealthy && reboot.status().count == 1);
+    assert(reboot.inspect_slots()[1].state == SlotState::kEmpty);
+}
+
+void outbox_replay_and_limits() {
+    const auto key = golden_key();
+    const FaceMacProvider mac(key);
+    NorFlashMockStorage storage;
+    FaceOutboxUsage usage;
+    Box outbox(storage, mac, usage);
+    const FaceOutboxClock unsynced{};
+    assert(outbox.load(unsynced) == Out::kOk && outbox.fully_acked());
+    std::array<std::string, 10> expected;
+    constexpr std::array<Evt, 5> kinds{Evt::kDeviceTest, Evt::kUnknown, Evt::kAmbiguous,
+                                       Evt::kRecognized, Evt::kCommandResult};
+    for (uint32_t i = 1; i <= expected.size(); ++i) {
+        auto event = sample_event(i, kinds[(i - 1) % kinds.size()]);
+        if (i % 2 == 0)
+            event.timestamp = 100000;
+        expected[i - 1] = mqtt::face_event("kit-01", event);
+        assert(!expected[i - 1].empty());
+        assert(outbox.enqueue(event, unsynced, false) == Out::kOk);
+    }
+    Box reboot(storage, mac, usage);
+    const FaceOutboxClock synced{20, 100100};
+    assert(reboot.load(synced) == Out::kOk && reboot.pending(synced) == 10 &&
+           !reboot.fully_acked());
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        const auto event = reboot.due(synced);
+        assert(event && mqtt::face_event("kit-01", *event) == expected[event->id.seq - 1]);
+        assert(reboot.ack(event->id.wire(), synced) == Out::kOk);
+    }
+    assert(reboot.pending(synced) == 0 && reboot.fully_acked() && !reboot.due(synced));
+    assert(reboot.reclaim(synced) == Out::kOk);
+    assert(reboot.enqueue(sample_event(11), synced, false) == Out::kOk);
+    assert((face_binary::get_le<uint64_t>(storage.at(kLogA, 12)) >> 32) == 11);
+
+    NorFlashMockStorage full_storage;
+    Box full(full_storage, mac, usage);
+    assert(full.load({}) == Out::kOk);
+    for (uint32_t i = 1; i <= 28; ++i)
+        assert(full.enqueue(sample_event(i), {}, true) == Out::kOk);
+    assert(full.enqueue(sample_event(29), {}, true) == Out::kFull && full.dropped() == 1);
+    for (uint32_t i = 29; i <= 32; ++i) {
+        const auto writes = full_storage.writes;
+        assert(full.reserve_result({}) == Out::kOk && full_storage.writes == writes);
+        assert(full.enqueue(sample_event(i, Evt::kCommandResult), {}, false) == Out::kOk);
+    }
+    assert(full.reserve_result({}) == Out::kFull && full.needs_reclaim());
+    assert(full.enqueue(sample_event(33, Evt::kCommandResult), {}, false) == Out::kFull);
+    assert(full.enqueue(sample_event(33), {}, false) == Out::kFull && full.pending({}) == 32);
+    assert(full.dropped() == 2 && full.due({})->kind == Evt::kCommandResult);
+}
+
+void outbox_power_loss() {
+    const auto key = golden_key();
+    const FaceMacProvider mac(key);
+    NorFlashMockStorage initial;
+    FaceOutboxUsage usage;
+    Box outbox(initial, mac, usage);
+    assert(outbox.load({}) == Out::kOk);
+    for (uint32_t i = 1; i <= 17; ++i)
+        assert(outbox.enqueue(sample_event(i), {}, true) == Out::kOk);
+    for (uint32_t i = 2; i <= 16; ++i)
+        assert(outbox.ack("boot-abc-" + std::to_string(i), {}) == Out::kOk);
+    for (const auto &fault : {NorFlashMockStorage::Fault{Op::kWrite, kLogB, 256, 112},
+                              {Op::kRead, kLogB, 256, 32},
+                              {Op::kErase, kLogA, 0, 4096 / 2}}) {
+        auto storage = initial;
+        Box run(storage, mac, usage);
+        assert(run.load({}) == Out::kOk);
+        storage.cut(fault);
+        assert(run.reclaim({}) == Out::kIoError);
+        storage.reboot();
+        Box reboot(storage, mac, usage);
+        assert(reboot.load({}) == Out::kOk && reboot.pending({}) == 2);
+        const auto event = reboot.due({});
+        assert(event && event->id.seq == 1 && !event->timestamp && event->score == 0.42);
+        assert(reboot.ack(event->id.wire(), {}) == Out::kOk);
+        assert(reboot.reclaim({}) == Out::kOk);
+        Box final(storage, mac, usage);
+        assert(final.load({}) == Out::kOk && final.pending({}) == 1);
+        assert(final.due({})->id.seq == 17);
+    }
+
+    auto storage = initial;
+    Box marker(storage, mac, usage);
+    assert(marker.load({}) == Out::kOk);
+    storage.cut({Op::kWrite, kLogA, Box::body_bytes, 8});
+    assert(marker.ack("boot-abc-1", {}) == Out::kIoError);
+    storage.reboot();
+    Box resumed(storage, mac, usage);
+    assert(resumed.load({}) == Out::kOk && resumed.pending({}) == 2);
+    assert(resumed.ack("boot-abc-1", {}) == Out::kOk);
+    assert(resumed.ack("boot-abc-1", {}) == Out::kOk && resumed.pending({}) == 1);
+    assert(resumed.reclaim({}) == Out::kOk);
+    Box final(storage, mac, usage);
+    assert(final.load({}) == Out::kOk && final.pending({}) == 1);
+}
+
+void outbox_retry_ttl_and_catalog() {
+    const auto key = golden_key();
+    const FaceMacProvider mac(key);
+    NorFlashMockStorage storage;
+    FaceOutboxUsage usage;
+    Box outbox(storage, mac, usage, 2);
+    assert(outbox.load({}) == Out::kOk);
+    auto event = sample_event(1);
+    event.timestamp = 100;
+    assert(outbox.enqueue(event, {0, 100}, false) == Out::kOk);
+    uint64_t now = 0;
+    for (auto step : {5000U, 10000U, 20000U, 30000U, 60000U, 60000U, 60000U}) {
+        assert(outbox.due({now, 100}));
+        now += step;
+        assert(!outbox.due({now - 1, 100}));
+    }
+    assert(outbox.ack(event.id.wire(), {now, 100}) == Out::kOk);
+    assert(outbox.enqueue(sample_event(2), {now, 100}, false) == Out::kOk);
+    assert(outbox.enqueue(sample_event(3), {now, 100}, false) == Out::kRateLimited);
+    assert(outbox.enqueue(sample_event(3, Evt::kCommandResult), {now, 100}, false) == Out::kOk);
+    assert(outbox.pending({now + Box::lifetime_ms, 100}) == 0);
+    FaceOutboxUsage cold_usage;
+    Box cold(storage, mac, cold_usage, 2);
+    assert(cold.load({0, 100}) == Out::kOk);
+    assert(cold.enqueue(sample_event(4), {0, 100}, false) == Out::kRateLimited);
+    assert(cold.enqueue(sample_event(4), {now + Box::lifetime_ms, 86500}, false) == Out::kOk);
+
+    auto dated = sample_event(5, Evt::kCommandResult);
+    dated.timestamp = 100000;
+    assert(cold.enqueue(dated, {now + Box::lifetime_ms, 100000}, true) == Out::kOk);
+    Box reboot(storage, mac, usage);
+    assert(reboot.load({0, 100000 + 86400}) == Out::kOk);
+    assert(reboot.pending({0, 100000 + 86400}) == 3);
+    assert(reboot.ack(dated.id.wire(), {0, 100000 + 86400}) == Out::kInvalid);
+
+    FaceCatalogDelivery catalog;
+    mqtt::FaceCatalog page;
+    page.command_id = "sync";
+    page.epoch = page.generation = 1;
+    mqtt::FaceEventIds ids("boot-catalog");
+    const auto id1 = *ids.next();
+    const auto id2 = *ids.next();
+    assert(catalog.replace("kit-01", id1, {}, page, 0, 120000));
+    const auto payload = std::string(catalog.due(0, 1, 1));
+    assert(!payload.empty() && payload.find(id1.wire()) != payload.npos);
+    assert(catalog.due(4999, 1, 1).empty() && catalog.due(5000, 1, 1) == payload);
+    assert(catalog.replace("kit-01", id2, {}, page, 6000, 120000));
+    assert(!catalog.ack(id1.wire(), 6000) &&
+           catalog.due(6000, 1, 1).find(id2.wire()) != payload.npos);
+    assert(catalog.due(11000, 1, 2).empty() && !catalog.ack(id2.wire(), 11000));
+    assert(catalog.replace("kit-01", *ids.next(), {}, page, 12000, 1000));
+    assert(catalog.due(13000, 1, 1).empty());
+    const auto id4 = *ids.next();
+    assert(catalog.replace("kit-01", id4, {}, page, 15000, 1000));
+    assert(catalog.ack(id4.wire(), 15000) && catalog.due(15000, 1, 1).empty());
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+    assert(argc == 2);
     crc_and_round_trip();
     deletion_and_stamps();
     rollback_guard();
@@ -486,5 +908,13 @@ int main() {
     conflicts_and_model();
     bounds_and_invariants();
     parser_fuzz();
+    rfc4231();
+    golden(argv[1]);
+    migrate_b4();
+    hmac_tamper_and_power_loss();
+    outbox_replay_and_limits();
+    outbox_power_loss();
+    outbox_retry_ttl_and_catalog();
+    std::puts("FaceStore/KFEO B5.1 PASS (4 vector RFC, 7 vector nhị phân, 5 nhóm hành vi)");
     std::puts("FaceStore B4 PASS (NOR, T10–T20/T24, 2048 mẫu fuzz)");
 }

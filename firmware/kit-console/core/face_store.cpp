@@ -1,10 +1,17 @@
 #include "face_store.hpp"
+#include "face_binary.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <utility>
+
+#ifdef ESP_PLATFORM
+#include <esp_rom_crc.h>
+#else
+#include <zlib.h>
+#endif
 
 namespace kit {
 namespace {
@@ -17,36 +24,60 @@ constexpr std::size_t kMaxSlotRecords =
     (kFaceStoreSlotBytes - kFaceStoreHeaderBytes - kFaceStoreFooterBytes) / kFaceStoreRecordBytes;
 static_assert(sizeof(float) == sizeof(uint32_t) && std::numeric_limits<float>::is_iec559);
 
-template <typename Integer> Integer get_le(const uint8_t *bytes) {
-    Integer value = 0;
-    for (std::size_t i = 0; i < sizeof(value); ++i) {
-        value |= static_cast<Integer>(static_cast<uint64_t>(bytes[i]) << (8 * i));
-    }
-    return value;
-}
+using namespace face_binary;
+constexpr uint8_t kLegacy = 0, kHmac = 1;
 
-template <typename Integer> void put_le(uint8_t *bytes, Integer value) {
-    for (std::size_t i = 0; i < sizeof(value); ++i) {
-        bytes[i] = static_cast<uint8_t>(value >> (8 * i));
-    }
-}
-
-bool all_bytes(const uint8_t *bytes, std::size_t size, uint8_t value) {
-    return std::all_of(bytes, bytes + size, [value](uint8_t byte) { return byte == value; });
-}
-
-void write_prefix(uint8_t *bytes, const char (&magic)[5]) {
+void write_prefix(uint8_t *bytes, const char (&magic)[5], uint8_t alg) {
     std::copy_n(magic, 4, bytes);
     put_le(bytes + 4, kFormatVersion);
+    bytes[6] = alg;
 }
 
 bool valid_prefix(const uint8_t *bytes, const char (&magic)[5]) {
     return std::equal(bytes, bytes + 4, magic) && get_le<uint16_t>(bytes + 4) == kFormatVersion &&
-           bytes[6] == 0;
+           bytes[6] <= kHmac;
 }
 
-bool valid_tag(const uint8_t *tag, uint32_t crc) {
-    return get_le<uint32_t>(tag) == crc && all_bytes(tag + 4, kTagBytes - 4, 0);
+class StoreTagStream {
+  public:
+    bool start(const FaceMacProvider &provider, uint8_t alg, FaceMacDomain domain) {
+        legacy_ = alg == kLegacy;
+        return legacy_ || provider.start(mac_, domain) == FaceMacStatus::kOk;
+    }
+    bool update(const uint8_t *bytes, std::size_t size) {
+        if (!legacy_)
+            return mac_.update(bytes, size);
+        crc_ = face_store_crc32(bytes, size, crc_);
+        return true;
+    }
+    bool finish(FaceTag &tag) {
+        if (!legacy_)
+            return mac_.finish(tag);
+        tag.fill(0);
+        put_le(tag.data(), crc_);
+        return true;
+    }
+
+  private:
+    FaceMacStream mac_;
+    uint32_t crc_ = 0;
+    bool legacy_ = false;
+};
+
+bool single_tag(const FaceMacProvider &mac, uint8_t alg, FaceMacDomain domain, const uint8_t *bytes,
+                std::size_t size, FaceTag &tag) {
+    StoreTagStream stream;
+    return stream.start(mac, alg, domain) && stream.update(bytes, size) && stream.finish(tag);
+}
+
+bool start_payload(StoreTagStream &stream, const FaceMacProvider &mac, const uint8_t *header) {
+    if (!stream.start(mac, header[6], FaceMacDomain::kPayload))
+        return false;
+    if (header[6] == kLegacy)
+        return true;
+    // Stamp little-endian. Count đi trước next_id trong luồng MAC.
+    return stream.update(header + 8, 16) && stream.update(header + 28, 4) &&
+           stream.update(header + 24, 4);
 }
 
 bool printable(const uint8_t *bytes, std::size_t len, uint8_t minimum) {
@@ -131,113 +162,200 @@ bool decode_record(const uint8_t *bytes, uint32_t next_id, FaceTemplate &record)
 
 using Footer = std::array<uint8_t, kFaceStoreFooterBytes>;
 
-Footer make_footer(const uint8_t *header, std::size_t payload_bytes) {
-    Footer footer{};
-    write_prefix(footer.data(), "KFCM");
+bool make_footer(const FaceMacProvider &mac, const uint8_t *header, std::size_t payload_bytes,
+                 Footer &footer) {
+    write_prefix(footer.data(), "KFCM", header[6]);
     footer[7] = 1;
-    // Epoch và generation dùng cùng thứ tự và kích thước ở header và footer.
     std::copy_n(header + 8, 16, footer.data() + 8);
     put_le(footer.data() + 24, static_cast<uint32_t>(payload_bytes));
-    put_le(footer.data() + 32, face_store_crc32(header + kHeaderTagOffset, kTagBytes,
-                                                face_store_crc32(footer.data(), 32)));
-    return footer;
+    FaceTag tag;
+    StoreTagStream stream;
+    if (!stream.start(mac, header[6], FaceMacDomain::kFooter) ||
+        !stream.update(footer.data(), 32) || !stream.update(header + kHeaderTagOffset, kTagBytes) ||
+        !stream.finish(tag))
+        return false;
+    std::copy(tag.begin(), tag.end(), footer.data() + 32);
+    return true;
 }
 
+bool torn(const uint8_t *bytes, std::size_t size) {
+    return all_bytes(bytes, kFaceStoreAlignment, 0xff) ||
+           all_bytes(bytes + size - kFaceStoreAlignment, kFaceStoreAlignment, 0xff);
+}
+
+bool torn_write(const uint8_t *bytes, const uint8_t *expected, std::size_t size) {
+    // Ghi hụt có tiền tố đúng và phần còn lại chưa lập trình.
+    std::size_t prefix = size;
+    while (prefix && bytes[prefix - 1] == 0xff)
+        --prefix;
+    return prefix != size && face_tags_equal(bytes, expected, prefix);
+}
 } // namespace
 
 uint32_t face_store_crc32(const uint8_t *data, std::size_t size, uint32_t previous) {
-    uint32_t crc = ~previous;
-    for (std::size_t i = 0; i < size; ++i) {
-        crc ^= data[i];
-        for (unsigned bit = 0; bit < 8; ++bit) {
-            crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
-        }
-    }
-    return ~crc;
+#ifdef ESP_PLATFORM
+    return esp_rom_crc32_le(previous, data, size);
+#else
+    return static_cast<uint32_t>(crc32_z(previous, data, size));
+#endif
 }
 
-FaceStore::FaceStore(FaceStorageBackend &backend, FaceConfig config, EmbeddingSchema schema)
-    : backend_(backend), config_(std::move(config)), schema_(schema), service_(config_) {}
+FaceStore::FaceStore(FaceStorageBackend &backend, FaceMacProvider mac, FaceConfig config,
+                     EmbeddingSchema schema)
+    : backend_(backend), mac_(mac), config_(std::move(config)), schema_(schema), service_(config_) {
+}
+
+#ifdef KIT_FACE_LEGACY_HARNESS
+FaceStore::FaceStore(FaceStorageBackend &backend, LegacyCrc, FaceConfig config,
+                     EmbeddingSchema schema)
+    : backend_(backend), legacy_(true), config_(std::move(config)), schema_(schema),
+      service_(config_) {}
+#endif
 
 StoreHealth FaceStore::read_meta() {
-    using MetaBytes = std::array<uint8_t, kFaceStoreMetaBytes>;
     struct Entry {
-        MetaBytes bytes{};
+        std::array<uint8_t, kFaceStoreMetaBytes> bytes{};
         Meta meta{};
         bool empty = false;
         bool valid = false;
+        bool hmac = false;
+        bool interrupted = false;
     };
     constexpr std::array<StoreRegion, 2> regions{StoreRegion::kMetaA, StoreRegion::kMetaB};
     std::array<Entry, 2> entries{};
-    meta_known_ = false;
+    meta_known_ = legacy_meta_ = mixed_meta_ = false;
     meta_ = {};
     meta_region_ = StoreRegion::kMetaB;
+    if (!legacy_ && mac_.status() != FaceMacStatus::kOk)
+        return StoreHealth::kKeyMissing;
     for (std::size_t i = 0; i < entries.size(); ++i) {
         auto &entry = entries[i];
         const auto *bytes = entry.bytes.data();
         if (backend_.read(regions[i], 0, entry.bytes.data(), entry.bytes.size()) !=
-            StorageIoStatus::kOk) {
+            StorageIoStatus::kOk)
             return StoreHealth::kIoError;
-        }
-        if (all_bytes(bytes, entry.bytes.size(), 0xff)) {
-            if (backend_.is_region_erased(regions[i], entry.empty) != StorageIoStatus::kOk) {
+        entry.interrupted = torn(bytes, entry.bytes.size());
+        if (!valid_prefix(bytes, "KFDM")) {
+            if (backend_.is_region_erased(regions[i], entry.empty) != StorageIoStatus::kOk)
                 return StoreHealth::kIoError;
-            }
             continue;
         }
+        entry.hmac = bytes[6] == kHmac;
+        if (entry.hmac && legacy_)
+            return StoreHealth::kCorrupt;
         entry.meta = {get_le<uint64_t>(bytes + 8), get_le<uint64_t>(bytes + 16),
                       get_le<uint64_t>(bytes + 24), bytes[7] == 1};
-        entry.valid = valid_prefix(bytes, "KFDM") && bytes[7] <= 1 && entry.meta.seq != 0 &&
-                      entry.meta.epoch != 0 && valid_tag(bytes + 32, face_store_crc32(bytes, 32));
+        FaceTag tag;
+        if (!single_tag(mac_, bytes[6], FaceMacDomain::kMeta, bytes, 32, tag))
+            return StoreHealth::kIoError;
+        entry.valid = bytes[7] <= 1 && entry.meta.seq != 0 && entry.meta.epoch != 0 &&
+                      face_tags_equal(bytes + 32, tag.data(), tag.size());
+        if (entry.hmac) {
+            seen_hmac_ |= entry.valid;
+            entry.interrupted |= torn_write(bytes + 32, tag.data(), tag.size());
+        }
     }
     const auto &a = entries[0];
     const auto &b = entries[1];
+    const bool trusted = (a.hmac && a.valid) || (b.hmac && b.valid);
+    if (!trusted && (seen_hmac_ || (!legacy_ && mac_.legacy_migration_blocked())))
+        return StoreHealth::kCorrupt;
     if (a.empty && b.empty) {
         meta_known_ = true;
         return StoreHealth::kHealthy;
     }
-    if ((!a.valid && !b.valid) ||
-        (a.valid && b.valid && a.meta.seq == b.meta.seq && a.bytes != b.bytes)) {
+    const auto eligible = [trusted](const Entry &entry) {
+        return entry.valid && entry.hmac == trusted;
+    };
+    const bool use_a = eligible(a), use_b = eligible(b);
+    if ((!use_a && !use_b) || (use_a && use_b && a.meta.seq == b.meta.seq &&
+                               !face_tags_equal(a.bytes.data(), b.bytes.data(), a.bytes.size())))
         return StoreHealth::kCorrupt;
-    }
-    const std::size_t newest = b.valid && (!a.valid || b.meta.seq > a.meta.seq) ? 1 : 0;
+
+    const auto newest = use_b && (!use_a || b.meta.seq > a.meta.seq) ? 1 : 0;
     const auto &selected = entries[newest];
     const auto &older = entries[1 - newest];
-    if (older.valid && (older.meta.epoch > selected.meta.epoch ||
-                        (older.meta.epoch == selected.meta.epoch &&
-                         older.meta.generation > selected.meta.generation))) {
+    if (eligible(older) && (older.meta.epoch > selected.meta.epoch ||
+                            (older.meta.epoch == selected.meta.epoch &&
+                             older.meta.generation > selected.meta.generation)))
         return StoreHealth::kCorrupt;
-    }
     meta_ = selected.meta;
     meta_region_ = regions[newest];
     meta_known_ = true;
-    if (meta_.wipe_pending) {
+
+    if (!legacy_ && !trusted) {
+        legacy_meta_ = true;
+        // Nếu bản HMAC đã ghi đủ mà sai tag, không dùng CRC để nhận lại một mốc cũ.
+        if (older.hmac && !older.interrupted) {
+            meta_known_ = false;
+            return StoreHealth::kCorrupt;
+        }
+        mixed_meta_ = eligible(older) && (older.meta.generation != 0 || older.meta.wipe_pending);
+        return StoreHealth::kLegacyMigrationRequired;
+    }
+    if (meta_.wipe_pending)
         return StoreHealth::kWipePending;
+    if (trusted && !eligible(older)) {
+        if (older.valid && !older.hmac) {
+            if (meta_.generation != 0 || older.meta.generation != 0 || older.meta.wipe_pending ||
+                older.meta.epoch != meta_.epoch || older.meta.seq >= meta_.seq) {
+                meta_known_ = false;
+                return StoreHealth::kCorrupt;
+            }
+            mixed_meta_ = true;
+        } else if (!older.empty && !older.interrupted) {
+            meta_known_ = false;
+            return StoreHealth::kCorrupt;
+        }
     }
-    // Bản Meta còn lại có thể từng giữ mốc mới hơn. Chỉ footer kế tiếp được phép phục hồi.
-    if (!older.valid && (!older.empty || meta_.seq > 1)) {
+    if ((!eligible(older) && (!older.empty || meta_.seq > 1)) && !mixed_meta_)
         return StoreHealth::kRecoveredUntrusted;
-    }
     return StoreHealth::kHealthy;
+}
+
+bool FaceStore::finish_empty_migration() {
+    const unsigned copies = legacy_meta_ ? 2 : 1;
+    if (copies > UINT64_MAX - meta_.seq)
+        return false;
+    for (unsigned i = 0; i < copies; ++i) {
+        if (!write_meta({meta_.seq + 1, meta_.epoch, 0, false}))
+            return false;
+    }
+    legacy_meta_ = mixed_meta_ = false;
+    return true;
+}
+
+StoreHealth FaceStore::check_legacy() {
+    bool slot_a = false, slot_b = false;
+    if (backend_.is_region_erased(StoreRegion::kSlotA, slot_a) != StorageIoStatus::kOk ||
+        backend_.is_region_erased(StoreRegion::kSlotB, slot_b) != StorageIoStatus::kOk)
+        return StoreHealth::kIoError;
+    if (!slot_a || !slot_b || meta_.generation || meta_.wipe_pending || mixed_meta_)
+        return StoreHealth::kLegacyMigrationRequired;
+    return finish_empty_migration() ? StoreHealth::kHealthy : StoreHealth::kCommitUnknown;
 }
 
 bool FaceStore::write_meta(const Meta &meta) {
     std::array<uint8_t, kFaceStoreMetaBytes> bytes{};
-    write_prefix(bytes.data(), "KFDM");
+    write_prefix(bytes.data(), "KFDM", legacy_ ? kLegacy : kHmac);
     bytes[7] = meta.wipe_pending ? 1 : 0;
     put_le(bytes.data() + 8, meta.seq);
     put_le(bytes.data() + 16, meta.epoch);
     put_le(bytes.data() + 24, meta.generation);
-    put_le(bytes.data() + 32, face_store_crc32(bytes.data(), 32));
+    FaceTag tag;
+    if (!single_tag(mac_, bytes[6], FaceMacDomain::kMeta, bytes.data(), 32, tag))
+        return false;
+    std::copy(tag.begin(), tag.end(), bytes.begin() + 32);
     const auto target =
         meta_region_ == StoreRegion::kMetaA ? StoreRegion::kMetaB : StoreRegion::kMetaA;
     std::array<uint8_t, kFaceStoreMetaBytes> check{};
     if (backend_.erase(target) != StorageIoStatus::kOk ||
         backend_.write(target, 0, bytes.data(), bytes.size()) != StorageIoStatus::kOk ||
         backend_.read(target, 0, check.data(), check.size()) != StorageIoStatus::kOk ||
-        check != bytes) {
+        !face_tags_equal(check.data(), bytes.data(), bytes.size())) {
         return false;
     }
+    seen_hmac_ |= !legacy_;
     meta_ = meta;
     meta_region_ = target;
     return true;
@@ -250,7 +368,7 @@ SlotDiagnostic FaceStore::scan_slot(DataSlot slot, std::vector<FaceTemplate> *re
     if (backend_.read(region, 0, header.data(), header.size()) != StorageIoStatus::kOk) {
         return {SlotState::kIoError};
     }
-    if (all_bytes(header.data(), header.size(), 0xff)) {
+    if (!valid_prefix(header.data(), "KFDB")) {
         bool erased = false;
         if (backend_.is_region_erased(region, erased) != StorageIoStatus::kOk) {
             return {SlotState::kIoError};
@@ -259,19 +377,21 @@ SlotDiagnostic FaceStore::scan_slot(DataSlot slot, std::vector<FaceTemplate> *re
     }
 
     const auto *bytes = header.data();
-    if (!valid_prefix(bytes, "KFDB") || bytes[7] != 0 ||
-        !valid_tag(bytes + kHeaderTagOffset, face_store_crc32(bytes, kHeaderTagOffset))) {
-        return {SlotState::kCorrupt};
-    }
     const auto epoch = get_le<uint64_t>(bytes + 8);
     const auto gen = get_le<uint64_t>(bytes + 16);
     const auto following_id = get_le<uint32_t>(bytes + 24);
     const auto count = get_le<uint32_t>(bytes + 28);
     const std::size_t payload_size = get_le<uint32_t>(bytes + 44);
-    const auto payload_crc = get_le<uint32_t>(bytes + kPayloadTagOffset);
-    SlotDiagnostic result{
-        SlotState::kCorrupt, epoch, gen, count, get_le<uint32_t>(bytes + kHeaderTagOffset),
-        payload_crc};
+    SlotDiagnostic result{SlotState::kCorrupt, epoch, gen, count};
+    std::copy_n(bytes + kHeaderTagOffset, kTagBytes, result.header_tag.data());
+    if (bytes[6] != (legacy_ ? kLegacy : kHmac) || bytes[7] != 0)
+        return result;
+    FaceTag tag;
+    if (!single_tag(mac_, bytes[6], FaceMacDomain::kHeader, bytes, kHeaderTagOffset, tag)) {
+        result.state = SlotState::kIoError;
+        return result;
+    }
+    const bool header_ok = face_tags_equal(result.header_tag.data(), tag.data(), tag.size());
     if (epoch == 0 || gen == 0 || payload_size % kFaceStoreAlignment != 0 ||
         payload_size > kFaceStoreSlotBytes - header.size() - kFaceStoreFooterBytes) {
         return result;
@@ -283,21 +403,25 @@ SlotDiagnostic FaceStore::scan_slot(DataSlot slot, std::vector<FaceTemplate> *re
         result.state = SlotState::kIoError;
         return result;
     }
-    result.committed = footer == make_footer(bytes, payload_size);
-    if (following_id == 0 || count > config_.max_templates || count > kMaxSlotRecords ||
-        payload_size != count * kFaceStoreRecordBytes || get_le<uint16_t>(bytes + 42) != 0 ||
-        !valid_padded_text(bytes + 80, get_le<uint16_t>(bytes + 40), 0x20) ||
-        !valid_tag(bytes + kPayloadTagOffset, payload_crc)) {
+    Footer expected{};
+    if (!make_footer(mac_, bytes, payload_size, expected)) {
+        result.state = SlotState::kIoError;
         return result;
     }
-
+    const bool footer_ok = face_tags_equal(footer.data(), expected.data(), footer.size());
+    result.committed = footer_ok || (!legacy_ && !torn(footer.data(), footer.size()) &&
+                                     !torn_write(footer.data(), expected.data(), footer.size()));
+    if (!header_ok || following_id == 0 || count > config_.max_templates ||
+        count > kMaxSlotRecords || payload_size != count * kFaceStoreRecordBytes ||
+        get_le<uint16_t>(bytes + 42) != 0 ||
+        !valid_padded_text(bytes + 80, get_le<uint16_t>(bytes + 40), 0x20))
+        return result;
     if (all_bytes(footer.data(), footer.size(), 0xff)) {
         result.state = SlotState::kUncommitted;
         return result;
     }
-    if (!result.committed) {
+    if (!footer_ok)
         return result;
-    }
 
     std::vector<std::pair<uint32_t, std::string>> identities;
     identities.reserve(count);
@@ -307,7 +431,11 @@ SlotDiagnostic FaceStore::scan_slot(DataSlot slot, std::vector<FaceTemplate> *re
     std::array<uint8_t, kFaceStoreRecordBytes> encoded{};
     FaceTemplate record{};
     std::size_t filled = 0;
-    uint32_t crc = 0;
+    StoreTagStream payload;
+    if (!start_payload(payload, mac_, bytes)) {
+        result.state = SlotState::kIoError;
+        return result;
+    }
     for (std::size_t offset = 0; offset < payload_size;) {
         const auto chunk_size = std::min(scratch_.size(), payload_size - offset);
         if (backend_.read(region, header.size() + offset, scratch_.data(), chunk_size) !=
@@ -315,7 +443,10 @@ SlotDiagnostic FaceStore::scan_slot(DataSlot slot, std::vector<FaceTemplate> *re
             result.state = SlotState::kIoError;
             return result;
         }
-        crc = face_store_crc32(scratch_.data(), chunk_size, crc);
+        if (!payload.update(scratch_.data(), chunk_size)) {
+            result.state = SlotState::kIoError;
+            return result;
+        }
         for (std::size_t pos = 0; pos < chunk_size;) {
             const auto size = std::min(encoded.size() - filled, chunk_size - pos);
             std::copy_n(scratch_.data() + pos, size, encoded.data() + filled);
@@ -345,7 +476,11 @@ SlotDiagnostic FaceStore::scan_slot(DataSlot slot, std::vector<FaceTemplate> *re
         }
         offset += chunk_size;
     }
-    if (crc != payload_crc) {
+    if (!payload.finish(tag)) {
+        result.state = SlotState::kIoError;
+        return result;
+    }
+    if (!face_tags_equal(bytes + kPayloadTagOffset, tag.data(), tag.size())) {
         return result;
     }
     if (next_id) {
@@ -362,6 +497,9 @@ StoreHealth FaceStore::load() {
     service_ = FaceService(config_);
     const auto metadata_health = read_meta();
     health_ = metadata_health;
+    if (health_ == StoreHealth::kLegacyMigrationRequired && service_.config_valid() &&
+        usable_schema(schema_))
+        return health_ = check_legacy();
     if (metadata_health != StoreHealth::kHealthy &&
         metadata_health != StoreHealth::kRecoveredUntrusted) {
         return health_;
@@ -377,16 +515,21 @@ StoreHealth FaceStore::load() {
         if (meta_.generation != 0) {
             return health_ = StoreHealth::kCorrupt;
         }
+        if (mixed_meta_ || (!legacy_ && metadata_health == StoreHealth::kRecoveredUntrusted)) {
+            if (!finish_empty_migration())
+                return health_ = StoreHealth::kCommitUnknown;
+            return health_ = StoreHealth::kHealthy;
+        }
         return health_;
     }
-    if (meta_.seq == 0) {
+    if (mixed_meta_ || meta_.seq == 0) {
         return health_ = StoreHealth::kCorrupt;
     }
     const auto &a = slots[0];
     const auto &b = slots[1];
     if (committed_candidate(a) && committed_candidate(b) && a.store_epoch == b.store_epoch &&
         a.generation == b.generation &&
-        (a.header_crc != b.header_crc || a.payload_crc != b.payload_crc)) {
+        !face_tags_equal(a.header_tag.data(), b.header_tag.data(), a.header_tag.size())) {
         return health_ = StoreHealth::kCorrupt;
     }
     if (!committed_candidate(a) && !committed_candidate(b)) {
@@ -402,7 +545,9 @@ StoreHealth FaceStore::load() {
     }
 
     if (selected.generation < meta_.generation) {
-        return health_ = StoreHealth::kRecoveredUntrusted;
+        return health_ = !legacy_ && other.state == SlotState::kCorrupt
+                             ? StoreHealth::kCorrupt
+                             : StoreHealth::kRecoveredUntrusted;
     }
     if (other.state == SlotState::kCorrupt && other.committed &&
         (other.store_epoch > selected.store_epoch ||
@@ -427,8 +572,9 @@ StoreHealth FaceStore::load() {
     if (validated.state == SlotState::kIoError) {
         return health_ = StoreHealth::kIoError;
     }
-    if (validated.state != SlotState::kValid || validated.header_crc != selected.header_crc ||
-        validated.payload_crc != selected.payload_crc ||
+    if (validated.state != SlotState::kValid ||
+        !face_tags_equal(validated.header_tag.data(), selected.header_tag.data(),
+                         selected.header_tag.size()) ||
         service_.restore(config_.model_version, next_id, records) != RestoreStatus::kOk) {
         return health_ = StoreHealth::kCorrupt;
     }
@@ -488,7 +634,7 @@ StoreSaveStatus FaceStore::persist(const Delta &delta, std::size_t count, uint32
 
     std::array<uint8_t, kFaceStoreHeaderBytes> header{};
     auto *bytes = header.data();
-    write_prefix(bytes, "KFDB");
+    write_prefix(bytes, "KFDB", legacy_ ? kLegacy : kHmac);
     put_le(bytes + 8, meta_.epoch);
     put_le(bytes + 16, generation);
     put_le(bytes + 24, next_id);
@@ -503,14 +649,24 @@ StoreSaveStatus FaceStore::persist(const Delta &delta, std::size_t count, uint32
     std::copy(config_.model_version.begin(), config_.model_version.end(), bytes + 80);
 
     std::array<uint8_t, kFaceStoreRecordBytes> encoded{};
-    uint32_t payload_crc = 0;
-    each_record([&](const FaceTemplate &record) {
-        encode_record(encoded.data(), record);
-        payload_crc = face_store_crc32(encoded.data(), encoded.size(), payload_crc);
-        return true;
-    });
-    put_le(bytes + kPayloadTagOffset, payload_crc);
-    put_le(bytes + kHeaderTagOffset, face_store_crc32(bytes, kHeaderTagOffset));
+    FaceTag payload_tag, header_tag;
+    {
+        StoreTagStream payload;
+        if (!start_payload(payload, mac_, bytes) || !each_record([&](const FaceTemplate &record) {
+                encode_record(encoded.data(), record);
+                return payload.update(encoded.data(), encoded.size());
+            }) ||
+            !payload.finish(payload_tag))
+            return StoreSaveStatus::kIoError;
+        std::copy(payload_tag.begin(), payload_tag.end(), bytes + kPayloadTagOffset);
+        if (!single_tag(mac_, bytes[6], FaceMacDomain::kHeader, bytes, kHeaderTagOffset,
+                        header_tag))
+            return StoreSaveStatus::kIoError;
+        std::copy(header_tag.begin(), header_tag.end(), bytes + kHeaderTagOffset);
+    }
+    Footer footer{};
+    if (!make_footer(mac_, bytes, payload_size, footer))
+        return StoreSaveStatus::kIoError;
 
     auto io = backend_.erase(region);
     if (io != StorageIoStatus::kOk) {
@@ -549,17 +705,21 @@ StoreSaveStatus FaceStore::persist(const Delta &delta, std::size_t count, uint32
     if (io != StorageIoStatus::kOk) {
         return save_io(io);
     }
-    if (!std::equal(header.begin(), header.end(), scratch_.begin())) {
+    if (!face_tags_equal(header.data(), scratch_.data(), header.size())) {
         return StoreSaveStatus::kVerifyFailed;
     }
-    uint32_t actual_crc = 0;
+    FaceTag actual_tag;
+    StoreTagStream payload;
+    if (!start_payload(payload, mac_, bytes))
+        return StoreSaveStatus::kIoError;
     for (std::size_t offset = 0; offset < payload_size;) {
         const auto size = std::min(scratch_.size(), payload_size - offset);
         io = backend_.read(region, header.size() + offset, scratch_.data(), size);
         if (io != StorageIoStatus::kOk) {
             return save_io(io);
         }
-        actual_crc = face_store_crc32(scratch_.data(), size, actual_crc);
+        if (!payload.update(scratch_.data(), size))
+            return StoreSaveStatus::kIoError;
         offset += size;
     }
     const auto footer_offset = header.size() + payload_size;
@@ -567,16 +727,18 @@ StoreSaveStatus FaceStore::persist(const Delta &delta, std::size_t count, uint32
     if (io != StorageIoStatus::kOk) {
         return save_io(io);
     }
-    if (actual_crc != payload_crc || !all_bytes(scratch_.data(), kFaceStoreFooterBytes, 0xff)) {
+    if (!payload.finish(actual_tag))
+        return StoreSaveStatus::kIoError;
+    if (!face_tags_equal(actual_tag.data(), payload_tag.data(), actual_tag.size()) ||
+        !all_bytes(scratch_.data(), kFaceStoreFooterBytes, 0xff)) {
         return StoreSaveStatus::kVerifyFailed;
     }
 
-    const auto footer = make_footer(bytes, payload_size);
     if (backend_.write(region, footer_offset, footer.data(), footer.size()) !=
             StorageIoStatus::kOk ||
         backend_.read(region, footer_offset, scratch_.data(), footer.size()) !=
             StorageIoStatus::kOk ||
-        !std::equal(footer.begin(), footer.end(), scratch_.begin()) ||
+        !face_tags_equal(footer.data(), scratch_.data(), footer.size()) ||
         !write_meta({meta_.seq + 1, meta_.epoch, generation, false})) {
         health_ = StoreHealth::kCommitUnknown;
         return StoreSaveStatus::kCommitUnknown;
@@ -653,24 +815,29 @@ StoreRemoveResult FaceStore::remove_user(std::string_view user_id) {
     return remove({nullptr, 0, user_id});
 }
 
-StoreSaveStatus FaceStore::wipe() {
+StoreSaveStatus FaceStore::wipe(bool allow_recovery) {
     const auto config_valid = service_.config_valid() && usable_schema(schema_);
     if (!config_valid) {
         return StoreSaveStatus::kStoreUnhealthy;
     }
     // Đọc lại Meta kể cả khi lần Commit trước báo kết quả chưa xác định.
+    const auto prior_health = health_;
     const auto metadata_health = read_meta();
     health_ = metadata_health;
-    if (!meta_known_) {
+    if (!legacy_ && !allow_recovery && metadata_health == StoreHealth::kHealthy &&
+        prior_health != StoreHealth::kHealthy)
+        health_ = prior_health;
+    if (!meta_known_ || (!legacy_ && !allow_recovery && health_ != StoreHealth::kHealthy)) {
         return metadata_health == StoreHealth::kIoError ? StoreSaveStatus::kIoError
                                                         : StoreSaveStatus::kStoreUnhealthy;
     }
     health_ = StoreHealth::kWipePending;
-    const auto needed_updates = meta_.wipe_pending ? 1u : 2u;
+    const bool start_wipe = !meta_.wipe_pending || legacy_meta_;
+    const auto needed_updates = start_wipe ? 2u : 1u;
     if (needed_updates > UINT64_MAX - meta_.seq || meta_.epoch == UINT64_MAX) {
         return StoreSaveStatus::kCounterExhausted;
     }
-    if (!meta_.wipe_pending && !write_meta({meta_.seq + 1, meta_.epoch, meta_.generation, true})) {
+    if (start_wipe && !write_meta({meta_.seq + 1, meta_.epoch, meta_.generation, true})) {
         health_ = StoreHealth::kCommitUnknown;
         return StoreSaveStatus::kCommitUnknown;
     }
