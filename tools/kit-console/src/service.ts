@@ -1,5 +1,6 @@
 import { MqttBackend } from "./mqtt-backend.ts";
 import type { MqttConfig } from "./mqtt-config.ts";
+import { FaceService } from "./face.ts";
 import { randomInt } from "node:crypto";
 import { Store, type Command } from "./store.ts";
 import { hash, secret, identifier, text, record, VERSION } from "./protocol.ts";
@@ -30,6 +31,9 @@ export class KitService {
     mqttConfig?: MqttConfig,
     monotonic?: () => number,
   ) {
+    this.face = new FaceService(store, now, (deviceId, event) =>
+      this.event(deviceId, event),
+    );
     if (mqttConfig) {
       this.mqtt = new MqttBackend(
         store,
@@ -39,10 +43,12 @@ export class KitService {
         now,
         monotonic,
       );
+      this.mqtt.face = this.face;
       this.mqtt.start();
     }
   }
   readonly mqtt?: MqttBackend;
+  readonly face: FaceService;
   // One process owns this database (Store holds a session advisory lock).
   // Serialize complete operations, including WS frames/timers, across SQL awaits.
   run<T>(operation: () => Promise<T>): Promise<T> {
@@ -341,6 +347,9 @@ export class KitService {
       ORDER BY id`,
       accountId === undefined ? [] : [accountId],
     );
+    const faceSummaries = await this.face.deviceFaceSummaryMap(
+      devices.map((d) => String(d.id)),
+    );
     return devices.map((d) => {
       const id = String(d.id);
       const connection = this.connections.get(id);
@@ -355,11 +364,17 @@ export class KitService {
           presence = this.now() - connection.seen < 30000 ? "online" : "stale";
         }
       }
+      const faceState = faceSummaries.get(id) ?? null;
       return {
         ...d,
         transport: this.mqtt ? "mqtt" : "ws",
         boot_id: boot ?? null,
         ...(live?.ota ?? {}),
+        face_supported: !!(
+          presence === "online" && live?.face?.proto_v === 1
+        ),
+        face: live?.face ?? null,
+        face_state: faceState,
         presence,
         online: presence === "online",
       };

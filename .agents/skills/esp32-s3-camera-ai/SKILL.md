@@ -23,8 +23,10 @@ Luôn tuân thủ quy tắc an toàn flash trong `AGENTS.md` (mặc định ch�
    - LCD SPI dùng `GPIO19/20` (trùng Native USB). Khi firmware LCD đang chạy mà `esptool` báo `No serial data received`, chuyển sang cổng UART0 hoặc giữ `BOOT` + bấm nhả `RST` rồi thả `BOOT`.
 4. **Thu log UART từ byte đầu**:
    - Dùng `python` trong môi trường `scripts/idf-env.sh` (`pyserial`, `115200` baud, `dtr=False`, pulse `rts=True` 100 ms rồi `rts=False`), lưu log dưới `.local/` với `umask 077` và không in credential/NVS.
+   - Trên macOS, mở/đóng cổng serial mới cho từng lệnh lẻ có thể kích xung DTR/RTS làm reset nhẹ ESP32-S3 và rơi mất lệnh trong lúc boot. Luôn chạy chuỗi lệnh UART0 trong **một phiên mở cổng duy nhất** sau RTS reset pulse (đợi `B3_READY`/`B4_READY` trước khi gửi lệnh).
 5. **Khôi phục sau phiên đo**:
    - Sau khi đo harness xong, nạp trả lại bản `kit-console` hợp lệ vào `0x20000` qua `scripts/flash-kit-app-only.sh --confirm-app-only --require-mqtt`.
+   - Lưu ý: `python3 scripts/firmware.py build kit_console` mặc định tạo bản WebSocket (tắt `CONFIG_KIT_TRANSPORT_MQTT`); khi khôi phục bo thật phải trỏ đúng bản build bật MQTT (ví dụ `.local/kit-ota-022/build/kit_console.bin` hoặc bản build MQTT mới).
 
 ## 2. Cắt operator/kernel ESP-DL (giữ vừa ô OTA `3,94 MiB`)
 
@@ -43,3 +45,9 @@ Luôn tuân thủ quy tắc an toàn flash trong `AGENTS.md` (mặc định ch�
 - **Quản lý bộ nhớ & kiểm tra rò rỉ**:
   - Luôn bọc `esp_camera_fb_get()` trong lớp RAII (`cam::Frame`) gọi `esp_camera_fb_return()` khi rời scope.
   - `HumanFaceFeat` (`MFN_S8_V1`) **lazy-load** (~20 KiB RAM nội + ~924 KiB PSRAM) ở lần gọi `feature.run()` đầu tiên → chỉ đặt mốc đo rò bộ nhớ (steady-state) **sau khi lần trích xuất đầu tiên hoàn tất**.
+
+## 4. Lưu trữ bền vững `face_store` (B4/B5)
+
+- **Phân vùng độc quyền**: `face_store` (`0xFC0000`, `256 KiB`, subtype `0x40`, căn chỉnh 16 B) với `Meta A/B` (`KFDM v1`), `Slot A/B` (`KFDB v1` + `KFCM v1` commit footer). Không dùng chung hoặc ghi vào cuối phân vùng `assets` (`spiffs`) và không chạm `nvs` (`0x9000`).
+- **Chống rollback quyền truy cập**: Không áp dụng A/B rollback tự động của firmware cho dữ liệu danh tính/quyền (`CRC hợp lệ ≠ quyền còn hiệu lực`). Nếu bản commit mới hơn hỏng/mất (`gen < trusted_generation`), phải khóa `RECOVERED_UNTRUSTED` (`match_allowed = 0`), không tự format và không khôi phục người dùng đã bị thu hồi.
+- **Xóa vật lý & Migration trên bo mới**: Sau khi commit `del`/`deluser`, xóa sạch slot cũ để triệt tiêu embedding còn sót. Khi chạy `scripts/migrate-partition-table-face-store.sh` trên bo mới còn layout cũ, phải đọc bản sao lưu 16 MiB **mới nhất** ngay trước migration (vì script đối chiếu 100% vùng `0x00000–0x1FFFF` trên bo với file backup).

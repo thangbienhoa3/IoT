@@ -73,5 +73,9 @@ jobs:
         run: |
           npm ci
           npm run build
+      - name: Cài thư viện mật mã và CRC cho host test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev zlib1g-dev pkg-config
       - name: Chạy C++17 host test với ASan và UBSan
         run: bash tests/host/run.sh

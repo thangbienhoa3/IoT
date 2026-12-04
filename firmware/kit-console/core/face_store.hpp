@@ -1,5 +1,6 @@
 #pragma once
 
+#include "face_mac.hpp"
 #include "face_service.hpp"
 
 namespace kit {
@@ -34,7 +35,7 @@ struct EmbeddingSchema {
     uint16_t metric_v = 1;
 };
 
-enum class StoreRegion { kMetaA, kMetaB, kSlotA, kSlotB };
+enum class StoreRegion { kMetaA, kMetaB, kSlotA, kSlotB, kEventLogA, kEventLogB };
 enum class DataSlot { kNone, kA, kB };
 
 struct StoreRegionLayout {
@@ -48,6 +49,10 @@ constexpr StoreRegionLayout face_store_region(StoreRegion region) {
         return {0, kFaceStoreSectorBytes};
     case StoreRegion::kMetaB:
         return {0x1000, kFaceStoreSectorBytes};
+    case StoreRegion::kEventLogA:
+        return {0x2000, kFaceStoreSectorBytes};
+    case StoreRegion::kEventLogB:
+        return {0x3000, kFaceStoreSectorBytes};
     case StoreRegion::kSlotA:
         return {0x4000, kFaceStoreSlotBytes};
     case StoreRegion::kSlotB:
@@ -55,6 +60,19 @@ constexpr StoreRegionLayout face_store_region(StoreRegion region) {
     }
     return {};
 }
+
+constexpr bool valid_face_store_layout() {
+    std::size_t end = 0;
+    for (const auto region : {StoreRegion::kMetaA, StoreRegion::kMetaB, StoreRegion::kEventLogA,
+                              StoreRegion::kEventLogB, StoreRegion::kSlotA, StoreRegion::kSlotB}) {
+        const auto layout = face_store_region(region);
+        if (layout.offset != end || layout.size % kFaceStoreSectorBytes != 0)
+            return false;
+        end += layout.size;
+    }
+    return end == kFaceStorePartitionBytes;
+}
+static_assert(valid_face_store_layout());
 
 enum class StorageIoStatus { kOk, kNoSpace, kIoError };
 
@@ -69,14 +87,16 @@ class FaceStorageBackend {
     virtual StorageIoStatus is_region_erased(StoreRegion region, bool &erased) = 0;
 };
 
-enum class StoreHealth {
+enum class StoreHealth : uint8_t {
     kHealthy,
     kRecoveredUntrusted,
     kCommitUnknown,
     kWipePending,
     kModelMismatch,
     kCorrupt,
-    kIoError
+    kIoError,
+    kLegacyMigrationRequired,
+    kKeyMissing
 };
 
 enum class StoreSaveStatus {
@@ -99,8 +119,7 @@ struct SlotDiagnostic {
     uint64_t store_epoch = 0;
     uint64_t generation = 0;
     uint32_t template_count = 0;
-    uint32_t header_crc = 0;
-    uint32_t payload_crc = 0;
+    FaceTag header_tag{};
     bool committed = false;
 };
 
@@ -136,14 +155,19 @@ uint32_t face_store_crc32(const uint8_t *data, std::size_t size, uint32_t previo
 // Một chủ sở hữu gọi tuần tự; match mang stamp để tầng điều phối loại kết quả cũ.
 class FaceStore {
   public:
-    explicit FaceStore(FaceStorageBackend &backend, FaceConfig config = {},
-                       EmbeddingSchema schema = {});
+    FaceStore(FaceStorageBackend &backend, FaceMacProvider mac, FaceConfig config = {},
+              EmbeddingSchema schema = {});
+#ifdef KIT_FACE_LEGACY_HARNESS
+    struct LegacyCrc {};
+    FaceStore(FaceStorageBackend &backend, LegacyCrc, FaceConfig config = {},
+              EmbeddingSchema schema = {});
+#endif
     FaceStore(const FaceStore &) = delete;
     FaceStore &operator=(const FaceStore &) = delete;
 
     StoreHealth load();
     StoreHealth reload() { return load(); }
-    StoreSaveStatus wipe();
+    StoreSaveStatus wipe(bool allow_recovery = false);
     StoreEnrollResult enroll(std::string_view user_id, const Embedding &embedding);
     StoreRemoveResult remove_template(uint32_t template_id);
     StoreRemoveResult remove_user(std::string_view user_id);
@@ -152,6 +176,7 @@ class FaceStore {
     FaceSelection select_for_match(const std::vector<FaceBox> &boxes) const;
     void set_match_policy(MultiFacePolicy policy);
     StoreStatus status() const;
+    bool has_authenticated_metadata() const { return seen_hmac_; }
     std::array<SlotDiagnostic, 2> inspect_slots();
     const std::vector<FaceTemplate> &templates() const { return service_.templates(); }
 
@@ -171,6 +196,8 @@ class FaceStore {
     };
 
     StoreHealth read_meta();
+    StoreHealth check_legacy();
+    bool finish_empty_migration();
     bool write_meta(const Meta &meta);
     SlotDiagnostic scan_slot(DataSlot slot, std::vector<FaceTemplate> *records = nullptr,
                              uint32_t *next_id = nullptr);
@@ -178,6 +205,12 @@ class FaceStore {
     StoreRemoveResult remove(const Delta &delta);
 
     FaceStorageBackend &backend_;
+    FaceMacProvider mac_;
+#ifdef KIT_FACE_LEGACY_HARNESS
+    bool legacy_ = false;
+#else
+    static constexpr bool legacy_ = false;
+#endif
     FaceConfig config_;
     EmbeddingSchema schema_;
     FaceService service_;
@@ -186,6 +219,9 @@ class FaceStore {
     DataSlot active_ = DataSlot::kNone;
     StoreHealth health_ = StoreHealth::kIoError;
     bool meta_known_ = false;
+    bool legacy_meta_ = false;
+    bool mixed_meta_ = false;
+    bool seen_hmac_ = false;
     std::array<uint8_t, kFaceStoreChunkBytes> scratch_{};
 };
 

@@ -1,3 +1,4 @@
+#include "display.hpp"
 #include "board.hpp"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
@@ -14,6 +15,11 @@
 #include "esp_log.h"
 #include <cstring>
 #endif
+#ifdef CONFIG_KIT_FACE_AI
+#include <algorithm>
+#include <cstdlib>
+#include <string>
+#endif
 #if !LV_USE_FONT_COMPRESSED
 #error "kit_font_vi dung font nen: can bat CONFIG_LV_USE_FONT_COMPRESSED"
 #endif
@@ -26,6 +32,252 @@ static bool flush_ok;
 static uint8_t *dma_buffer;
 static bool lcd_faulted;
 #endif
+#ifdef CONFIG_KIT_FACE_AI
+namespace {
+using face_worker::Icon;
+using kit::FaceDisplayPriority;
+
+void hide(lv_obj_t *object, bool hidden) {
+    if (hidden)
+        lv_obj_add_flag(object, LV_OBJ_FLAG_HIDDEN);
+    else
+        lv_obj_remove_flag(object, LV_OBJ_FLAG_HIDDEN);
+}
+
+class FaceIdIndicator {
+  public:
+    void init(lv_obj_t *screen);
+    void set(Icon mode, unsigned progress);
+    bool animated() const { return active_; }
+
+  private:
+    static void animate(void *object, int32_t value);
+    static void done(lv_anim_t *animation);
+    void play(int32_t from, int32_t to, uint32_t duration, uint32_t playback = 0);
+    void corner_bar(int x, int y, int width, int height);
+    void eye(int x, int y, int width, int height);
+    void pulse(lv_opa_t opacity);
+    lv_obj_t *plain(lv_obj_t *parent, int x, int y, int width, int height);
+    lv_obj_t *line(lv_obj_t *parent, const lv_point_precise_t *points, unsigned count);
+    lv_obj_t *arc(lv_obj_t *parent, int size);
+    static constexpr int kIndicatorY = -46;
+    lv_obj_t *root_ = nullptr, *frame_ = nullptr, *face_ = nullptr, *ring_ = nullptr,
+             *tick_ = nullptr, *error_ = nullptr;
+    lv_point_precise_t tick_points_[3]{{24, 45}, {38, 58}, {38, 58}};
+    Icon mode_ = Icon::kText;
+    int progress_ = 0;
+    unsigned target_ = 0;
+    unsigned frame_parts_ = 0;
+    bool active_ = false;
+};
+
+lv_obj_t *FaceIdIndicator::plain(lv_obj_t *parent, int x, int y, int width, int height) {
+    auto *obj = lv_obj_create(parent);
+    lv_obj_remove_style_all(obj);
+    lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(obj, x, y);
+    lv_obj_set_size(obj, width, height);
+    return obj;
+}
+
+void FaceIdIndicator::corner_bar(int x, int y, int width, int height) {
+    auto *part = plain(frame_, x, y, width, height);
+    ++frame_parts_;
+    lv_obj_set_style_radius(part, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(part, lv_color_hex(0x74bdff), 0);
+    lv_obj_set_style_bg_opa(part, LV_OPA_COVER, 0);
+}
+
+void FaceIdIndicator::eye(int x, int y, int width, int height) {
+    auto *part = plain(face_, x, y, width, height);
+    lv_obj_set_style_radius(part, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(part, lv_color_hex(0xf5f8ff), 0);
+    lv_obj_set_style_bg_opa(part, LV_OPA_COVER, 0);
+}
+
+void FaceIdIndicator::pulse(lv_opa_t opacity) {
+    for (unsigned i = 0; i < frame_parts_; ++i)
+        lv_obj_set_style_bg_opa(lv_obj_get_child(frame_, i), opacity, 0);
+}
+
+lv_obj_t *FaceIdIndicator::line(lv_obj_t *parent, const lv_point_precise_t *points,
+                                unsigned count) {
+    auto *obj = lv_line_create(parent);
+    lv_line_set_points(obj, points, count);
+    lv_obj_set_style_line_width(obj, 4, 0);
+    lv_obj_set_style_line_rounded(obj, true, 0);
+    lv_obj_set_style_line_color(obj, lv_color_hex(0xf5f8ff), 0);
+    return obj;
+}
+
+lv_obj_t *FaceIdIndicator::arc(lv_obj_t *parent, int size) {
+    auto *obj = lv_arc_create(parent);
+    lv_obj_remove_style_all(obj);
+    lv_obj_remove_flag(obj, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(obj, size, size);
+    lv_obj_center(obj);
+    lv_obj_set_style_arc_width(obj, 4, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(obj, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(obj, true, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(obj, lv_color_hex(0x2b5158), LV_PART_MAIN);
+    return obj;
+}
+
+void FaceIdIndicator::init(lv_obj_t *screen) {
+    root_ = plain(screen, 0, 0, 88, 88);
+    lv_obj_align(root_, LV_ALIGN_CENTER, 0, kIndicatorY);
+    ring_ = arc(root_, 86);
+    lv_arc_set_bg_angles(ring_, 0, 360);
+    lv_arc_set_rotation(ring_, 270);
+
+    frame_ = plain(root_, 0, 0, 88, 88);
+    for (const int x : {5, 65}) {
+        for (const int y : {5, 65}) {
+            corner_bar(x, y == 5 ? y : y + 14, 18, 4);
+            corner_bar(x == 5 ? x : x + 14, y, 4, 18);
+        }
+    }
+
+    face_ = plain(root_, 0, 0, 88, 88);
+    eye(27, 28, 5, 9);
+    eye(56, 28, 5, 9);
+    static constexpr lv_point_precise_t nose[]{{43, 33}, {40, 45}, {47, 45}};
+    line(face_, nose, 3);
+    auto *smile = arc(face_, 34);
+    lv_obj_align(smile, LV_ALIGN_CENTER, 0, 5);
+    lv_obj_set_style_arc_opa(smile, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(smile, lv_color_hex(0xf5f8ff), LV_PART_INDICATOR);
+    lv_arc_set_angles(smile, 26, 154);
+
+    tick_ = line(root_, tick_points_, 3);
+    lv_obj_set_size(tick_, 88, 88);
+    lv_line_set_points_mutable(tick_, tick_points_, 3);
+    static constexpr lv_point_precise_t cross_a[]{{31, 31}, {57, 57}};
+    static constexpr lv_point_precise_t cross_b[]{{57, 31}, {31, 57}};
+    error_ = plain(root_, 0, 0, 88, 88);
+    line(error_, cross_a, 2);
+    line(error_, cross_b, 2);
+    lv_obj_add_flag(root_, LV_OBJ_FLAG_HIDDEN);
+}
+
+void FaceIdIndicator::animate(void *object, int32_t value) {
+    auto &self = *static_cast<FaceIdIndicator *>(object);
+    if (self.mode_ == Icon::kAligning) {
+        self.pulse(static_cast<lv_opa_t>(value));
+    } else if (self.mode_ == Icon::kHolding) {
+        self.progress_ = value;
+        lv_arc_set_value(self.ring_, value);
+        lv_obj_set_style_arc_color(
+            self.ring_,
+            lv_color_mix(lv_color_hex(0x30d158), lv_color_hex(0x0a84ff), value * 255 / 100),
+            LV_PART_INDICATOR);
+    } else if (self.mode_ == Icon::kSuccess) {
+        const auto short_stroke = std::min<int32_t>(value, 35);
+        const auto long_stroke = std::max<int32_t>(0, value - 35);
+        self.tick_points_[1] =
+            lv_point_precise_t{24 + 14 * short_stroke / 35, 45 + 13 * short_stroke / 35};
+        self.tick_points_[2] = lv_point_precise_t{self.tick_points_[1].x + 26 * long_stroke / 65,
+                                                  self.tick_points_[1].y - 28 * long_stroke / 65};
+        lv_obj_invalidate(self.tick_);
+    } else if (self.mode_ == Icon::kError) {
+        const auto phase = (value + 6) % 24;
+        lv_obj_align(self.root_, LV_ALIGN_CENTER, 6 - std::abs(12 - phase), kIndicatorY);
+    }
+}
+
+void FaceIdIndicator::done(lv_anim_t *animation) {
+    auto &self = *static_cast<FaceIdIndicator *>(animation->var);
+    self.active_ = false;
+    if (self.mode_ == Icon::kAligning)
+        self.pulse(LV_OPA_COVER);
+}
+
+void FaceIdIndicator::play(int32_t from, int32_t to, uint32_t duration, uint32_t playback) {
+    lv_anim_delete(this, animate);
+    lv_anim_t animation;
+    lv_anim_init(&animation);
+    lv_anim_set_var(&animation, this);
+    lv_anim_set_values(&animation, from, to);
+    lv_anim_set_duration(&animation, duration);
+    lv_anim_set_exec_cb(&animation, animate);
+    lv_anim_set_path_cb(&animation, lv_anim_path_ease_in_out);
+    lv_anim_set_completed_cb(&animation, done);
+    lv_anim_set_playback_duration(&animation, playback);
+    active_ = lv_anim_start(&animation) != nullptr;
+}
+
+void FaceIdIndicator::set(Icon mode, unsigned progress) {
+    const bool changed = mode != mode_;
+    if (changed) {
+        lv_anim_delete(this, animate);
+        active_ = false;
+        mode_ = mode;
+        hide(root_, mode == Icon::kText);
+        if (mode == Icon::kText)
+            return;
+        lv_obj_align(root_, LV_ALIGN_CENTER, 0, kIndicatorY);
+        pulse(LV_OPA_COVER);
+        hide(frame_, mode != Icon::kAligning);
+        hide(face_, mode != Icon::kAligning && mode != Icon::kHolding);
+        hide(ring_, mode == Icon::kAligning);
+        hide(tick_, mode != Icon::kSuccess);
+        hide(error_, mode != Icon::kError);
+    }
+    if (mode == Icon::kHolding) {
+        if (changed || progress < target_) {
+            lv_anim_delete(this, animate);
+            active_ = false;
+            animate(this, 0);
+            target_ = 0;
+        }
+        if (progress != target_) {
+            target_ = progress;
+            play(progress_, target_, 120);
+        }
+    } else if (changed && mode == Icon::kAligning) {
+        play(170, 255, 850, 850);
+    } else if (changed && (mode == Icon::kSuccess || mode == Icon::kError)) {
+        lv_obj_set_style_arc_color(
+            ring_, lv_color_hex(mode == Icon::kSuccess ? 0x30d158 : 0xff453a), LV_PART_INDICATOR);
+        lv_arc_set_value(ring_, 100);
+        if (mode == Icon::kSuccess)
+            play(0, 100, 350);
+        else
+            play(0, 48, 250);
+    }
+}
+
+FaceIdIndicator indicator;
+std::string idle_text = "Kit Console";
+std::string shown_text, web_text;
+std::string ota_text;
+Icon shown_icon = Icon::kText;
+uint64_t web_until = 0, ota_until = 0, next_anim = 0;
+bool ota_lock = false;
+
+bool render(const char *text, Icon icon = Icon::kText, unsigned progress = 0) {
+    if (!label || lcd_faulted)
+        return false;
+    const bool mode_changed = shown_icon != icon;
+    const bool changed = mode_changed || shown_text != text;
+    indicator.set(icon, progress);
+    if (!changed)
+        return true;
+    shown_icon = icon;
+    shown_text = text;
+    lv_label_set_text(label, text);
+    lv_obj_set_style_text_align(label,
+                                icon == Icon::kText ? LV_TEXT_ALIGN_AUTO : LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(label, LV_ALIGN_CENTER, 0, icon == Icon::kText ? 0 : 48);
+    if (mode_changed)
+        lv_obj_invalidate(lv_screen_active());
+    flush_ok = true;
+    lv_refr_now(nullptr);
+    return flush_ok;
+}
+} // namespace
+#endif
+
 static bool transfer_callback(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *) {
     BaseType_t wake = pdFALSE;
     xSemaphoreGiveFromISR(transfer_done, &wake);
@@ -117,8 +369,8 @@ bool display_init() {
     lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565);
     constexpr size_t buffer_size = CONFIG_KIT_LCD_WIDTH * 20 * sizeof(uint16_t);
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
-    dma_buffer = static_cast<uint8_t *>(
-        heap_caps_malloc(buffer_size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    dma_buffer =
+        static_cast<uint8_t *>(heap_caps_malloc(buffer_size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
     auto buffer = heap_caps_malloc(buffer_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!dma_buffer || !buffer)
         return false;
@@ -127,19 +379,28 @@ bool display_init() {
     if (!buffer)
         return false;
 #endif
-    lv_display_set_buffers(d, buffer, nullptr, buffer_size,
-                           LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_buffers(d, buffer, nullptr, buffer_size, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(d, flush);
     auto screen = lv_screen_active();
     lv_obj_set_style_bg_color(screen, lv_color_hex(0x102627), 0);
+    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     label = lv_label_create(screen);
     lv_obj_set_width(label, CONFIG_KIT_LCD_WIDTH - 24);
     lv_obj_set_style_text_color(label, lv_color_hex(0xc2ebcf), 0);
     lv_obj_set_style_text_font(label, &kit_font_vi, 0);
     lv_obj_align(label, LV_ALIGN_CENTER, 0, 0);
+#ifdef CONFIG_KIT_FACE_AI
+    indicator.init(screen);
+    return render("Kit Console\nĐang khởi động...");
+#else
     return display_text("Kit Console\nĐang khởi động...");
+#endif
 }
 bool display_text(const char *text) {
+#ifdef CONFIG_KIT_FACE_AI
+    idle_text = text;
+    return label && !lcd_faulted;
+#else
     if (!label)
         return false;
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
@@ -150,4 +411,74 @@ bool display_text(const char *text) {
     lv_label_set_text(label, text);
     lv_refr_now(nullptr);
     return flush_ok;
+#endif
 }
+
+#ifdef CONFIG_KIT_FACE_AI
+bool display_web(const char *text, uint64_t now) {
+    const auto face = face_worker::snapshot();
+    const auto &notice = face.notice;
+    if (ota_lock || now < ota_until || face.enrolling ||
+        (notice.enroll && kit::face_notice_current(notice.stamp, face.stamp, now, notice.until)))
+        return false;
+    if (!render(text))
+        return false;
+    web_text = text;
+    web_until = now + 5000;
+    return true;
+}
+
+void display_ota(const char *text, uint64_t now, bool failed) {
+    ota_text = text;
+    ota_lock = !failed;
+    ota_until = failed ? now + 3000 : 0;
+    render(ota_text.c_str());
+}
+
+bool display_ready() { return label && !lcd_faulted; }
+
+void display_tick(uint64_t now, bool ota_active, bool ota_verifying,
+                  const face_worker::Snapshot &face) {
+    if (!label || lcd_faulted)
+        return;
+    if (!ota_active && !ota_verifying && ota_lock) {
+        ota_lock = false;
+        ota_text.clear();
+    }
+    const auto &notice = face.notice;
+    const bool current = kit::face_notice_current(notice.stamp, face.stamp, now, notice.until,
+                                                  face.enrolling && notice.enroll);
+    const auto priority =
+        kit::face_display_priority(ota_active || ota_verifying || now < ota_until,
+                                   face.enrolling || (current && notice.enroll), now, web_until,
+                                   current && !notice.enroll ? notice.until : 0);
+    switch (priority) {
+    case FaceDisplayPriority::kOta:
+        render(ota_verifying      ? "Đang tự kiểm bản cập nhật..."
+               : ota_text.empty() ? "Đang tải bản cập nhật..."
+                                  : ota_text.c_str());
+        break;
+    case FaceDisplayPriority::kEnroll:
+        if (current && notice.enroll)
+            render(notice.text, notice.icon, notice.progress);
+        else
+            render("Đưa mặt vào giữa khung", Icon::kAligning);
+        break;
+    case FaceDisplayPriority::kWeb:
+        render(web_text.c_str());
+        break;
+    case FaceDisplayPriority::kWatch:
+        render(notice.text, notice.icon);
+        break;
+    case FaceDisplayPriority::kIdle:
+        render(idle_text.c_str());
+        break;
+    }
+    if (!lcd_faulted && indicator.animated() && now >= next_anim) {
+        next_anim = now + 40;
+        lv_timer_handler();
+        if (!lcd_faulted && !indicator.animated())
+            lv_refr_now(nullptr);
+    }
+}
+#endif

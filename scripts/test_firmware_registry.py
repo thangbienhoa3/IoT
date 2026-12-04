@@ -59,20 +59,37 @@ class FirmwareRegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Logical ID không tồn tại"):
             self.registry.firmware_path("unknown")
 
-    def test_cli_forwards_face_profiles_to_verifier(self):
+    def test_cli_profiles_are_scoped_by_logical_id(self):
         output = self.root / "scripts"
         output.mkdir()
         for name in ("firmware.py", "firmware_registry.py"):
             shutil.copyfile(ROOT / "scripts" / name, output / name)
-        (output / "verify-face-ai.py").write_text("import sys\nprint(*sys.argv[1:])\n")
-        for profile in ("b2", "b3"):
-            with self.subTest(profile=profile):
-                result = subprocess.run(
-                    [sys.executable, str(output / "firmware.py"), "verify", self.logical_id,
-                     "--profile", profile],
-                    cwd=self.build_dir, check=True, text=True, capture_output=True,
-                )
-                self.assertEqual(result.stdout.strip(), f"--profile {profile}")
+        self.registry.root.joinpath(self.registry.firmwares["kit_console"]["path"]).mkdir()
+        for verifier in ("verify-face-ai.py", "verify-kit-console.py"):
+            (output / verifier).write_text("import sys\nfrom pathlib import Path\n"
+                                           "print(Path(sys.argv[0]).name, *sys.argv[1:])\n")
+        cli = [sys.executable, str(output / "firmware.py")]
+        for logical_id, verifier, profiles in (
+            ("face_recognition", "verify-face-ai.py", ("b2", "b3", "b4")),
+            ("kit_console", "verify-kit-console.py", ("mqtt", "face")),
+        ):
+            for profile in profiles:
+                with self.subTest(logical_id=logical_id, profile=profile):
+                    result = subprocess.run(
+                        [*cli, "verify", logical_id, "--profile", profile],
+                        cwd=self.build_dir, check=True, text=True, capture_output=True,
+                    )
+                    self.assertEqual(result.stdout.strip(), f"{verifier} --profile {profile}")
+        for logical_id, profile in (("kit_console", "b4"), ("kit_console", "other"),
+                                    ("face_recognition", "mqtt")):
+            for command in ("build", "verify"):
+                with self.subTest(logical_id=logical_id, profile=profile, command=command):
+                    result = subprocess.run(
+                        [*cli, command, logical_id, "--profile", profile],
+                        cwd=self.build_dir, text=True, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("--profile không hợp lệ", result.stderr)
 
     def test_duplicate_logical_id(self):
         self.config.write_text('{"sdk": {}, "firmwares": {"face_recognition": {}, "face_recognition": {}}}')

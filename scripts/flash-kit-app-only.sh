@@ -91,7 +91,14 @@ if (( IMAGE_BYTES <= 0 || IMAGE_BYTES > APP_MAX_BYTES )); then
 fi
 
 if [[ "$REQUIRE_MQTT" == "1" ]]; then
-  SDKCONFIG_CANDIDATE="$(dirname "$IMAGE")/../sdkconfig"
+  BUILD_DIR="$(dirname "$IMAGE")"
+  SDKCONFIG_CANDIDATE="$BUILD_DIR/../sdkconfig"
+  if [[ -f "$BUILD_DIR/project_description.json" ]]; then
+    META_SDKCONFIG="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("config_file", ""))' "$BUILD_DIR/project_description.json" 2>/dev/null || true)"
+    if [[ -n "$META_SDKCONFIG" ]]; then
+      SDKCONFIG_CANDIDATE="$META_SDKCONFIG"
+    fi
+  fi
   if [[ ! -f "$SDKCONFIG_CANDIDATE" ]] || ! grep -q '^CONFIG_KIT_TRANSPORT_MQTT=y$' "$SDKCONFIG_CANDIDATE"; then
     echo "Loi: khong xac nhan duoc CONFIG_KIT_TRANSPORT_MQTT=y trong $SDKCONFIG_CANDIDATE" >&2
     exit 1

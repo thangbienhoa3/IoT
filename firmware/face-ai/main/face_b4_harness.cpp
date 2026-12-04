@@ -93,6 +93,10 @@ const char *health_name(kit::StoreHealth health) {
         return "MODEL_MISMATCH";
     case kit::StoreHealth::kCorrupt:
         return "CORRUPT";
+    case kit::StoreHealth::kLegacyMigrationRequired:
+        return "LEGACY_MIGRATION_REQUIRED";
+    case kit::StoreHealth::kKeyMissing:
+        return "KEY_MISSING";
     case kit::StoreHealth::kIoError:
         return "IO_ERROR";
     }
@@ -252,7 +256,7 @@ class Harness {
 
   private:
     Esp32FlashFaceStorage backend_;
-    kit::FaceStore store_{backend_, make_config()};
+    kit::FaceStore store_{backend_, kit::FaceStore::LegacyCrc{}, make_config()};
     HumanFaceDetect detector_{HumanFaceDetect::MSRMNP_S8_V1};
     HumanFaceFeat feature_{HumanFaceFeat::MFN_S8_V1};
     kit::Embedding embedding_{};

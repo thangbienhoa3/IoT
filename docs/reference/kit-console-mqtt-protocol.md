@@ -1,4 +1,4 @@
-# Giao thức MQTT v1 cho Kit Console
+# Giao thức MQTT v1.1 cho Kit Console
 
 D2.1 đặc tả lệnh thử LCD `display.set` giữa Backend và Kit; D4.2 bổ sung sự kiện thử `device.test` và xác nhận lưu DB. Hai bên kết nối broker bằng MQTT 3.1.1 qua TLS. Kit dùng clean session và đăng ký lại topic khi kết nối lại.
 
@@ -202,3 +202,74 @@ Deployment D2.2 đã dùng chín rule với username cụ thể; cần đối ch
 Presence online có thể thêm cả ba trường `running_partition` (`ota_0`/`ota_1`), `app_version`, `ota_state` (`disabled`, `pending_verify`, `busy`, `valid`, `ready`). `ready` cho phép gửi lệnh. `valid` cho biết app được xác nhận nhưng build chưa cho phép nhận thêm OTA. Backend chỉ đánh dấu `completed` khi nhận presence **trực tiếp**, có boot ID mới, khớp phiên bản/ô đích và báo `ready` hoặc `valid`. Nếu đã báo `rebooting` rồi boot mới hiện ở ô cũ, API báo `failed/OTA_ROLLED_BACK`. Nếu thiếu bằng chứng tới hạn, API báo `timed_out`. PUBACK, `verified` và retained presence chưa xác nhận thành công.
 
 Backend gửi tối đa một lần sau khi đánh dấu dispatch trong DB. Token tải chỉ dùng một lần, hết hạn sau 90 giây, không trả qua API quản trị. Nếu quá trình tải lỗi, tạo lượt cập nhật mới sau khi kiểm tra kit; không phát lại token cũ. Cấu hình OTA sử dụng các topic `commands`, `results` và `presence` hiện có. Xem [cấu hình vận hành và điều kiện kích hoạt](../../tools/kit-console/README.md#ota-qua-wi-fi).
+
+## B5 — Lệnh và sự kiện nhận diện khuôn mặt
+
+Hợp đồng v1.1 giữ `v: 1`, MQTT 3.1.1/TLS, QoS 1, năm topic và 12 rule ACL D4.2. Chỉ `presence` dùng retain. Giới hạn tin B5 là 1.024 byte UTF-8 trên JSON gốc, riêng `event-acks` giữ giới hạn 512 byte của D4.2. Từ chối khóa lạ và trùng ở mọi object, kể cả tên khóa được escape. Fixture dùng chung cho C++17 và TypeScript. Truyền chuỗi `wire` nguyên vẹn vào parser để giữ khóa trùng, escape và độ dài UTF-8. `expect` là `accept`, `drop` hoặc mã lỗi mong đợi. [Fixture MQTT Face v1](../../tests/fixtures/mqtt-face-v1.json)
+
+Triển khai Backend đọc đồng thời firmware `0.2.2` và B5 trước. Chỉ gửi `face.*` khi nhận heartbeat `online` trực tiếp, còn tươi, của đúng `boot_id` có `face.proto_v: 1`. Xóa capability khi phiên đang theo dõi đổi sang heartbeat thiếu `face`, kể cả sau rollback. Các lệnh LCD, OTA và sự kiện thử của `0.2.2` giữ wire format hiện có. B5.0 chỉ build probe tích hợp, chưa quảng bá capability Face.
+
+### Presence
+
+`face` là object tùy chọn bên cạnh các trường OTA. Khi có mặt, object mang đủ các trường sau.
+
+```json
+{"proto_v":1,"health":"healthy","count":3,"capacity":32,"epoch":7,"generation":5,"camera_ok":true,"outbox_pending":0,"outbox_dropped":0}
+```
+
+- `health` gồm `healthy`, `recovered_untrusted`, `commit_unknown`, `wipe_pending`, `model_mismatch`, `corrupt`, `io_error`, `legacy_migration_required`, `key_missing`.
+- `count` là số mẫu, từ 0 đến `capacity` (32). `epoch` và `generation` là stamp kho, dùng số nguyên JSON biểu diễn chính xác ở cả hai đầu (tối đa `2^53 - 1`). `camera_ok` là boolean. `outbox_pending` là số mục đang chờ ACK, `outbox_dropped` là bộ đếm bền số mục bị loại.
+
+### Commands và thời hạn
+
+Dùng envelope `v`, `device_id`, `command_id`, `type`, `target_boot_id`, `issued_at`, `command_expires_at`, `payload`. ID dùng quy tắc ASCII 1–64 ký tự ở trên. `user_id` dùng cùng quy tắc. `display_name` dài 1–64 byte UTF-8 sau giải mã. `template_id` là số nguyên dương. Tất cả khóa được liệt kê trong mỗi payload đều bắt buộc.
+
+| `type` | `payload` |
+| --- | --- |
+| `face.enroll` | `{"user_id":"u01","display_name":"Người thử","capture_timeout_s":30,"expected_epoch":7,"expected_generation":5}` |
+| `face.delete_template` | `{"template_id":4,"expected_epoch":7,"expected_generation":6}` |
+| `face.delete_user` | `{"user_id":"u01","expected_epoch":7,"expected_generation":6}` |
+| `face.wipe` | `{"expected_epoch":7,"expected_generation":6,"allow_recovery":false}` |
+| `face.sync` | `{"cursor":0}` |
+
+1. **`command_expires_at`** là hạn bắt đầu xử lý, dùng UTC như `issued_at`. Yêu cầu `0 < command_expires_at - issued_at <= 30 s`, `issued_at <= now + 2 s` và `now < command_expires_at`. Kit kiểm đồng hồ SNTP, topic, device và boot đích trước khi xếp hàng và kiểm hạn trước khi worker bắt đầu xử lý. Dung sai 2 giây áp dụng riêng cho `issued_at`.
+2. **`capture_timeout_s`** là số giây nguyên từ 10 đến 60, mặc định Backend gửi 30. Worker đo bằng đồng hồ đơn điệu kể từ lúc thực sự mở camera cho phiên enroll. Hạn này bao gồm chờ xác nhận BOOT và thu mẫu.
+3. **`result_expires_at`** là hạn Backend chờ kết quả ứng dụng, lưu cùng lệnh ở Backend. Khi tới hạn mà chưa xác minh được trạng thái cuối, Backend chuyển sang `unconfirmed`, khóa gửi lại thao tác theo trạng thái cũ và yêu cầu `face.sync`. Kết quả đến muộn vẫn được xử lý và dedup theo trạng thái thực tế của kho.
+
+Cache `command_id` từ lúc xếp hàng. ID trùng cùng nội dung dùng lại trạng thái đã có, ID trùng khác nội dung trả `duplicate_conflict`. Cả bốn lệnh sửa kho mang cặp `expected_epoch` và `expected_generation` từ trạng thái quản trị viên đã xem. Backend kiểm cặp này trước khi gửi và trả HTTP `409 STALE_STATE` nếu lệch. Worker kiểm lại ngay trước khi ghi flash. `face.wipe` cần xác nhận hai lớp trên Web. `allow_recovery: true` chỉ dành cho wipe phục hồi đã xác nhận. `face.sync` chỉ đọc metadata, bắt đầu bằng `cursor: 0`.
+
+### Results
+
+Envelope giữ `v`, `device_id`, `command_id`, `boot_id`, `status`, `error_code`, `timestamp` và thêm `type` đúng loại lệnh `face.*`.
+
+- `capturing` dành cho `face.enroll`, chỉ phát khi worker đã mở camera cho phiên. `error_code` là `null`.
+- `failed` dùng cho từ chối sớm, trước khi sửa flash. Mã Face gồm `OTA_BUSY`, `OTA_PENDING_VERIFY`, `FACE_BUSY`, `STATE_CONFLICT`, `STORE_UNHEALTHY`, `CAMERA_ERROR`, `outbox_full` (không có chỗ lưu kết quả bền), `cancelled` (lệnh đã bị hủy) và `counter_exhausted` (bộ đếm kho đã chạm giới hạn). Mã kiểm tra envelope và giao nhận dùng `invalid_command`, `wrong_boot_id`, `clock_unsynced`, `expired`, `duplicate_conflict` và `unsupported_type` khi chưa hỗ trợ loại lệnh. Nếu không xác định được ID hợp lệ, hoặc topic/device sai, bỏ bản tin và ghi log cục bộ theo quy tắc hiện có.
+
+### Events và event-acks
+
+Giữ envelope bảy khóa của `device.test`. MQTT transport cấp một seq tăng đơn điệu cho toàn bộ `device.test` và `face.*` trong mỗi boot. ID là `"<boot_id>-<seq>"`. Khi bật Face v1.1, Kit dùng `boot_id` 16 ký tự hex để ID phiên vừa header KFEO. Sự kiện tạo trước SNTP giữ `timestamp: null` qua retry và reboot, kể cả khi đồng hồ đã đồng bộ sau đó.
+
+| `type` | Khóa bắt buộc trong `payload` |
+| --- | --- |
+| `face.command_result` | `command_id`, `command_type`, `outcome`, `error_code`, `template_id`, `user_id`, `removed`, `store_health`, `store_epoch`, `generation`, `count` |
+| `face.catalog` | `command_id`, `store_health`, `store_epoch`, `generation`, `next_template_id`, `cursor`, `next_cursor`, `items` |
+| `face.recognized`, `face.unknown`, `face.ambiguous` | `user_id`, `template_id`, `score`, `margin`, `store_epoch`, `generation`, `seq` |
+
+- `face.command_result` là kết quả cuối của lệnh sửa kho. `outcome` là `completed`, `failed` hoặc `uncertain`. Dùng `uncertain` khi commit hoặc dọn slot cũ chưa thể xác minh, ví dụ `commit_unknown` hoặc `cleanup_failed`. `error_code` là `null` khi hoàn tất. `template_id`, `user_id` và `removed` là `null` nếu không áp dụng. `store_health` dùng enum của presence và stamp là trạng thái Kit quan sát khi tạo kết quả.
+- `face.catalog` trả tối đa 8 mẫu và phải vừa 1.024 byte mỗi trang. Mỗi item chỉ có `template_id`, `user_id`. `next_cursor` là `null` khi hết trang, nếu còn thì bằng `cursor` cộng số mẫu đã gửi. Backend hoàn tất lệnh của trang hiện tại trong transaction. Sau COMMIT, Backend gửi ACK rồi tự xếp một lệnh `face.sync` mới với `next_cursor` nếu kit vẫn online, hỗ trợ Face và tài khoản còn quyền. Danh mục chỉ được đối soát ở trang cuối. Các trang phải cùng stamp và boot, hoặc bắt đầu lại từ trang đầu khi stamp đổi. Dữ liệu chỉ gồm metadata, không gửi embedding hay ảnh mặt. Kit giữ tối đa một trang chờ ACK ứng dụng trong RAM. Retry giữ nguyên `event_id` từ bộ cấp chung đến khi nhận ACK, hết hạn, có `face.sync` mới hoặc stamp kho đổi. Trang không chiếm flash hay 4 slot kết quả lệnh. `face.sync` là truy vấn chỉ đọc, idempotent khi Kit online. Sau reboot, truy vấn bắt đầu từ trang đầu với `boot_id` mới.
+- `face.recognized` có định danh mẫu/người đã khớp. `face.unknown` và `face.ambiguous` dùng `null` cho hai định danh. `score` và `margin` dùng `null` khi thiếu số đo tương ứng. `face.unknown` chỉ phát khi kho có mẫu và không tìm được người khớp, dùng điểm ứng viên gần nhất nếu có và `margin: null`. Khung trống, nhiều mặt, embedding lỗi, kho rỗng, lỗi kho và lỗi camera đều không phát sự kiện nhận diện. `seq` khớp hậu tố `event_id`.
+
+Kit giữ sự kiện bền trong ring `KFEO v1` append-only ở hai sector `0x2000–0x3FFF` tính từ đầu `face_store`. Vùng có 32 record × 256 byte, gồm 4 slot dành cho `face.command_result` và 28 slot cho Watch/`device.test`. Giữ tối đa 24 giờ, retry sau 5, 10, 20, 30 rồi 60 giây mỗi lượt. Watch phát tối đa một sự kiện mỗi 5 giây toàn cục, có trần ghi offline theo ngày. `outbox_dropped` ghi nhận mất mục. Kit giữ nguyên ID/payload khi phát lại. Trần mặc định là 200 lượt ghi Watch/test offline, khôi phục từ record xác thực mới nhất sau reboot. Khi có UTC, đổi quota lúc sang ngày mới. Khi thiếu UTC, giữ quota qua reboot và chỉ mở cửa sổ mới sau 24 giờ chạy liên tục. Sự kiện có UTC hết hạn theo thời điểm tạo. Với sự kiện chưa có UTC, đo tuổi bằng đồng hồ đơn điệu từ lúc tạo hoặc nạp lại sau reboot vì thiếu mốc thời gian bền.
+
+Mỗi record KFEO dài đúng 256 byte, little-endian và căn lề 16 byte. Ghi một lần 240 byte đầu khi enqueue. Chỉ ghi 16 byte cuối một lần khi nhận ACK ứng dụng. Các số thực trong payload Watch dùng IEEE 754 binary64.
+
+| Offset | Nội dung |
+| --- | --- |
+| `0–47` | Header gồm `KFEO` (4 byte), version 1 (1), kind (1), flags (2), `event_seq` (4), `record_seq` (8), timestamp Unix (8), độ dài `boot_id` (1) và `boot_id` đệm 0 (19). 32 bit cao của `record_seq` là số thứ tự tăng dần, 22+10 bit thấp lần lượt giữ ngày UTC từ 1970 cộng 1 (0 nếu chưa có ngày) và số lượt ghi offline đã dùng. |
+| `48–207` | Payload kiểu nhị phân (160 byte). Kết quả lệnh lần lượt lưu epoch/generation (8+8), template_id/removed (4+4), count (2), command_type/outcome/error_code/store_health (1+1+1+1), hai ID (mỗi ID dài 1+64 byte). |
+| `208–239` | Tag HMAC-SHA256 miền `0x05` trên bytes `0–207`. |
+| `240–255` | `ack_marker` (16 byte); sau erase toàn `0xFF`, sau ACK ghi 16 byte đầu của HMAC miền `0x05` trên 240 byte đã ghi nối với byte `0x01`. Marker hỏng giữ mục ở trạng thái chờ và cần sao chép record sang khối trống trước khi ghi ACK lại. |
+
+Backend dùng `event_dedup` trong MariaDB với khóa `(device_id, event_id)` cho tất cả loại sự kiện, lưu `event_type`, `payload_sha256`, `received_at`. Ghi dedup và cập nhật nghiệp vụ trong cùng transaction, rồi phát `event-acks` sau COMMIT. Bản trùng nội dung nhận lại ACK. Cùng ID mà nội dung khác ghi `MQTT_EVENT_CONFLICT` và bỏ ACK. PUBACK chỉ xác nhận tầng MQTT. Kit chỉ bỏ mục pending khi nhận ACK ứng dụng hợp lệ theo schema D4.2.
+
+Backend lưu `(last_known_epoch, last_known_generation)` bền theo Kit. Khi epoch lùi, hoặc generation lùi trong cùng epoch, báo `STORE_ROLLBACK_DETECTED` và khóa lệnh sửa kho đến khi quản trị viên xác minh. HMAC xác thực nội dung kho, nên cần mốc Backend để phát hiện khôi phục bản cũ có tag hợp lệ. Sau khi chuyển lên HMAC `tag_alg=1`, kho không quay lại CRC `tag_alg=0`. CRC chỉ dùng để nhận diện kho B4 cũ khi xem xét chuyển đổi kho rỗng đã xác minh hoặc khóa với `legacy_migration_required`.

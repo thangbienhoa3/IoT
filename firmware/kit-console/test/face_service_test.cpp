@@ -18,9 +18,7 @@ Embedding embedding(float x, float y = 0.0f) {
     return vec;
 }
 
-bool near(float actual, float expected) {
-    return std::abs(actual - expected) < 1e-6f;
-}
+bool near(float actual, float expected) { return std::abs(actual - expected) < 1e-6f; }
 
 void config_and_normalization() {
     const FaceConfig defaults;
@@ -93,7 +91,8 @@ void config_and_normalization() {
     for (std::string_view invalid : {"", "A B", "A\n", "A\r", "\t", "\x7f", "\xff"}) {
         assert(service.enroll(invalid, normalized).status == EnrollStatus::kInvalidUserId);
     }
-    assert(service.enroll(std::string_view("A\0B", 3), normalized).status == EnrollStatus::kInvalidUserId);
+    assert(service.enroll(std::string_view("A\0B", 3), normalized).status ==
+           EnrollStatus::kInvalidUserId);
     assert(service.enroll(std::string(65, 'a'), normalized).status == EnrollStatus::kInvalidUserId);
     assert(service.size() == 0 && service.next_template_id() == 1);
     assert(service.enroll(std::string(64, '~'), normalized).status == EnrollStatus::kOk);
@@ -152,8 +151,10 @@ void matching() {
     assert(result.user_id.empty() && result.template_id == 0);
     assert(result.nearest_user_id.empty() && result.nearest_template_id == 0);
     result = service.match(query);
-    assert(result.status == MatchStatus::kMatched && result.user_id == "A" && result.template_id == 2);
-    assert(result.nearest_user_id == result.user_id && result.nearest_template_id == result.template_id);
+    assert(result.status == MatchStatus::kMatched && result.user_id == "A" &&
+           result.template_id == 2);
+    assert(result.nearest_user_id == result.user_id &&
+           result.nearest_template_id == result.template_id);
     assert(result.best_score == 1.0f && !result.has_second_user);
     assert(result.second_score == -1.0f && result.margin == 0.0f);
 
@@ -196,23 +197,28 @@ void matching() {
 void assert_selection(const FaceSelection &result, SelectStatus status, std::size_t raw,
                       std::size_t valid, std::size_t index = 0) {
     assert(result.status == status);
-    assert(result.raw_count == raw && result.valid_count == valid && result.selected_index == index);
+    assert(result.raw_count == raw && result.valid_count == valid &&
+           result.selected_index == index);
 }
 
 void face_selection() {
     FaceService reject;
     const FaceBox valid{0.70f, 0, 0, 40, 40};
     const FaceBox small{1.0f, 0, 0, 39, 40};
-    const std::vector<FaceBox> invalid = {
-        {0.69f, 0, 0, 40, 40}, {nan, 0, 0, 40, 40}, {inf, 0, 0, 40, 40},
-        {1.0f, 1, 0, 0, 40}, {1.0f, 0, 0, 40, 0}, {1.0f, 0, 0, 40, 39}, small
-    };
+    const std::vector<FaceBox> invalid = {{0.69f, 0, 0, 40, 40},
+                                          {nan, 0, 0, 40, 40},
+                                          {inf, 0, 0, 40, 40},
+                                          {1.0f, 1, 0, 0, 40},
+                                          {1.0f, 0, 0, 40, 0},
+                                          {1.0f, 0, 0, 40, 39},
+                                          small};
     assert_selection(reject.select_for_enroll({}), SelectStatus::kNoFace, 0, 0);
     assert_selection(reject.select_for_match(invalid), SelectStatus::kNoFace, invalid.size(), 0);
     assert_selection(reject.select_for_enroll(invalid), SelectStatus::kNoFace, invalid.size(), 0);
     assert_selection(reject.select_for_enroll({small, valid}), SelectStatus::kOk, 2, 1, 1);
     assert_selection(reject.select_for_match({small, valid}), SelectStatus::kOk, 2, 1, 1);
-    assert_selection(reject.select_for_match({small, valid, valid}), SelectStatus::kMultipleFaces, 3, 2);
+    assert_selection(reject.select_for_match({small, valid, valid}), SelectStatus::kMultipleFaces,
+                     3, 2);
     assert_selection(reject.select_for_enroll({valid, valid}), SelectStatus::kMultipleFaces, 2, 2);
 
     FaceConfig config;
@@ -223,7 +229,8 @@ void face_selection() {
     const FaceBox smaller_higher_score{1.0f, 0, 0, 50, 50};
     assert_selection(pick.select_for_match({valid, larger, smaller_higher_score, small}),
                      SelectStatus::kOk, 4, 3, 1);
-    assert_selection(pick.select_for_match({larger, higher, higher, small}), SelectStatus::kOk, 4, 3, 1);
+    assert_selection(pick.select_for_match({larger, higher, higher, small}), SelectStatus::kOk, 4,
+                     3, 1);
     assert_selection(pick.select_for_enroll({larger, higher}), SelectStatus::kMultipleFaces, 2, 2);
 
     constexpr int low = std::numeric_limits<int>::min();
@@ -233,7 +240,8 @@ void face_selection() {
     assert(extreme.area() == static_cast<int64_t>(high) * high);
     const FaceBox reversed{1.0f, high, high, low, low};
     assert(reversed.area() == 0);
-    assert_selection(pick.select_for_match({larger, extreme, reversed}), SelectStatus::kOk, 3, 2, 1);
+    assert_selection(pick.select_for_match({larger, extreme, reversed}), SelectStatus::kOk, 3, 2,
+                     1);
 }
 
 void snapshot_restore() {
@@ -252,7 +260,8 @@ void snapshot_restore() {
     FaceService target(config);
     assert(target.enroll("old", query).template_id == 1);
     const auto records = source.templates();
-    assert(target.restore(source.model_version(), source.next_template_id(), records) == RestoreStatus::kOk);
+    assert(target.restore(source.model_version(), source.next_template_id(), records) ==
+           RestoreStatus::kOk);
     assert(target.next_template_id() == 4 && target.size() == 2);
     const auto expected = source.match(query);
     const auto assert_preserved = [&] {
@@ -264,10 +273,12 @@ void snapshot_restore() {
         }
         const auto result = target.match(query);
         assert(result.status == expected.status && result.user_id == expected.user_id);
-        assert(result.template_id == expected.template_id && result.best_score == expected.best_score);
+        assert(result.template_id == expected.template_id &&
+               result.best_score == expected.best_score);
         assert(result.nearest_user_id == expected.nearest_user_id);
         assert(result.nearest_template_id == expected.nearest_template_id);
-        assert(result.has_second_user == expected.has_second_user && result.second_score == expected.second_score);
+        assert(result.has_second_user == expected.has_second_user &&
+               result.second_score == expected.second_score);
         assert(result.margin == expected.margin);
     };
     assert_preserved();
@@ -313,16 +324,65 @@ void snapshot_restore() {
     const auto exhausted = target.enroll("B", query);
     assert(exhausted.status == EnrollStatus::kIdExhausted && exhausted.template_id == 0);
     assert(target.size() == 1 && target.next_template_id() == max_id);
-    assert(source.restore(target.model_version(), max_id, target.templates()) == RestoreStatus::kOk);
+    assert(source.restore(target.model_version(), max_id, target.templates()) ==
+           RestoreStatus::kOk);
     assert(source.next_template_id() == max_id);
 }
+void enroll_guidance_and_hold() {
+    FaceService service;
+    using G = EnrollGuidance;
+    const FaceBox centered{0.80f, 110, 70, 210, 170};
+    assert(service.evaluate_enroll_frame({}).guidance == G::kNoFace);
+    assert(service.evaluate_enroll_frame({{0.69f, 110, 70, 210, 170}}).guidance == G::kNoFace);
+    assert(service.evaluate_enroll_frame({{0.46f, 10, 10, 35, 35}, centered}).guidance ==
+           G::kMultipleFaces);
+    assert(service.evaluate_enroll_frame({{0.80f, 130, 70, 199, 170}}).guidance == G::kMoveCloser);
+    assert(service.evaluate_enroll_frame({{0.80f, 70, 20, 251, 210}}).guidance == G::kMoveFarther);
+    assert(service.evaluate_enroll_frame({{0.80f, 7, 70, 87, 170}}).guidance == G::kMoveFarther);
+    assert(service.evaluate_enroll_frame({{0.80f, 8, 70, 88, 170}}).guidance == G::kCenterFace);
+    const auto valid = service.evaluate_enroll_frame({{0.44f, 10, 10, 35, 35}, centered});
+    assert(valid.guidance == G::kHoldStill && valid.selected_index == 1);
+
+    EnrollHoldTracker hold;
+    Embedding output{};
+    const auto a = embedding(5), b = embedding(6, 2), c = embedding(1, 1);
+    assert(!hold.observe(G::kHoldStill, &a, 0, output));
+    hold.start(100);
+    assert(!hold.observe(G::kHoldStill, &a, 1099, output));
+    assert(!hold.observe(G::kHoldStill, &a, 1400, output));
+    assert(!hold.observe(G::kHoldStill, &c, 2199, output));
+    assert(!hold.observe(G::kHoldStill, &b, 2200, output));
+    assert(!hold.observe(G::kHoldStill, &c, 3099, output));
+    assert(hold.observe(G::kHoldStill, &c, 3100, output));
+    assert(near(std::hypot(output[0], output[1]), 1.0f));
+    Embedding expected{}, nb{}, nc{};
+    assert(normalize_embedding(b, nb) && normalize_embedding(c, nc));
+    assert(normalize_embedding(embedding(1 + nb[0] + nc[0], nb[1] + nc[1]), expected));
+    assert(near(expected[0], output[0]) && near(expected[1], output[1]));
+
+    // Hai cặp kề đủ 0.65 nhưng e1 và e3 trực giao.
+    const auto perpendicular = embedding(0, 1);
+    hold.start(5000);
+    assert(!hold.observe(G::kHoldStill, &a, 6000, output));
+    assert(!hold.observe(G::kHoldStill, &c, 7000, output));
+    assert(!hold.observe(G::kHoldStill, &perpendicular, 8000, output));
+    assert(!hold.observe(G::kHoldStill, &a, 9000, output));
+    assert(!hold.observe(G::kHoldStill, &b, 9900, output));
+    assert(!hold.observe(G::kMultipleFaces, nullptr, 10000, output));
+    assert(!hold.observe(G::kHoldStill, &a, 11000, output));
+    assert(!hold.observe(G::kHoldStill, &b, 12000, output));
+    assert(!hold.observe(G::kHoldStill, &c, 12999, output));
+    assert(hold.observe(G::kHoldStill, &c, 13000, output));
+}
+
 } // namespace
 
 int main() {
+    enroll_guidance_and_hold();
     config_and_normalization();
     lifecycle_and_capacity();
     matching();
     face_selection();
     snapshot_restore();
-    std::cout << "FaceService: tất cả kiểm thử host đạt\n";
+    std::cout << "FaceService: tất cả kiểm thử host đạt, gồm hướng dẫn và giữ yên B5.1\n";
 }

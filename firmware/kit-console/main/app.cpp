@@ -1,6 +1,13 @@
 #include "board.hpp"
 #include "esp_log.h"
 #include "sdkconfig.h"
+#ifdef CONFIG_KIT_FACE_AI
+#include "display.hpp"
+#include "face_worker.hpp"
+#if CONFIG_KIT_FACE_STATUS_LED_GPIO >= 0
+#include "camera_ov3660.hpp"
+#endif
+#endif
 #ifndef CONFIG_KIT_TRANSPORT_MQTT
 #include "auth.hpp"
 #include "esp_http_client.h"
@@ -38,6 +45,33 @@
 #include <mutex>
 #include <string>
 namespace {
+#if defined(CONFIG_KIT_FACE_AI) && CONFIG_KIT_FACE_STATUS_LED_GPIO >= 0
+constexpr auto face_led_gpio = static_cast<gpio_num_t>(CONFIG_KIT_FACE_STATUS_LED_GPIO);
+#ifdef CONFIG_KIT_FACE_STATUS_LED_ACTIVE_HIGH
+constexpr bool face_led_active_high = true;
+#else
+constexpr bool face_led_active_high = false;
+#endif
+
+constexpr bool face_led_pin_available(int gpio) {
+    constexpr int reserved[] = {board::lcd_bl,       board::lcd_mosi,     board::lcd_clk,
+                                board::lcd_dc,       board::lcd_rst,      board::lcd_cs,
+                                board::speaker_dout, board::speaker_bclk, board::speaker_lrck,
+                                board::boot};
+    for (int pin : reserved) {
+        if (gpio == pin)
+            return false;
+    }
+    for (int pin : cam::guard::camera_pins) {
+        if (gpio == pin)
+            return false;
+    }
+    return GPIO_IS_VALID_OUTPUT_GPIO(gpio) && (gpio < 26 || gpio > 37) && gpio != 43 && gpio != 44;
+}
+static_assert(face_led_pin_available(face_led_gpio),
+              "GPIO đèn Face AI không dùng được hoặc bị trùng");
+#endif
+
 constexpr const char *NS = "kit_console";
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
 constexpr bool mqtt_mode = true;
@@ -62,7 +96,19 @@ struct Event {
     char data[1025];
     uint64_t received;
 };
-enum { associated = 1, got_ip, lost_ip, configure, scan, retry_auth, recover_auth, ws_data, ws_down, ws_connected, test_device_event };
+enum {
+    associated = 1,
+    got_ip,
+    lost_ip,
+    configure,
+    scan,
+    retry_auth,
+    recover_auth,
+    ws_data,
+    ws_down,
+    ws_connected,
+    test_device_event
+};
 ESP_EVENT_DEFINE_BASE(KIT_BARRIER);
 SemaphoreHandle_t barrier_done;
 std::atomic<unsigned> dropped_events{0};
@@ -73,9 +119,13 @@ kit::WifiMachine wifi;
 Config saved, candidate;
 bool trial = false, ap_on = false, scan_pending = false;
 std::mutex snapshot_mutex;
-std::string snapshot = "{}", networks = "[]", last_error, ip, device_id, portal_token,
-            ap_password, boot_id;
+std::string snapshot = "{}", networks = "[]", last_error, ip, device_id, portal_token, ap_password,
+            boot_id;
+#ifdef CONFIG_KIT_FACE_AI
+kit::BootButton boot_button;
+#else
 uint64_t button_at = 0;
+#endif
 #ifndef CONFIG_KIT_TRANSPORT_MQTT
 std::atomic<uint32_t> server_generation{0};
 kit::CommandCache cache;
@@ -228,6 +278,17 @@ void connect_station(const Config &config) {
     if (error != ESP_OK)
         last_error = "WIFI_CONNECT_ERROR";
 }
+const char *idle_screen_text() {
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+    if (wifi.state == kit::WifiState::lan_ready)
+        return mqtt_transport::online() ? "Kit Console\nSẵn sàng"
+                                        : "Kit Console\nĐang kết nối MQTT...";
+    return "Kit Console\nĐang kết nối Wi-Fi...";
+#else
+    return wifi.state == kit::WifiState::lan_ready ? "Kit Console\nSẵn sàng"
+                                                   : "Kit Console\nĐang kết nối Wi-Fi...";
+#endif
+}
 void portal(bool enabled) {
     if (enabled == ap_on)
         return;
@@ -243,8 +304,10 @@ void portal(bool enabled) {
         std::string hint = std::string(reinterpret_cast<char *>(cfg.ap.ssid)) + "\n" + ap_password +
                            "\n192.168.4.1";
         display_text(hint.c_str());
-    } else
+    } else {
         ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+        display_text(idle_screen_text());
+    }
     ap_on = enabled;
     portal_open.store(enabled);
 }
@@ -318,8 +381,8 @@ esp_err_t provision_handler(httpd_req_t *req) {
     auto root = cJSON_ParseWithLength(body, used);
     auto ssid = field(root, "ssid"), password = field(root, "password"),
          server = field(root, "server");
-    bool valid =
-        root && kit::valid_config(ssid, password, server, !mqtt_mode) && strstr(body, "\\u0000") == nullptr;
+    bool valid = root && kit::valid_config(ssid, password, server, !mqtt_mode) &&
+                 strstr(body, "\\u0000") == nullptr;
     cJSON_Delete(root);
     if (!valid)
         return respond(req, "{\"error\":\"INVALID_CONFIG\"}", "400 Bad Request");
@@ -343,7 +406,8 @@ esp_err_t test_event_handler(httpd_req_t *req) {
     size_t used = 0;
     while (used < req->content_len) {
         const int count = httpd_req_recv(req, body + used, req->content_len - used);
-        if (count <= 0) return ESP_FAIL;
+        if (count <= 0)
+            return ESP_FAIL;
         used += count;
     }
     if (used && (used != 2 || std::memcmp(body, "{}", 2) != 0))
@@ -357,7 +421,10 @@ esp_err_t test_event_handler(httpd_req_t *req) {
     if (xQueueSend(events, &e, 0) != pdTRUE)
         return respond(req, "{\"error\":\"BUSY\"}", "503 Service Unavailable");
     test_request_cooldown.accepted(now);
-    return respond(req, "{\"status\":\"queued\",\"message\":\"Đã xếp yêu cầu; xem bộ đếm sự kiện và ACK Backend.\"}", "202 Accepted");
+    return respond(req,
+                   "{\"status\":\"queued\",\"message\":\"Đã xếp yêu cầu; xem bộ đếm sự kiện và ACK "
+                   "Backend.\"}",
+                   "202 Accepted");
 }
 esp_err_t mqtt_config_handler(httpd_req_t *req) {
     if (!portal_auth(req))
@@ -368,7 +435,8 @@ esp_err_t mqtt_config_handler(httpd_req_t *req) {
     size_t used = 0;
     while (used < body.size()) {
         const int count = httpd_req_recv(req, body.data() + used, body.size() - used);
-        if (count <= 0) return ESP_FAIL;
+        if (count <= 0)
+            return ESP_FAIL;
         used += count;
     }
     kit::mqtt::Config candidate;
@@ -378,7 +446,8 @@ esp_err_t mqtt_config_handler(httpd_req_t *req) {
     auto err = nvs_open(NS, NVS_READWRITE, &h);
     if (err == ESP_OK) {
         err = nvs_set_blob(h, kit::mqtt::config_key, &candidate, sizeof(candidate));
-        if (err == ESP_OK) err = nvs_commit(h);
+        if (err == ESP_OK)
+            err = nvs_commit(h);
         nvs_close(h);
     }
     if (err != ESP_OK)
@@ -401,21 +470,24 @@ esp_err_t hotspot_password_handler(httpd_req_t *req) {
     int used = 0;
     while (used < req->content_len) {
         int n = httpd_req_recv(req, body + used, req->content_len - used);
-        if (n <= 0) return ESP_FAIL;
+        if (n <= 0)
+            return ESP_FAIL;
         used += n;
     }
     auto root = cJSON_ParseWithLength(body, used);
     auto password = field(root, "password");
     cJSON_Delete(root);
     bool valid = password.size() >= 8 && password.size() <= 63;
-    for (unsigned char c : password) valid = valid && c >= 32 && c <= 126;
+    for (unsigned char c : password)
+        valid = valid && c >= 32 && c <= 126;
     if (!valid || strstr(body, "\\u0000"))
         return respond(req, "{\"error\":\"INVALID_PASSWORD\"}", "400 Bad Request");
     nvs_handle_t h;
     auto err = nvs_open(NS, NVS_READWRITE, &h);
     if (err == ESP_OK) {
         err = nvs_set_str(h, "ap_password", password.c_str());
-        if (err == ESP_OK) err = nvs_commit(h);
+        if (err == ESP_OK)
+            err = nvs_commit(h);
         nvs_close(h);
     }
     if (err != ESP_OK)
@@ -450,22 +522,26 @@ esp_err_t page_handler(httpd_req_t *req) {
 }
 void http_start() {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+#ifdef CONFIG_KIT_FACE_AI
+    cfg.core_id = 0;
+#endif
     cfg.stack_size = 6144;
     cfg.max_uri_handlers = 10;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     httpd_handle_t handle;
     ESP_ERROR_CHECK(httpd_start(&handle, &cfg));
-    httpd_uri_t handlers[] = {{"/api/v1/status", HTTP_GET, status_handler, nullptr},
-                              {"/api/v1/wifi/scan", HTTP_GET, scan_handler, nullptr},
-                              {"/api/v1/provision", HTTP_POST, provision_handler, nullptr},
-                              {"/api/v1/hotspot/password", HTTP_POST, hotspot_password_handler, nullptr},
-                              {"/api/v1/auth/retry", HTTP_POST, retry_auth_handler, nullptr},
-                              {"/api/v1/auth/recover", HTTP_POST, recover_auth_handler, nullptr},
+    httpd_uri_t handlers[] = {
+        {"/api/v1/status", HTTP_GET, status_handler, nullptr},
+        {"/api/v1/wifi/scan", HTTP_GET, scan_handler, nullptr},
+        {"/api/v1/provision", HTTP_POST, provision_handler, nullptr},
+        {"/api/v1/hotspot/password", HTTP_POST, hotspot_password_handler, nullptr},
+        {"/api/v1/auth/retry", HTTP_POST, retry_auth_handler, nullptr},
+        {"/api/v1/auth/recover", HTTP_POST, recover_auth_handler, nullptr},
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
-                              {"/api/v1/mqtt", HTTP_POST, mqtt_config_handler, nullptr},
-                              {"/api/v1/test-event", HTTP_POST, test_event_handler, nullptr},
+        {"/api/v1/mqtt", HTTP_POST, mqtt_config_handler, nullptr},
+        {"/api/v1/test-event", HTTP_POST, test_event_handler, nullptr},
 #endif
-                              {"/*", HTTP_GET, page_handler, nullptr}};
+        {"/*", HTTP_GET, page_handler, nullptr}};
     for (auto &h : handlers)
         ESP_ERROR_CHECK(httpd_register_uri_handler(handle, &h));
 }
@@ -512,7 +588,10 @@ bool register_device() {
     cfg.url = url.c_str();
     cfg.timeout_ms = 5000;
     auto h = esp_http_client_init(&cfg);
-    if (!h) { last_error = "REGISTER_INIT_FAILED"; return false; }
+    if (!h) {
+        last_error = "REGISTER_INIT_FAILED";
+        return false;
+    }
     esp_http_client_set_method(h, HTTP_METHOD_POST);
     esp_http_client_set_header(h, "Content-Type", "application/json");
     esp_http_client_set_post_field(h, body.c_str(), body.size());
@@ -544,8 +623,8 @@ bool register_device() {
 void start_server() {
     if (token.empty() && !register_device()) {
         const bool permanent = last_error == "ALREADY_REGISTERED" ||
-            last_error == "DEVICE_DISABLED" || last_error == "REGISTRY_FULL" ||
-            last_error == "REGISTER_FORBIDDEN";
+                               last_error == "DEVICE_DISABLED" || last_error == "REGISTRY_FULL" ||
+                               last_error == "REGISTER_FORBIDDEN";
         rejected = permanent;
         server_state = permanent ? "REGISTRATION_BLOCKED" : "RETRY_WAIT";
         return;
@@ -675,22 +754,25 @@ void update_snapshot() {
     const unsigned losses = delivery.counters.expired + delivery.counters.exhausted +
                             delivery.counters.overflow + delivery.counters.discarded;
     if (losses != reported_losses) {
-        ESP_LOGW("kit_mqtt", "Results không giao được: hết tuổi=%u, hết lượt=%u, tràn=%u, đổi đích=%u",
-                 delivery.counters.expired, delivery.counters.exhausted,
-                 delivery.counters.overflow, delivery.counters.discarded);
+        ESP_LOGW("kit_mqtt",
+                 "Results không giao được: hết tuổi=%u, hết lượt=%u, tràn=%u, đổi đích=%u",
+                 delivery.counters.expired, delivery.counters.exhausted, delivery.counters.overflow,
+                 delivery.counters.discarded);
         reported_losses = losses;
     }
     static unsigned reported_event_losses = 0;
     const unsigned event_losses = delivery.events.expired + delivery.events.exhausted +
                                   delivery.events.overflow + delivery.events.discarded;
     if (event_losses != reported_event_losses) {
-        ESP_LOGW("kit_event", "Sự kiện thử chưa được xác nhận: hết tuổi=%u, hết lượt=%u, tràn=%u, đổi đích=%u",
-                 delivery.events.expired, delivery.events.exhausted,
-                 delivery.events.overflow, delivery.events.discarded);
+        ESP_LOGW("kit_event",
+                 "Sự kiện thử chưa được xác nhận: hết tuổi=%u, hết lượt=%u, tràn=%u, đổi đích=%u",
+                 delivery.events.expired, delivery.events.exhausted, delivery.events.overflow,
+                 delivery.events.discarded);
         reported_event_losses = event_losses;
     }
     if (now_ms() >= next_memory_log) {
-        ESP_LOGI("kit_memory", "Bộ nhớ (byte): min_internal=%u largest_internal=%u free_psram=%u "
+        ESP_LOGI("kit_memory",
+                 "Bộ nhớ (byte): min_internal=%u largest_internal=%u free_psram=%u "
                  "stack_free=%u mqtt_stack_free=%u; results_chờ=%u enqueue_lỗi=%u",
                  static_cast<unsigned>(minimum), static_cast<unsigned>(largest),
                  static_cast<unsigned>(psram), static_cast<unsigned>(stack),
@@ -714,8 +796,10 @@ void process(const Event &e) {
     switch (e.kind) {
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
     case test_device_event:
-        if (!mqtt_transport::test_event(now_ms())) last_error = "TEST_EVENT_NOT_QUEUED";
-        else last_error.clear();
+        if (!mqtt_transport::test_event(now_ms()))
+            last_error = "TEST_EVENT_NOT_QUEUED";
+        else
+            last_error.clear();
         break;
 #endif
     case associated:
@@ -855,13 +939,19 @@ extern "C" void app_main() {
         } else {
             ESP_ERROR_CHECK(err);
             ap_password = password;
-            if (ap_password.size() < 8 || ap_password.size() > 63) abort();
+            if (ap_password.size() < 8 || ap_password.size() > 63)
+                abort();
         }
         nvs_close(h);
     }
     load();
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
     mqtt_transport::init();
+#endif
+#if defined(CONFIG_KIT_FACE_AI) && CONFIG_KIT_FACE_STATUS_LED_GPIO >= 0
+    bool led_state = false;
+    ESP_ERROR_CHECK(gpio_set_level(face_led_gpio, !face_led_active_high));
+    ESP_ERROR_CHECK(gpio_set_direction(face_led_gpio, GPIO_MODE_OUTPUT));
 #endif
     ESP_ERROR_CHECK(display_init() ? ESP_OK : ESP_FAIL);
     gpio_set_direction(static_cast<gpio_num_t>(board::boot), GPIO_MODE_INPUT);
@@ -887,17 +977,36 @@ extern "C" void app_main() {
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event, nullptr));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
+#ifdef CONFIG_KIT_FACE_AI
+    boot_id = random_hex(8);
+#else
     boot_id = random_hex(16);
+#endif
     wifi.start(now_ms(), saved.ssid[0]);
     wifi_generation.store(wifi.generation);
     if (saved.ssid[0])
         connect_station(saved);
     portal(wifi.portal);
+    if (!ap_on)
+        display_text(idle_screen_text());
     http_start();
     dns_start();
+#ifdef CONFIG_KIT_FACE_AI
+    face_worker::start_after_wifi(boot_id, ota_updater::pending_verification());
+    mqtt_transport::face_route(mqtt_config);
+#endif
+    bool was_lan_ready = wifi.state == kit::WifiState::lan_ready;
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+    bool was_mqtt_online = false;
+#endif
     while (true) {
         Event e;
-        if (xQueueReceive(events, &e, pdMS_TO_TICKS(50)) == pdTRUE)
+#ifdef CONFIG_KIT_FACE_AI
+        constexpr auto app_wait_ms = 20;
+#else
+        constexpr auto app_wait_ms = 50;
+#endif
+        if (xQueueReceive(events, &e, pdMS_TO_TICKS(app_wait_ms)) == pdTRUE)
             process(e);
         auto now = now_ms();
         if (trial && wifi.state != kit::WifiState::lan_ready &&
@@ -923,6 +1032,17 @@ extern "C" void app_main() {
             connect_station(trial ? candidate : saved);
         }
         portal(wifi.portal);
+#ifdef CONFIG_KIT_FACE_AI
+        const auto press =
+            boot_button.update(!gpio_get_level(static_cast<gpio_num_t>(board::boot)), now);
+        if (press == kit::BootPress::kPortal) {
+            wifi.portal = true;
+            portal(true);
+            wifi.deadline = now + 30000;
+        } else if (press == kit::BootPress::kShort) {
+            face_worker::confirm_boot_press(boot_button.pressed_at());
+        }
+#else
         if (!gpio_get_level(static_cast<gpio_num_t>(board::boot))) {
             if (!button_at)
                 button_at = now;
@@ -934,6 +1054,7 @@ extern "C" void app_main() {
             }
         } else
             button_at = 0;
+#endif
         if (scan_pending && wifi.state != kit::WifiState::connecting &&
             wifi.state != kit::WifiState::wait_ip) {
             scan_pending = false;
@@ -966,14 +1087,53 @@ extern "C" void app_main() {
                 mqtt_config_changed = false;
             }
         }
-        if (config_changed)
+        if (config_changed) {
             stop_server(wifi.state == kit::WifiState::lan_ready, true);
+#ifdef CONFIG_KIT_FACE_AI
+            mqtt_transport::face_route(mqtt_config);
+#endif
+        }
         if (wifi.state == kit::WifiState::lan_ready)
             server_state = mqtt_transport::tick(mqtt_config, boot_id, now_ms());
-        ota_updater::boot_health(true, wifi.state == kit::WifiState::lan_ready,
-            mqtt_transport::online(), now_ms());
+        const bool lan_ready = wifi.state == kit::WifiState::lan_ready;
+        const bool mqtt_online = lan_ready && mqtt_transport::online();
+        if (!ap_on && (lan_ready != was_lan_ready || mqtt_online != was_mqtt_online))
+            display_text(idle_screen_text());
+        was_lan_ready = lan_ready;
+        was_mqtt_online = mqtt_online;
+#ifdef CONFIG_KIT_FACE_AI
+        const auto face = face_worker::snapshot();
+        const bool ota_busy = ota_updater::busy();
+        const bool ota_verifying = ota_updater::pending_verification();
+        if (!ota_busy)
+            face_worker::resume_after_ota();
+        if (!ota_verifying)
+            face_worker::boot_verified();
+        const auto display_now = now_ms();
+        display_tick(display_now, ota_busy, ota_verifying, face);
+#if CONFIG_KIT_FACE_STATUS_LED_GPIO >= 0
+        const bool enrolling =
+            face.enrolling && face.notice.enroll && face.notice.stamp == face.stamp;
+        const bool want =
+            kit::face_status_led_on(ota_busy, ota_verifying, enrolling, face.notice.icon,
+                                    display_now, face.led_activity_until);
+        if (want != led_state) {
+            gpio_set_level(face_led_gpio, want == face_led_active_high);
+            led_state = want;
+        }
+#endif
+        const bool face_ready = face.firmware_ready, lcd_ready = display_ready();
+#else
+        constexpr bool face_ready = true, lcd_ready = true;
+#endif
+        ota_updater::boot_health(lcd_ready, wifi.state == kit::WifiState::lan_ready,
+                                 mqtt_transport::online(), face_ready, now_ms());
         ota_updater::restart_if_due(now_ms());
 #else
+        const bool lan_ready = wifi.state == kit::WifiState::lan_ready;
+        if (!ap_on && lan_ready != was_lan_ready)
+            display_text(idle_screen_text());
+        was_lan_ready = lan_ready;
         if (wifi.state == kit::WifiState::lan_ready && !rejected) {
             if (!client && now >= server_retry) {
                 start_server();
@@ -991,6 +1151,14 @@ extern "C" void app_main() {
             }
         }
 #endif
+#ifdef CONFIG_KIT_FACE_AI
+        static uint64_t next_snapshot = 0;
+        if (now >= next_snapshot) {
+            next_snapshot = now + 50;
+            update_snapshot();
+        }
+#else
         update_snapshot();
+#endif
     }
 }

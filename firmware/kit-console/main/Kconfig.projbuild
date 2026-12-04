@@ -40,3 +40,29 @@ config KIT_OTA_ALLOW_ACTIVATION
         Enable only for hardware verified to use a rollback-capable installed bootloader.
         The running slot must be VALID.
 endmenu
+
+menu "Kit Console - Face AI"
+config KIT_FACE_AI
+    bool "Bật Face AI"
+    depends on KIT_TRANSPORT_MQTT
+    default n
+config KIT_FACE_STATUS_LED_GPIO
+    int "GPIO đèn trạng thái Face AI (-1 để tắt)"
+    depends on KIT_FACE_AI
+    range -1 48
+    default 2
+config KIT_FACE_STATUS_LED_ACTIVE_HIGH
+    bool "Đèn trạng thái sáng ở mức cao"
+    depends on KIT_FACE_AI
+    default y
+config KIT_FACE_MATCH_INTERVAL_MS
+    int "Chu kỳ nhận diện (ms)"
+    depends on KIT_FACE_AI
+    range 200 5000
+    default 500
+config KIT_FACE_EVENT_COOLDOWN_MS
+    int "Khoảng chờ giữa hai sự kiện nhận diện (ms)"
+    depends on KIT_FACE_AI
+    range 1000 60000
+    default 5000
+endmenu

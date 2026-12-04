@@ -43,7 +43,9 @@ export async function applyUpgrade(client: Connection) {
       "SELECT version FROM schema_migrations ORDER BY version",
     );
     const current = versions.map((v: { version: number }) => v.version);
-    if (!["1", "1,2", "1,2,3", "1,2,3,4"].includes(current.join(",")))
+    if (
+      !["1", "1,2", "1,2,3", "1,2,3,4", "1,2,3,4,5"].includes(current.join(","))
+    )
       throw new Error("SCHEMA_VERSION_MISMATCH");
     await client.query("SET SESSION time_zone='+00:00'");
     const remaining = [
@@ -51,6 +53,7 @@ export async function applyUpgrade(client: Connection) {
       "003_device_events.sql",
       "004_web_auth.sql",
       "005_ota.sql",
+      "006_face_ai.sql",
     ].slice(current.length - 1);
     for (const filename of remaining)
       await client.query(
@@ -79,10 +82,10 @@ if (
     });
     if (process.env.KIT_MIGRATION_UPGRADE === "1") await applyUpgrade(client);
     else await applySchema(client);
-    console.log("Đã áp dụng schema MariaDB phiên bản 5.");
+    console.log("Đã áp dụng schema MariaDB phiên bản 6.");
   } catch {
     console.error(
-      "Migration thất bại. Kiểm tra MariaDB >=10.6, quyền và database đích (trống để tạo mới, phiên bản 1/2/3/4 để nâng cấp có chủ đích). DDL có thể đã tạo một phần; không tự xóa/chạy lại.",
+      "Migration thất bại. Kiểm tra MariaDB >=10.6, quyền và database đích (trống để tạo mới, phiên bản 1/2/3/4/5 để nâng cấp có chủ đích). DDL có thể đã tạo một phần; không tự xóa/chạy lại.",
     );
     process.exitCode = 1;
   } finally {

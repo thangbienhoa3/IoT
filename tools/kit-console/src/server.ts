@@ -54,6 +54,26 @@ const errorMessages: Record<string, string> = {
   QUEUE_FULL: "Hàng đợi lệnh đã đầy. Hãy thử lại sau.",
   STORAGE_UNAVAILABLE: "Tạm thời không truy cập được cơ sở dữ liệu.",
   SERVER_STOPPED: "Máy chủ đang dừng.",
+  FACE_SCHEMA_REQUIRED:
+    "Cơ sở dữ liệu chưa được nâng cấp lên phiên bản 6 cho Face AI.",
+  FACE_UNSUPPORTED:
+    "Kit chưa hỗ trợ giao thức Face AI v1.1 hoặc chưa quảng bá capability.",
+  FACE_BUSY: "Kit đang xử lý một lệnh Face AI khác.",
+  FACE_SYNC_REQUIRED:
+    "Có lệnh sửa kho chưa xác nhận; cần chạy face.sync để đối soát trước.",
+  STALE_STATE:
+    "Trạng thái kho khuôn mặt đã thay đổi; hãy tải lại trước khi thao tác.",
+  STORE_ROLLBACK_DETECTED:
+    "Phát hiện nghi vấn khôi phục kho khuôn mặt cũ (replay). Cần quản trị viên xác minh mở khóa.",
+  ROLLBACK_NOT_ACTIVE:
+    "Không có cảnh báo rollback kho khuôn mặt nào đang chờ xác minh.",
+  OTA_PENDING_VERIFY:
+    "Kit đang chờ xác minh firmware OTA mới, tạm khóa lệnh sửa kho Face.",
+  USER_NOT_FOUND: "Không tìm thấy người dùng thuộc kit này.",
+  INVALID_DISPLAY_NAME:
+    "Tên hiển thị không hợp lệ hoặc vượt quá 64 byte UTF-8.",
+  WIPE_CONFIRMATION_REQUIRED:
+    "Cần xác nhận đúng mã thiết bị trước khi xóa trắng kho khuôn mặt.",
 };
 
 function webCommand(command: Command) {
@@ -190,6 +210,15 @@ export async function createServer(options: {
         ALREADY_REGISTERED: 409,
         MQTT_OFFLINE: 409,
         MQTT_KIT_UNCLAIMED: 409,
+        FACE_SCHEMA_REQUIRED: 503,
+        FACE_UNSUPPORTED: 409,
+        FACE_BUSY: 409,
+        FACE_SYNC_REQUIRED: 409,
+        STALE_STATE: 409,
+        STORE_ROLLBACK_DETECTED: 409,
+        ROLLBACK_NOT_ACTIVE: 409,
+        OTA_PENDING_VERIFY: 409,
+        USER_NOT_FOUND: 404,
       };
       if ((error as { code?: string }).code === "FST_ERR_CTP_BODY_TOO_LARGE") {
         reply.code(413).send({
@@ -206,7 +235,10 @@ export async function createServer(options: {
     app.addHook("onRequest", async (req, reply) => {
       const route = req.routeOptions.url ?? "";
       const admin =
-        route.startsWith("/api/admin/") || req.url.startsWith("/api/admin/");
+        route.startsWith("/api/admin/") ||
+        req.url.startsWith("/api/admin/") ||
+        route.startsWith("/api/kits/") ||
+        req.url.startsWith("/api/kits/");
       const logout = route === "/api/auth/logout";
       if (admin || route.startsWith("/api/auth/"))
         reply.header("Cache-Control", "no-store");
@@ -359,6 +391,121 @@ export async function createServer(options: {
           .header("Content-Length", size)
           .send(stream);
       },
+    );
+    app.get<{ Params: { id: string } }>(
+      "/api/kits/:id/users",
+      async (req) =>
+        service.run(async () => ({
+          users: await service.face.listKitUsers(accountId(req), req.params.id),
+        })),
+    );
+    app.post<{ Params: { id: string } }>(
+      "/api/kits/:id/users",
+      async (req, reply) => {
+        const created = await service.run(() =>
+          service.face.createKitUser(accountId(req), req.params.id, req.body),
+        );
+        return reply.code(201).send(created);
+      },
+    );
+    app.get<{ Params: { id: string } }>("/api/kits/:id/face", async (req) =>
+      service.run(() =>
+        service.face.getKitFaceStatus(
+          accountId(req),
+          req.params.id,
+          service.mqtt?.state(req.params.id),
+        ),
+      ),
+    );
+    app.post<{ Params: { id: string } }>(
+      "/api/kits/:id/face/enroll",
+      async (req, reply) => {
+        const command = await service.run(() =>
+          service.face.enqueueEnroll(
+            accountId(req),
+            req.params.id,
+            service.mqtt?.state(req.params.id),
+            req.body,
+          ),
+        );
+        return reply.code(202).send(command);
+      },
+    );
+    app.post<{ Params: { id: string; templateId: string } }>(
+      "/api/kits/:id/face/templates/:templateId/delete",
+      async (req, reply) => {
+        const command = await service.run(() =>
+          service.face.enqueueDeleteTemplate(
+            accountId(req),
+            req.params.id,
+            req.params.templateId,
+            service.mqtt?.state(req.params.id),
+            req.body,
+          ),
+        );
+        return reply.code(202).send(command);
+      },
+    );
+    app.post<{ Params: { id: string; userId: string } }>(
+      "/api/kits/:id/face/users/:userId/delete",
+      async (req, reply) => {
+        const command = await service.run(() =>
+          service.face.enqueueDeleteUser(
+            accountId(req),
+            req.params.id,
+            req.params.userId,
+            service.mqtt?.state(req.params.id),
+            req.body,
+          ),
+        );
+        return reply.code(202).send(command);
+      },
+    );
+    app.post<{ Params: { id: string } }>(
+      "/api/kits/:id/face/wipe",
+      async (req, reply) => {
+        const command = await service.run(() =>
+          service.face.enqueueWipe(
+            accountId(req),
+            req.params.id,
+            service.mqtt?.state(req.params.id),
+            req.body,
+          ),
+        );
+        return reply.code(202).send(command);
+      },
+    );
+    app.post<{ Params: { id: string } }>(
+      "/api/kits/:id/face/sync",
+      async (req, reply) => {
+        const command = await service.run(() =>
+          service.face.enqueueSync(
+            accountId(req),
+            req.params.id,
+            service.mqtt?.state(req.params.id),
+            0,
+          ),
+        );
+        return reply.code(202).send(command);
+      },
+    );
+    app.post<{ Params: { id: string } }>(
+      "/api/kits/:id/face/acknowledge-rollback",
+      async (req) =>
+        service.run(() =>
+          service.face.acknowledgeRollback(accountId(req), req.params.id),
+        ),
+    );
+    app.get<{ Params: { id: string } }>(
+      "/api/kits/:id/face/events",
+      async (req) =>
+        service.run(async () => ({
+          events: await service.face.listFaceEvents(
+            accountId(req),
+            req.params.id,
+            record(req.query),
+          ),
+        })),
     );
     app.post(
       "/api/v1/register",

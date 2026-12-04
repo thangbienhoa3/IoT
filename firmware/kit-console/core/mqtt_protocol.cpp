@@ -1,9 +1,12 @@
 #include "mqtt_protocol.hpp"
+#include "mqtt_json.hpp"
 #include "state.hpp"
 #include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <tuple>
 
 namespace kit::mqtt {
 void Assembler::reset() {
@@ -35,17 +38,21 @@ const Message *Assembler::feed(std::string_view expected_topic, const char *topi
         rejected_ = true;
         return nullptr;
     }
-    if (length != 0) memcpy(message_.bytes + message_.length, data, length);
+    if (length != 0)
+        memcpy(message_.bytes + message_.length, data, length);
     message_.connection = connection;
     message_.length += length;
-    if (message_.length != expected_) return nullptr;
+    if (message_.length != expected_)
+        return nullptr;
     expected_ = 0;
     message_.received_ms = received_ms;
     return &message_;
 }
 
 namespace {
-bool digit(char c) { return c >= '0' && c <= '9'; }
+using detail::decode;
+using detail::digit;
+using detail::Json;
 bool letter(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
 bool id(std::string_view s) {
     return !s.empty() && s.size() <= 64 && std::all_of(s.begin(), s.end(), [](char c) {
@@ -68,183 +75,6 @@ bool valid_string(std::string_view s, bool require_visible, bool reject_controls
     }
     return !require_visible || visible;
 }
-void append_utf8(std::string &out, unsigned cp) {
-    if (cp < 0x80) {
-        out += static_cast<char>(cp);
-    } else {
-        if (cp >= 0x10000) {
-            out += static_cast<char>(0xf0 | (cp >> 18));
-            out += static_cast<char>(0x80 | ((cp >> 12) & 63));
-        } else if (cp >= 0x800) {
-            out += static_cast<char>(0xe0 | (cp >> 12));
-        }
-        out += static_cast<char>((cp < 0x800 ? 0xc0 : 0x80) | ((cp >> 6) & 63));
-        out += static_cast<char>(0x80 | (cp & 63));
-    }
-}
-
-// Strict JSON tokenization keeps duplicate keys, embedded NUL and escaped Unicode
-// visible to the schema checks. Unknown values are traversed without recursion.
-class Json {
-  public:
-    explicit Json(std::string_view input) : input_(input) {}
-
-    bool string(std::string *out = nullptr) {
-        if (!take('"')) return false;
-        while (pos_ < input_.size()) {
-            unsigned char c = input_[pos_++];
-            if (c == '"') return true;
-            if (c < 32) return false;
-            if (c != '\\') {
-                if (out) *out += static_cast<char>(c);
-                continue;
-            }
-            if (pos_ == input_.size()) return false;
-            c = input_[pos_++];
-            constexpr std::string_view escapes = "\"\\/bfnrt";
-            auto index = escapes.find(c);
-            if (index != escapes.npos) {
-                if (out) *out += "\"\\/\b\f\n\r\t"[index];
-                continue;
-            }
-            unsigned cp;
-            if (c != 'u' || !hex4(cp)) return false;
-            if (cp >= 0xd800 && cp <= 0xdbff && input_.substr(pos_, 2) == "\\u") {
-                const size_t after_high = pos_;
-                pos_ += 2;
-                unsigned low;
-                if (hex4(low) && low >= 0xdc00 && low <= 0xdfff)
-                    cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
-                else
-                    pos_ = after_high;
-            }
-            if (out) append_utf8(*out, cp); // A lone surrogate fails Unicode validation.
-        }
-        return false;
-    }
-
-    template <class Field> bool object(Field field) {
-        space();
-        if (!take('{')) return false;
-        space();
-        if (!take('}')) {
-            do {
-                space();
-                std::string key;
-                if (!string(&key)) return false;
-                space();
-                if (!take(':')) return false;
-                space();
-                const size_t start = pos_;
-                if (!value()) return false;
-                field(key, input_.substr(start, pos_ - start));
-                space();
-            } while (take(','));
-            if (!take('}')) return false;
-        }
-        space();
-        return pos_ == input_.size();
-    }
-
-  private:
-    std::string_view input_;
-    size_t pos_ = 0;
-    char peek() const { return pos_ < input_.size() ? input_[pos_] : '\0'; }
-    bool take(char c) {
-        if (peek() != c) return false;
-        ++pos_;
-        return true;
-    }
-    void space() {
-        while (peek() == ' ' || peek() == '\r' || peek() == '\n' || peek() == '\t')
-            ++pos_;
-    }
-    bool hex4(unsigned &cp) {
-        cp = 0;
-        if (input_.size() - pos_ < 4) return false;
-        for (unsigned i = 0; i < 4; ++i) {
-            const char c = input_[pos_++];
-            if (digit(c))
-                cp = cp * 16 + c - '0';
-            else if (c >= 'a' && c <= 'f')
-                cp = cp * 16 + c - 'a' + 10;
-            else if (c >= 'A' && c <= 'F')
-                cp = cp * 16 + c - 'A' + 10;
-            else
-                return false;
-        }
-        return true;
-    }
-    bool digits() {
-        const auto start = pos_;
-        while (digit(peek()))
-            ++pos_;
-        return start != pos_;
-    }
-    bool atom() {
-        if (peek() == '"') return string();
-        for (std::string_view literal : {"null", "true", "false"}) {
-            if (input_.substr(pos_, literal.size()) == literal) {
-                pos_ += literal.size();
-                return true;
-            }
-        }
-        take('-');
-        if (!take('0') && !digits()) return false;
-        if (take('.') && !digits()) return false;
-        if (take('e') || take('E')) {
-            if (!take('+')) take('-');
-            return digits();
-        }
-        return true;
-    }
-    bool value() {
-        std::array<char, max_payload / 2> ends;
-        size_t depth = 0;
-        for (;;) {
-            const char c = peek();
-            if (c == '[' || c == '{') {
-                ++pos_;
-                const char end = c == '[' ? ']' : '}';
-                space();
-                if (!take(end)) {
-                    if (depth == ends.size()) return false;
-                    ends[depth++] = end;
-                    if (end == '}' && !key()) return false;
-                    continue;
-                }
-            } else if (!atom()) {
-                return false;
-            }
-            while (depth != 0) {
-                space();
-                const char end = ends[depth - 1];
-                if (take(end)) {
-                    --depth;
-                    continue;
-                }
-                if (!take(',')) return false;
-                space();
-                if (end == '}' && !key()) return false;
-                break;
-            }
-            if (depth == 0) return true;
-        }
-    }
-    bool key() {
-        if (!string()) return false;
-        space();
-        if (!take(':')) return false;
-        space();
-        return true;
-    }
-};
-
-std::string decode(std::string_view value) {
-    std::string result;
-    Json(value).string(&result); // value was already checked for JSON syntax.
-    return result;
-}
 bool hostname(std::string_view name) {
     while (!name.empty()) {
         const auto dot = name.find('.');
@@ -253,7 +83,8 @@ bool hostname(std::string_view name) {
             !std::all_of(label.begin(), label.end(),
                          [](char c) { return letter(c) || digit(c) || c == '-'; }))
             return false;
-        if (dot == name.npos) return true;
+        if (dot == name.npos)
+            return true;
         name.remove_prefix(dot + 1);
     }
     return false;
@@ -262,7 +93,8 @@ template <size_t N> std::string_view bounded(const char (&field)[N]) {
     return {field, static_cast<size_t>(std::find(field, field + N, '\0') - field)};
 }
 template <size_t N> bool copy_field(char (&field)[N], std::string_view value) {
-    if (value.size() >= N || value.find('\0') != value.npos) return false;
+    if (value.size() >= N || value.find('\0') != value.npos)
+        return false;
     memcpy(field, value.data(), value.size());
     field[value.size()] = 0;
     return true;
@@ -270,16 +102,19 @@ template <size_t N> bool copy_field(char (&field)[N], std::string_view value) {
 std::string quote(std::string_view value) {
     std::string out = "\"";
     for (char c : value) {
-        if (c == '"' || c == '\\') out += '\\';
+        if (c == '"' || c == '\\')
+            out += '\\';
         out += c; // Callers supply identifiers, dates, or validated config strings.
     }
     return out + '"';
 }
 bool instant(std::string_view value, int64_t &epoch) {
     constexpr std::string_view format = "0000-00-00T00:00:00Z";
-    if (value.size() != format.size()) return false;
+    if (value.size() != format.size())
+        return false;
     for (size_t i = 0; i < format.size(); ++i)
-        if (format[i] == '0' ? !digit(value[i]) : value[i] != format[i]) return false;
+        if (format[i] == '0' ? !digit(value[i]) : value[i] != format[i])
+            return false;
     auto pair = [&](size_t i) { return (value[i] - '0') * 10 + value[i + 1] - '0'; };
     int year = pair(0) * 100 + pair(2);
     const int month = pair(5), day = pair(8), hour = pair(11), minute = pair(14), second = pair(17);
@@ -300,7 +135,7 @@ bool instant(std::string_view value, int64_t &epoch) {
 }
 std::string timestamp(bool synced, int64_t now) {
     const time_t seconds = now;
-    struct tm utc{};
+    struct tm utc {};
     char date[32];
     if (!synced || !gmtime_r(&seconds, &utc) ||
         !strftime(date, sizeof(date), "%Y-%m-%dT%H:%M:%SZ", &utc))
@@ -311,7 +146,8 @@ bool payload_text(std::string_view payload, std::string &value) {
     size_t count = 0;
     const bool parsed = Json(payload).object([&](std::string_view key, std::string_view raw) {
         ++count;
-        if (key == "text") value = decode(raw);
+        if (key == "text")
+            value = decode(raw);
     });
     return parsed && count == 1 && value.size() <= 128 && valid_string(value, true, true);
 }
@@ -326,10 +162,12 @@ bool valid_config(const Config &cfg) {
            valid_string(password, false, true);
 }
 bool decode_config(const void *data, size_t length, Config &config) {
-    if (!data || length != sizeof(Config)) return false;
+    if (!data || length != sizeof(Config))
+        return false;
     Config candidate;
     memcpy(&candidate, data, length);
-    if (!valid_config(candidate)) return false;
+    if (!valid_config(candidate))
+        return false;
     config = candidate;
     return true;
 }
@@ -360,7 +198,8 @@ bool parse_config(std::string_view input, Config &config) {
         valid = valid && copied && !(seen & bit);
         seen |= bit;
     });
-    if (!parsed || !valid || seen != 15 || !valid_config(candidate)) return false;
+    if (!parsed || !valid || seen != 15 || !valid_config(candidate))
+        return false;
     config = candidate;
     return true;
 }
@@ -377,45 +216,123 @@ std::string presence(std::string_view device, std::string_view boot, bool online
 }
 
 namespace {
-template <size_t N> bool exact_fields(std::string_view input, const std::array<std::string_view,N> &keys,
-                                       std::array<std::string_view,N> &values, bool *ota = nullptr) {
+template <size_t N>
+bool exact_fields(std::string_view input, const std::array<std::string_view, N> &keys,
+                  std::array<std::string_view, N> &values, bool *ota = nullptr) {
     bool valid = true;
     const bool parsed = Json(input).object([&](std::string_view key, std::string_view value) {
-        if (ota && key == "type" && decode(value) == "ota.update") *ota = true;
-        const auto index = static_cast<size_t>(std::find(keys.begin(), keys.end(), key) - keys.begin());
-        if (index == N || !values[index].empty()) valid = false;
-        else values[index] = value;
+        if (ota && key == "type" && decode(value) == "ota.update")
+            *ota = true;
+        const auto index =
+            static_cast<size_t>(std::find(keys.begin(), keys.end(), key) - keys.begin());
+        if (index == N || !values[index].empty())
+            valid = false;
+        else
+            values[index] = value;
     });
-    return parsed && valid && std::none_of(values.begin(), values.end(), [](auto v) { return v.empty(); });
+    return parsed && valid &&
+           std::none_of(values.begin(), values.end(), [](auto v) { return v.empty(); });
+}
+template <typename Enum, size_t N>
+std::string_view name_of(Enum value, const std::array<std::string_view, N> &names) {
+    const auto index = static_cast<size_t>(value);
+    return index < names.size() ? names[index] : std::string_view{};
+}
+
+constexpr std::array<std::string_view, 6> face_commands{
+    "", "face.enroll", "face.delete_template", "face.delete_user", "face.wipe", "face.sync"};
+constexpr std::array<std::string_view, 9> store_health{
+    "healthy",        "recovered_untrusted",
+    "commit_unknown", "wipe_pending",
+    "model_mismatch", "corrupt",
+    "io_error",       "legacy_migration_required",
+    "key_missing"};
+constexpr std::array<std::string_view, 6> face_events{
+    "", "device.test", "face.command_result", "face.recognized", "face.unknown", "face.ambiguous"};
+constexpr std::array<std::string_view, 4> face_outcomes{"", "completed", "failed", "uncertain"};
+constexpr std::array<std::string_view, 4> test_sources{"", "button_short", "portal", "uart"};
+
+bool uint_field(std::string_view raw, uint64_t &out, uint64_t max = json_max_integer) {
+    if (raw.empty())
+        return false;
+    const auto parsed = std::from_chars(raw.data(), raw.data() + raw.size(), out);
+    return parsed.ec == std::errc{} && parsed.ptr == raw.data() + raw.size() && out <= max;
+}
+
+bool valid_stamp(uint64_t epoch, uint64_t generation) {
+    return epoch <= json_max_integer && generation <= json_max_integer;
+}
+
+std::string bool_json(bool value) { return value ? "true" : "false"; }
+
+std::string bounded_message(std::string message) {
+    return message.size() <= max_payload ? std::move(message) : std::string{};
+}
+
+std::string optional_id(std::string_view value) { return value.empty() ? "null" : quote(value); }
+
+std::string optional_uint(std::optional<uint32_t> value) {
+    return value ? std::to_string(*value) : "null";
+}
+
+std::string optional_metric(const std::optional<double> &value) {
+    if (!value)
+        return "null";
+    char buffer[64];
+    const auto encoded = std::to_chars(buffer, buffer + sizeof(buffer), *value);
+    return encoded.ec == std::errc{} ? std::string(buffer, encoded.ptr) : "null";
+}
+
+std::string event_prefix(std::string_view device, const FaceEventId &event, std::string_view type,
+                         std::optional<int64_t> time) {
+    const auto event_id = event.wire();
+    if (!id(device) || event_id.empty())
+        return {};
+    const auto at = timestamp(time.has_value(), time.value_or(0));
+    int64_t parsed;
+    if (time && (at.size() != 22 || !instant(std::string_view(at).substr(1, 20), parsed)))
+        return {};
+    return "{\"v\":1,\"device_id\":" + quote(device) + ",\"boot_id\":" + quote(event.boot_id) +
+           ",\"timestamp\":" + at + ",\"event_id\":" + quote(event_id) +
+           ",\"type\":" + quote(type) + ",\"payload\":{";
 }
 bool ota_url(std::string_view url) {
     constexpr std::string_view scheme = "https://", path = "/api/ota/downloads/";
-    if (url.size() > 320 || url.substr(0, scheme.size()) != scheme) return false;
+    if (url.size() > 320 || url.substr(0, scheme.size()) != scheme)
+        return false;
     url.remove_prefix(scheme.size());
     const auto slash = url.find('/');
-    if (slash == url.npos) return false;
+    if (slash == url.npos)
+        return false;
     auto authority = url.substr(0, slash);
     const auto colon = authority.find(':');
-    if (!hostname(authority.substr(0, colon))) return false;
+    if (!hostname(authority.substr(0, colon)))
+        return false;
     if (colon != authority.npos) {
         auto port = authority.substr(colon + 1);
         unsigned number = 0;
         const auto parsed = std::from_chars(port.data(), port.data() + port.size(), number);
-        if (parsed.ec != std::errc{} || parsed.ptr != port.data() + port.size() || !number || number > 65535) return false;
+        if (parsed.ec != std::errc{} || parsed.ptr != port.data() + port.size() || !number ||
+            number > 65535)
+            return false;
     }
     const auto tail = url.substr(slash);
-    return tail.size() == path.size() + 64 && tail.substr(0,path.size()) == path &&
-        std::all_of(tail.begin()+path.size(),tail.end(),[](char c){ return digit(c) || (c >= 'a' && c <= 'f'); });
+    return tail.size() == path.size() + 64 && tail.substr(0, path.size()) == path &&
+           std::all_of(tail.begin() + path.size(), tail.end(),
+                       [](char c) { return digit(c) || (c >= 'a' && c <= 'f'); });
 }
 bool ota_version(std::string_view version) {
-    return !version.empty() && version.size() <= 31 && (letter(version.front()) || digit(version.front())) &&
-        std::all_of(version.begin(), version.end(), [](char c) {
-            return letter(c) || digit(c) || c == '.' || c == '-' || c == '_';
-        });
+    return !version.empty() && version.size() <= 31 &&
+           (letter(version.front()) || digit(version.front())) &&
+           std::all_of(version.begin(), version.end(), [](char c) {
+               return letter(c) || digit(c) || c == '.' || c == '-' || c == '_';
+           });
 }
 int nibble(char c) {
-    if (digit(c)) return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (digit(c))
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
     return -1;
 }
 } // namespace
@@ -423,46 +340,57 @@ int nibble(char c) {
 OtaParse ota_command(std::string_view input, std::string_view device, std::string_view boot,
                      bool synced, int64_t now) {
     OtaParse out;
-    if (input.size() > max_payload) return out;
-    constexpr std::array<std::string_view,8> keys = {
-        "v","device_id","command_id","type","target_boot_id","issued_at","expires_at","payload"};
-    std::array<std::string_view,8> fields{};
+    if (input.size() > max_payload)
+        return out;
+    constexpr std::array<std::string_view, 8> keys = {"v",          "device_id",      "command_id",
+                                                      "type",       "target_boot_id", "issued_at",
+                                                      "expires_at", "payload"};
+    std::array<std::string_view, 8> fields{};
     const bool valid = exact_fields(input, keys, fields, &out.handled);
-    if (!out.handled || !valid || decode(fields[1]) != device || !id(decode(fields[2]))) return out;
+    if (!out.handled || !valid || decode(fields[1]) != device || !id(decode(fields[2])))
+        return out;
     out.command.id = decode(fields[2]);
-    constexpr std::array<std::string_view,4> payload = {"version","url","sha256","size"};
-    std::array<std::string_view,4> args{};
+    constexpr std::array<std::string_view, 4> payload = {"version", "url", "sha256", "size"};
+    std::array<std::string_view, 4> args{};
     int64_t issued = 0;
     if (fields[0] != "1" || decode(fields[4]) != boot || !instant(decode(fields[5]), issued) ||
-        !instant(decode(fields[6]), out.command.expires) ||
-        out.command.expires <= issued || out.command.expires - issued > 60 ||
-        !exact_fields(fields[7], payload, args))
+        !instant(decode(fields[6]), out.command.expires) || out.command.expires <= issued ||
+        out.command.expires - issued > 60 || !exact_fields(fields[7], payload, args))
         out.error = "OTA_EXPIRED";
-    else if (!synced) out.error = "OTA_CLOCK_UNSYNCED";
-    else if (now >= out.command.expires || issued - 2 > now) out.error = "OTA_EXPIRED";
-    if (out.error) return out;
+    else if (!synced)
+        out.error = "OTA_CLOCK_UNSYNCED";
+    else if (now >= out.command.expires || issued - 2 > now)
+        out.error = "OTA_EXPIRED";
+    if (out.error)
+        return out;
     out.command.version = decode(args[0]);
     out.command.url = decode(args[1]);
-    if (!ota_version(out.command.version)) out.error = "OTA_VERSION_INVALID";
-    else if (!ota_url(out.command.url)) out.error = "OTA_URL_INVALID";
-    if (out.error) return out;
+    if (!ota_version(out.command.version))
+        out.error = "OTA_VERSION_INVALID";
+    else if (!ota_url(out.command.url))
+        out.error = "OTA_URL_INVALID";
+    if (out.error)
+        return out;
     const auto size = args[3];
     const auto length = std::from_chars(size.data(), size.data() + size.size(), out.command.size);
-    if (length.ec != std::errc{} || length.ptr != size.data()+size.size() ||
-        out.command.size < kit::ota::ota_prefix_size || out.command.size > kit::ota::max_image_size) {
+    if (length.ec != std::errc{} || length.ptr != size.data() + size.size() ||
+        out.command.size < kit::ota::ota_prefix_size ||
+        out.command.size > kit::ota::max_image_size) {
         out.error = "OTA_SIZE_INVALID";
         return out;
     }
     const auto digest = decode(args[2]);
-    if (digest.size() != 64) out.error = "OTA_SHA256_MISMATCH";
-    else for (size_t i=0; i<out.command.sha256.size(); ++i) {
-        const int hi=nibble(digest[2*i]), lo=nibble(digest[2*i+1]);
-        if (hi < 0 || lo < 0) {
-            out.error = "OTA_SHA256_MISMATCH";
-            break;
+    if (digest.size() != 64)
+        out.error = "OTA_SHA256_MISMATCH";
+    else
+        for (size_t i = 0; i < out.command.sha256.size(); ++i) {
+            const int hi = nibble(digest[2 * i]), lo = nibble(digest[2 * i + 1]);
+            if (hi < 0 || lo < 0) {
+                out.error = "OTA_SHA256_MISMATCH";
+                break;
+            }
+            out.command.sha256[i] = static_cast<uint8_t>((hi << 4) | lo);
         }
-        out.command.sha256[i] = static_cast<uint8_t>((hi<<4)|lo);
-    }
     return out;
 }
 
@@ -470,20 +398,312 @@ std::string ota_result(std::string_view device, std::string_view boot, std::stri
                        const char *status, unsigned progress, const char *error, bool synced,
                        int64_t now) {
     return "{\"v\":1,\"type\":\"ota.update\",\"device_id\":" + quote(device) +
-        ",\"command_id\":" + quote(command) + ",\"boot_id\":" + quote(boot) +
-        ",\"status\":" + quote(status) + ",\"progress\":" + std::to_string(progress) +
-        ",\"error_code\":" + (error ? quote(error) : "null") +
-        ",\"timestamp\":" + timestamp(synced, now) + "}";
+           ",\"command_id\":" + quote(command) + ",\"boot_id\":" + quote(boot) +
+           ",\"status\":" + quote(status) + ",\"progress\":" + std::to_string(progress) +
+           ",\"error_code\":" + (error ? quote(error) : "null") +
+           ",\"timestamp\":" + timestamp(synced, now) + "}";
 }
 
 std::string ota_presence(std::string_view device, std::string_view boot, bool synced, int64_t now,
                          const char *partition, const char *version, const char *state) {
     auto body = presence(device, boot, true, synced, now);
-    if (!ota_version(version) || (std::string_view(partition) != "ota_0" &&
-                                  std::string_view(partition) != "ota_1")) return body;
+    if (!ota_version(version) ||
+        (std::string_view(partition) != "ota_0" && std::string_view(partition) != "ota_1"))
+        return body;
     body.pop_back();
-    return body + ",\"running_partition\":" + quote(partition) + ",\"app_version\":" +
-        quote(version) + ",\"ota_state\":" + quote(state) + "}";
+    return body + ",\"running_partition\":" + quote(partition) +
+           ",\"app_version\":" + quote(version) + ",\"ota_state\":" + quote(state) + "}";
+}
+
+std::string ota_presence(std::string_view device, std::string_view boot, bool synced, int64_t now,
+                         const char *partition, const char *version, const char *state,
+                         const FacePresence *face) {
+    auto body = ota_presence(device, boot, synced, now, partition, version, state);
+    if (face && !name_of(face->health, store_health).empty() &&
+        face->capacity == kDefaultMaxTemplates && face->count <= face->capacity &&
+        valid_stamp(face->epoch, face->generation) && face->outbox_pending <= 32 &&
+        face->outbox_dropped <= json_max_integer) {
+        body.pop_back();
+        body +=
+            ",\"face\":{\"proto_v\":1,\"health\":" + quote(name_of(face->health, store_health)) +
+            ",\"count\":" + std::to_string(face->count) +
+            ",\"capacity\":" + std::to_string(face->capacity) +
+            ",\"epoch\":" + std::to_string(face->epoch) +
+            ",\"generation\":" + std::to_string(face->generation) +
+            ",\"camera_ok\":" + bool_json(face->camera_ok) +
+            ",\"outbox_pending\":" + std::to_string(face->outbox_pending) +
+            ",\"outbox_dropped\":" + std::to_string(face->outbox_dropped) + "}}";
+    }
+    return body;
+}
+
+bool FaceCommand::same_content(const FaceCommand &other) const {
+    const auto content = [](const FaceCommand &c) {
+        return std::tie(c.device, c.boot, c.kind, c.issued, c.expires, c.user_id, c.display_name,
+                        c.template_id, c.capture_timeout_s, c.expected_epoch, c.expected_generation,
+                        c.allow_recovery, c.cursor);
+    };
+    return content(*this) == content(other);
+}
+
+std::string_view face_error_name(FaceError error) {
+    constexpr std::array<std::string_view, 26> errors{"",
+                                                      "invalid_command",
+                                                      "wrong_boot_id",
+                                                      "clock_unsynced",
+                                                      "expired",
+                                                      "duplicate_conflict",
+                                                      "unsupported_type",
+                                                      "OTA_BUSY",
+                                                      "OTA_PENDING_VERIFY",
+                                                      "FACE_BUSY",
+                                                      "STATE_CONFLICT",
+                                                      "STORE_UNHEALTHY",
+                                                      "CAMERA_ERROR",
+                                                      "capture_timeout",
+                                                      "commit_unknown",
+                                                      "cleanup_failed",
+                                                      "invalid_embedding",
+                                                      "no_space",
+                                                      "database_full",
+                                                      "user_limit",
+                                                      "not_found",
+                                                      "io_error",
+                                                      "verify_failed",
+                                                      "counter_exhausted",
+                                                      "outbox_full",
+                                                      "cancelled"};
+    return name_of(error, errors);
+}
+
+FaceParse face_command(std::string_view input, std::string_view device, std::string_view boot,
+                       bool synced, int64_t now) {
+    FaceParse out;
+    if (input.empty() || input.size() > max_payload || !valid_string(input, false, false))
+        return out;
+    constexpr std::array<std::string_view, 8> keys{
+        "v",         "device_id",          "command_id", "type", "target_boot_id",
+        "issued_at", "command_expires_at", "payload"};
+    std::array<std::string_view, keys.size()> fields{};
+    bool valid = true, ambiguous_route = false;
+    if (!Json(input).object([&](std::string_view key, std::string_view raw) {
+            if (key == "type" && decode(raw).compare(0, 5, "face.") == 0)
+                out.handled = true;
+            const auto index =
+                static_cast<size_t>(std::find(keys.begin(), keys.end(), key) - keys.begin());
+            if (index < fields.size() && fields[index].empty())
+                fields[index] = raw;
+            else {
+                valid = false;
+                if (index == 1 || index == 2)
+                    ambiguous_route |= decode(fields[index]) != decode(raw);
+            }
+        }) ||
+        !out.handled || ambiguous_route || !id(device) || decode(fields[1]) != device)
+        return {out.handled};
+
+    auto &cmd = out.command;
+    cmd.id = decode(fields[2]);
+    if (!id(cmd.id))
+        return {true};
+    cmd.device = device;
+    cmd.boot = decode(fields[4]);
+    const auto type = decode(fields[3]);
+    const auto tag = std::find(face_commands.begin(), face_commands.end(), type);
+    if (tag != face_commands.end())
+        cmd.kind = static_cast<FaceCommandKind>(tag - face_commands.begin());
+    else if (type.compare(0, 5, "face.") == 0 && id(std::string_view(type).substr(5)))
+        cmd.unknown_type = type;
+    out.error = FaceError::kInvalidCommand;
+    if (!valid || fields[0] != "1" || !id(cmd.boot) || fields[7].empty() ||
+        fields[7].front() != '{' || !instant(decode(fields[5]), cmd.issued) ||
+        !instant(decode(fields[6]), cmd.expires) || cmd.expires <= cmd.issued ||
+        cmd.expires - cmd.issued > 30)
+        return out;
+    if (cmd.kind == FaceCommandKind::kNone) {
+        out.error = FaceError::kUnsupportedType;
+        return out;
+    }
+    constexpr std::array<std::string_view, 8> payload_keys{
+        "expected_epoch",    "expected_generation", "user_id",        "display_name",
+        "capture_timeout_s", "template_id",         "allow_recovery", "cursor"};
+    constexpr std::array<unsigned, 6> masks{0, 31, 35, 7, 67, 128};
+    std::array<std::string_view, payload_keys.size()> args{};
+    unsigned seen = 0;
+    if (!Json(fields[7]).object([&](std::string_view key, std::string_view raw) {
+            const auto index = static_cast<size_t>(
+                std::find(payload_keys.begin(), payload_keys.end(), key) - payload_keys.begin());
+            if (index >= args.size() || !args[index].empty())
+                valid = false;
+            else {
+                args[index] = raw;
+                seen |= 1u << index;
+            }
+        }) ||
+        !valid || seen != masks[static_cast<size_t>(cmd.kind)])
+        return out;
+    if (cmd.kind == FaceCommandKind::kSync) {
+        if (!uint_field(args[7], cmd.cursor))
+            return out;
+    } else if (!uint_field(args[0], cmd.expected_epoch) ||
+               !uint_field(args[1], cmd.expected_generation))
+        return out;
+    if (!args[2].empty()) {
+        cmd.user_id = decode(args[2]);
+        if (!id(cmd.user_id))
+            return out;
+    }
+    if (cmd.kind == FaceCommandKind::kEnroll) {
+        cmd.display_name = decode(args[3]);
+        uint64_t seconds;
+        if (cmd.display_name.empty() || cmd.display_name.size() > 64 ||
+            !valid_string(cmd.display_name, false, false) || !uint_field(args[4], seconds, 60) ||
+            seconds < 10)
+            return out;
+        cmd.capture_timeout_s = static_cast<unsigned>(seconds);
+    } else if (cmd.kind == FaceCommandKind::kDeleteTemplate) {
+        uint64_t template_id;
+        if (!uint_field(args[5], template_id, UINT32_MAX) || !template_id)
+            return out;
+        cmd.template_id = static_cast<uint32_t>(template_id);
+    } else if (cmd.kind == FaceCommandKind::kWipe) {
+        if (args[6] != "true" && args[6] != "false")
+            return out;
+        cmd.allow_recovery = args[6] == "true";
+    }
+    if (cmd.boot != boot)
+        out.error = FaceError::kWrongBootId;
+    else if (!synced)
+        out.error = FaceError::kClockUnsynced;
+    else if (cmd.issued - 2 > now)
+        out.error = FaceError::kInvalidCommand;
+    else
+        out.error = now >= cmd.expires ? FaceError::kExpired : FaceError::kNone;
+    return out;
+}
+
+std::string face_result(std::string_view device, std::string_view boot, const FaceCommand &command,
+                        FaceCommandState state, FaceError error, bool synced, int64_t now) {
+    auto type = name_of(command.kind, face_commands);
+    if (type.empty() && command.unknown_type.compare(0, 5, "face.") == 0 &&
+        id(std::string_view(command.unknown_type).substr(5)))
+        type = command.unknown_type;
+    const auto reason = face_error_name(error);
+    const bool capturing = state == FaceCommandState::kCapturing;
+    if (!id(device) || !id(boot) || !id(command.id) || type.empty() ||
+        (capturing && (command.kind != FaceCommandKind::kEnroll || error != FaceError::kNone)) ||
+        (!capturing && (state != FaceCommandState::kFailed || reason.empty())))
+        return {};
+    return "{\"v\":1,\"device_id\":" + quote(device) + ",\"boot_id\":" + quote(boot) +
+           ",\"timestamp\":" + timestamp(synced, now) + ",\"command_id\":" + quote(command.id) +
+           ",\"type\":" + quote(type) +
+           ",\"status\":" + (capturing ? "\"capturing\"" : "\"failed\"") +
+           ",\"error_code\":" + optional_id(reason) + "}";
+}
+
+std::string FaceEventId::wire() const {
+    if (!seq || seq > 2147483647U || boot_id.size() > 19 || !id(boot_id))
+        return {};
+    return boot_id + "-" + std::to_string(seq);
+}
+
+FaceEventIds::FaceEventIds(std::string_view boot) : boot_(boot) {}
+
+std::optional<FaceEventId> FaceEventIds::next() {
+    if (seq_ >= 2147483647U || boot_.size() > 19 || !id(boot_))
+        return std::nullopt;
+    return FaceEventId{boot_, ++seq_};
+}
+
+bool valid_face_event(const FaceEvent &e) {
+    if (e.id.wire().empty() || name_of(e.kind, face_events).empty() ||
+        !valid_stamp(e.epoch, e.generation) ||
+        (e.timestamp && (*e.timestamp < -62135596800LL || *e.timestamp > 253402300799LL)))
+        return false;
+    if (e.kind == FaceEventKind::kDeviceTest)
+        return !name_of(e.source, test_sources).empty();
+    if (e.kind == FaceEventKind::kCommandResult) {
+        const bool completed = e.outcome == FaceOutcome::kCompleted;
+        return id(e.command_id) && (e.user_id.empty() || id(e.user_id)) &&
+               !name_of(e.command_type, face_commands).empty() &&
+               e.command_type != FaceCommandKind::kSync &&
+               !name_of(e.outcome, face_outcomes).empty() &&
+               !name_of(e.health, store_health).empty() &&
+               (completed ? e.error == FaceError::kNone : !face_error_name(e.error).empty()) &&
+               (!e.template_id || *e.template_id != 0) && e.count <= kDefaultMaxTemplates;
+    }
+    const bool recognized = e.kind == FaceEventKind::kRecognized;
+    return (recognized ? (id(e.user_id) && e.template_id.value_or(0) != 0)
+                       : (e.user_id.empty() && !e.template_id)) &&
+           (!e.score || (*e.score >= -1 && *e.score <= 1)) &&
+           (!e.margin || (*e.margin >= 0 && *e.margin <= 2 && e.kind != FaceEventKind::kUnknown));
+}
+
+std::string face_event(std::string_view device, const FaceEvent &e) {
+    if (!valid_face_event(e))
+        return {};
+    if (e.kind == FaceEventKind::kDeviceTest)
+        return device_test(device, e.id.boot_id, e.id.wire(), name_of(e.source, test_sources),
+                           e.id.seq, e.timestamp.has_value(), e.timestamp.value_or(0));
+    auto body = event_prefix(device, e.id, name_of(e.kind, face_events), e.timestamp);
+    if (body.empty())
+        return {};
+    body += "\"store_epoch\":" + std::to_string(e.epoch) +
+            ",\"generation\":" + std::to_string(e.generation);
+    if (e.kind == FaceEventKind::kCommandResult) {
+        body += ",\"store_health\":" + quote(name_of(e.health, store_health)) +
+                ",\"command_id\":" + quote(e.command_id) +
+                ",\"command_type\":" + quote(name_of(e.command_type, face_commands)) +
+                ",\"outcome\":" + quote(name_of(e.outcome, face_outcomes)) +
+                ",\"error_code\":" + optional_id(face_error_name(e.error)) +
+                ",\"removed\":" + optional_uint(e.removed) +
+                ",\"count\":" + std::to_string(e.count);
+    } else {
+        body += ",\"score\":" + optional_metric(e.score) +
+                ",\"margin\":" + optional_metric(e.margin) + ",\"seq\":" + std::to_string(e.id.seq);
+    }
+    return bounded_message(body + ",\"template_id\":" + optional_uint(e.template_id) +
+                           ",\"user_id\":" + optional_id(e.user_id) + "}}");
+}
+
+std::string face_catalog(std::string_view device, const FaceEventId &event_id,
+                         std::optional<int64_t> time, const FaceCatalog &page) {
+    auto prefix = event_prefix(device, event_id, "face.catalog", time);
+    const auto health = name_of(page.health, store_health);
+    if (prefix.empty() || health.empty() || !id(page.command_id) || !page.next_template_id ||
+        !valid_stamp(page.epoch, page.generation) || page.cursor > json_max_integer ||
+        (page.next_cursor &&
+         (*page.next_cursor <= page.cursor || *page.next_cursor > json_max_integer)))
+        return {};
+    prefix += "\"command_id\":" + quote(page.command_id) + ",\"store_health\":" + quote(health) +
+              ",\"store_epoch\":" + std::to_string(page.epoch) +
+              ",\"generation\":" + std::to_string(page.generation) +
+              ",\"next_template_id\":" + std::to_string(page.next_template_id) +
+              ",\"cursor\":" + std::to_string(page.cursor);
+    std::string items;
+    std::string fitting;
+    const auto limit = std::min<size_t>(8, page.items.size());
+    for (size_t i = 0; i <= limit; ++i) {
+        if (i) {
+            const auto &item = page.items[i - 1];
+            if (!item.template_id || item.template_id >= page.next_template_id || !id(item.user_id))
+                return {};
+            if (i > 1)
+                items += ',';
+            items += "{\"template_id\":" + std::to_string(item.template_id) +
+                     ",\"user_id\":" + quote(item.user_id) + "}";
+        }
+        const auto remaining = i != page.items.size();
+        if (remaining && (!i || i > json_max_integer - page.cursor))
+            continue;
+        const auto next = remaining ? std::optional<uint64_t>(page.cursor + i) : page.next_cursor;
+        if (auto candidate = bounded_message(
+                prefix + ",\"next_cursor\":" + (next ? std::to_string(*next) : "null") +
+                ",\"items\":[" + items + "]}}");
+            !candidate.empty())
+            fitting = std::move(candidate);
+    }
+    return fitting;
 }
 
 std::string Commands::receive(std::string_view input, std::string_view device,
@@ -519,7 +739,8 @@ std::string Commands::receive(std::string_view input, std::string_view device,
         return {};
 
     const auto incoming_device = decode(fields[1]);
-    if (!duplicate_device && id(incoming_device) && incoming_device != device) return {};
+    if (!duplicate_device && id(incoming_device) && incoming_device != device)
+        return {};
     auto result = [&](const char *error) {
         return "{\"v\":1,\"device_id\":" + quote(device) + ",\"command_id\":" + quote(command_id) +
                ",\"boot_id\":" + quote(boot) +
@@ -534,27 +755,36 @@ std::string Commands::receive(std::string_view input, std::string_view device,
         !instant(decode(fields[5]), issued) || !instant(decode(fields[6]), expires) ||
         expires <= issued || expires - issued > 30)
         return result("invalid_command");
-    if (type != "display.set") return result("unsupported_type");
+    if (type != "display.set")
+        return result("unsupported_type");
     std::string text;
-    if (!payload_text(fields[7], text)) return result("invalid_command");
-    if (target_boot != boot) return result("wrong_boot_id");
-    if (!synced) return result("clock_unsynced");
+    if (!payload_text(fields[7], text))
+        return result("invalid_command");
+    if (target_boot != boot)
+        return result("wrong_boot_id");
+    if (!synced)
+        return result("clock_unsynced");
     const auto current = now();
-    if (issued - 2 > current) return result("invalid_command");
+    if (issued - 2 > current)
+        return result("invalid_command");
 
     Entry *free = nullptr;
     for (auto &entry : cache_) {
-        if (!entry.result.empty() && current >= entry.expires) entry = {};
+        if (!entry.result.empty() && current >= entry.expires)
+            entry = {};
         if (entry.id.empty()) {
-            if (!free) free = &entry;
+            if (!free)
+                free = &entry;
         } else if (entry.device == device && entry.id == command_id) {
             if (entry.issued != issued || entry.expires != expires || entry.text != text)
                 return result("duplicate_conflict");
             return entry.result;
         }
     }
-    if (current >= expires) return result("expired");
-    if (!free) return result("busy");
+    if (current >= expires)
+        return result("expired");
+    if (!free)
+        return result("busy");
     // The remaining validated fields are fixed for this device and boot.
     *free = {std::string(device), command_id, text, "", issued, expires};
     if (now() >= expires)
@@ -567,30 +797,40 @@ std::string Commands::receive(std::string_view input, std::string_view device,
 std::string device_test(std::string_view device, std::string_view boot, std::string_view event,
                         std::string_view source, uint32_t seq, bool synced, int64_t now) {
     if (!id(device) || !id(boot) || !id(event) || seq == 0 || seq > 2147483647U ||
-        (source != "button_short" && source != "portal" && source != "uart")) return {};
+        (source != "button_short" && source != "portal" && source != "uart"))
+        return {};
     const auto at = timestamp(synced, now);
     int64_t parsed;
-    if (at != "null" && (at.size() != 22 || !instant(std::string_view(at).substr(1, 20), parsed))) return {};
-    const auto body = "{\"v\":1,\"event_id\":" + quote(event) + ",\"device_id\":" + quote(device) +
+    if (at != "null" && (at.size() != 22 || !instant(std::string_view(at).substr(1, 20), parsed)))
+        return {};
+    const auto body =
+        "{\"v\":1,\"event_id\":" + quote(event) + ",\"device_id\":" + quote(device) +
         ",\"boot_id\":" + quote(boot) + ",\"type\":\"device.test\",\"timestamp\":" + at +
         ",\"payload\":{\"source\":" + quote(source) + ",\"seq\":" + std::to_string(seq) + "}}";
     return body.size() <= max_payload ? body : std::string{};
 }
 
 std::string event_ack(std::string_view input, std::string_view device) {
-    if (input.empty() || input.size() > 512 || !valid_string(input, false, false)) return {};
-    constexpr std::array<std::string_view, 5> keys = {"v", "device_id", "event_id", "status", "timestamp"};
+    if (input.empty() || input.size() > 512 || !valid_string(input, false, false))
+        return {};
+    constexpr std::array<std::string_view, 5> keys = {"v", "device_id", "event_id", "status",
+                                                      "timestamp"};
     std::array<std::string_view, keys.size()> fields{};
     bool valid = true;
     if (!Json(input).object([&](std::string_view key, std::string_view raw) {
-        const auto index = std::find(keys.begin(), keys.end(), key) - keys.begin();
-        if (static_cast<size_t>(index) >= fields.size() || !fields[index].empty()) valid = false;
-        else fields[index] = raw;
-    }) || !valid || fields[0] != "1" || decode(fields[1]) != device ||
-        !id(device) || decode(fields[3]) != "accepted") return {};
+            const auto index = std::find(keys.begin(), keys.end(), key) - keys.begin();
+            if (static_cast<size_t>(index) >= fields.size() || !fields[index].empty())
+                valid = false;
+            else
+                fields[index] = raw;
+        }) ||
+        !valid || fields[0] != "1" || decode(fields[1]) != device || !id(device) ||
+        decode(fields[3]) != "accepted")
+        return {};
     int64_t epoch;
     const auto event = decode(fields[2]);
-    if (!id(event) || !instant(decode(fields[4]), epoch)) return {};
+    if (!id(event) || !instant(decode(fields[4]), epoch))
+        return {};
     return event;
 }
 } // namespace kit::mqtt

@@ -9,13 +9,16 @@ struct Report {
     unsigned progress = 0;
 };
 void init();
-void boot_health(bool lcd_ready, bool wifi_has_ip, bool mqtt_online, uint64_t now_ms);
+void boot_health(bool lcd_ready, bool wifi_has_ip, bool mqtt_online, bool face_fw_ready,
+                 uint64_t now_ms);
+bool pending_verification();
 const char *partition();
 const char *version();
 const char *state();
 bool busy();
 void cancel();
+const char *preflight(const kit::mqtt::OtaCommand &command);
 const char *start(kit::mqtt::OtaCommand command);
 bool next(Report &report);
 void restart_if_due(uint64_t now_ms);
-}
+} // namespace ota_updater

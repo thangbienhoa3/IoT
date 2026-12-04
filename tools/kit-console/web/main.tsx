@@ -12,25 +12,23 @@ import {
   ShieldIcon,
   UploadIcon,
 } from "./icons.js";
-import "./style.css";
+import { api, errorText, showTime } from "./api.js";
+import { FacePanel, type FaceDevice } from "./face-panel.js";
 
 type Session = {
   user: { id: string; username: string };
   csrf_token: string;
   expires_at: string;
 };
-type Device = {
-  id: string;
+type Device = FaceDevice & {
   presence: "online" | "stale" | "offline";
   transport: "mqtt" | "ws";
   paired: number;
   ip: string;
   firmware: string;
-  boot_id: string | null;
   last_seen: number;
   running_partition?: "ota_0" | "ota_1";
   app_version?: string;
-  ota_state?: "disabled" | "valid" | "ready" | "pending_verify" | "busy";
 };
 type Command = {
   device_id: string;
@@ -91,60 +89,6 @@ const otaLabels: Record<string, string> = {
   timed_out: "Quá hạn",
 };
 const otaTerminal = new Set(["completed", "failed", "timed_out"]);
-
-const showTime = (value: string | number) =>
-  new Date(
-    typeof value === "string" && !value.includes("T")
-      ? value.replace(" ", "T") + "Z"
-      : value,
-  ).toLocaleString("vi-VN");
-
-const errorText = (error: unknown) =>
-  error instanceof Error ? error.message : "Yêu cầu không thành công.";
-
-async function api<T>(
-  path: string,
-  onUnauthorized: () => void,
-  options?: {
-    body: unknown;
-    csrf?: string;
-    binary?: { version: string; sha256: string; file: File };
-  },
-): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`/api/${path}`, {
-      credentials: "same-origin",
-      method: options ? "POST" : "GET",
-      headers: options
-        ? {
-            ...(options.binary
-              ? {
-                  "Content-Type": "application/octet-stream",
-                  "X-Firmware-Version": options.binary.version,
-                  "X-Firmware-Sha256": options.binary.sha256,
-                }
-              : { "Content-Type": "application/json" }),
-            ...(options.csrf ? { "X-CSRF-Token": options.csrf } : {}),
-          }
-        : undefined,
-      body:
-        options?.binary?.file ??
-        (options ? JSON.stringify(options.body) : undefined),
-    });
-  } catch {
-    throw new Error("Không kết nối được với máy chủ.");
-  }
-  if (response.status === 401) onUnauthorized();
-  if (!response.ok) {
-    const result = await response.json().catch(() => null);
-    throw new Error(result?.message ?? "Máy chủ không thể xử lý yêu cầu.");
-  }
-  if (response.status === 204) return undefined as T;
-  return response.json().catch(() => {
-    throw new Error("Máy chủ trả về dữ liệu không hợp lệ.");
-  });
-}
 
 function CommandStatusBadge({ status }: { status: Command["status"] }) {
   return (
@@ -873,12 +817,21 @@ function Dashboard({
                     </span>
                     {device.running_partition && (
                       <span className="mono-chip">
-                        {device.running_partition}
+                        Ô boot {device.running_partition}
                       </span>
                     )}
                     {device.ota_state && (
                       <span className="mono-chip">OTA: {device.ota_state}</span>
                     )}
+                    <span
+                      className={`badge ${
+                        device.face_supported ? "badge-info" : "badge-neutral"
+                      }`}
+                    >
+                      {device.face_supported
+                        ? "Face AI v1.1"
+                        : "Chưa bật Face AI"}
+                    </span>
                   </div>
 
                   {!device.paired ? (
@@ -1022,6 +975,16 @@ function Dashboard({
           </div>
         </div>
 
+        {device && (
+          <FacePanel
+            key={device.id}
+            device={device}
+            fresh={fresh}
+            csrf={session.csrf_token}
+            endSession={endSession}
+          />
+        )}
+
         <div className="logs-section">
           <section className="panel" aria-labelledby="commands-heading">
             <div className="panel-header">
@@ -1037,7 +1000,12 @@ function Dashboard({
                 <p>Chưa có lệnh LCD nào được gửi.</p>
               </div>
             ) : (
-              <div className="table-wrap">
+              <div
+                className="table-wrap table-wrap-scroll"
+                tabIndex={0}
+                role="region"
+                aria-labelledby="commands-heading"
+              >
                 <table>
                   <thead>
                     <tr>
@@ -1122,7 +1090,12 @@ function Dashboard({
                 <p>Chưa có sự kiện thử nào được ghi nhận.</p>
               </div>
             ) : (
-              <div className="table-wrap">
+              <div
+                className="table-wrap table-wrap-scroll"
+                tabIndex={0}
+                role="region"
+                aria-labelledby="events-heading"
+              >
                 <table>
                   <thead>
                     <tr>
