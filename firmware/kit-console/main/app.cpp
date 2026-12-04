@@ -248,6 +248,17 @@ void connect_station(const Config &config) {
     if (error != ESP_OK)
         last_error = "WIFI_CONNECT_ERROR";
 }
+const char *idle_screen_text() {
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+    if (wifi.state == kit::WifiState::lan_ready)
+        return mqtt_transport::online() ? "Kit Console\nSẵn sàng"
+                                        : "Kit Console\nĐang kết nối MQTT...";
+    return "Kit Console\nĐang kết nối Wi-Fi...";
+#else
+    return wifi.state == kit::WifiState::lan_ready ? "Kit Console\nSẵn sàng"
+                                                   : "Kit Console\nĐang kết nối Wi-Fi...";
+#endif
+}
 void portal(bool enabled) {
     if (enabled == ap_on)
         return;
@@ -263,8 +274,10 @@ void portal(bool enabled) {
         std::string hint = std::string(reinterpret_cast<char *>(cfg.ap.ssid)) + "\n" + ap_password +
                            "\n192.168.4.1";
         display_text(hint.c_str());
-    } else
+    } else {
         ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+        display_text(idle_screen_text());
+    }
     ap_on = enabled;
     portal_open.store(enabled);
 }
@@ -939,11 +952,17 @@ extern "C" void app_main() {
     if (saved.ssid[0])
         connect_station(saved);
     portal(wifi.portal);
+    if (!ap_on)
+        display_text(idle_screen_text());
     http_start();
     dns_start();
 #ifdef CONFIG_KIT_FACE_AI
     face_worker::start_after_wifi(boot_id, ota_updater::pending_verification());
     mqtt_transport::face_route(mqtt_config);
+#endif
+    bool was_lan_ready = wifi.state == kit::WifiState::lan_ready;
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+    bool was_mqtt_online = false;
 #endif
     while (true) {
         Event e;
@@ -1041,6 +1060,12 @@ extern "C" void app_main() {
         }
         if (wifi.state == kit::WifiState::lan_ready)
             server_state = mqtt_transport::tick(mqtt_config, boot_id, now_ms());
+        const bool lan_ready = wifi.state == kit::WifiState::lan_ready;
+        const bool mqtt_online = lan_ready && mqtt_transport::online();
+        if (!ap_on && (lan_ready != was_lan_ready || mqtt_online != was_mqtt_online))
+            display_text(idle_screen_text());
+        was_lan_ready = lan_ready;
+        was_mqtt_online = mqtt_online;
 #ifdef CONFIG_KIT_FACE_AI
         const auto face = face_worker::snapshot();
         const bool ota_busy = ota_updater::busy();
@@ -1058,6 +1083,10 @@ extern "C" void app_main() {
                                  mqtt_transport::online(), face_ready, now_ms());
         ota_updater::restart_if_due(now_ms());
 #else
+        const bool lan_ready = wifi.state == kit::WifiState::lan_ready;
+        if (!ap_on && lan_ready != was_lan_ready)
+            display_text(idle_screen_text());
+        was_lan_ready = lan_ready;
         if (wifi.state == kit::WifiState::lan_ready && !rejected) {
             if (!client && now >= server_retry) {
                 start_server();

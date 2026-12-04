@@ -54,18 +54,20 @@ class FaceIdIndicator {
     static void animate(void *object, int32_t value);
     static void done(lv_anim_t *animation);
     void play(int32_t from, int32_t to, uint32_t duration, uint32_t playback = 0);
-    void guideline(int x, int y, int width, int height);
+    void corner_bar(int x, int y, int width, int height);
+    void eye(int x, int y, int width, int height);
     void pulse(lv_opa_t opacity);
     lv_obj_t *plain(lv_obj_t *parent, int x, int y, int width, int height);
     lv_obj_t *line(lv_obj_t *parent, const lv_point_precise_t *points, unsigned count);
     lv_obj_t *arc(lv_obj_t *parent, int size);
-    lv_obj_t *root_ = nullptr, *face_ = nullptr, *ring_ = nullptr, *tick_ = nullptr,
-             *error_ = nullptr;
+    static constexpr int kIndicatorY = -46;
+    lv_obj_t *root_ = nullptr, *frame_ = nullptr, *face_ = nullptr, *ring_ = nullptr,
+             *tick_ = nullptr, *error_ = nullptr;
     lv_point_precise_t tick_points_[3]{{24, 45}, {38, 58}, {38, 58}};
     Icon mode_ = Icon::kText;
     int progress_ = 0;
     unsigned target_ = 0;
-    unsigned guideline_parts_ = 0;
+    unsigned frame_parts_ = 0;
     bool active_ = false;
 };
 
@@ -78,17 +80,24 @@ lv_obj_t *FaceIdIndicator::plain(lv_obj_t *parent, int x, int y, int width, int 
     return obj;
 }
 
-void FaceIdIndicator::guideline(int x, int y, int width, int height) {
-    auto *part = plain(face_, x, y, width, height);
-    ++guideline_parts_;
+void FaceIdIndicator::corner_bar(int x, int y, int width, int height) {
+    auto *part = plain(frame_, x, y, width, height);
+    ++frame_parts_;
     lv_obj_set_style_radius(part, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(part, lv_color_hex(0x74bdff), 0);
     lv_obj_set_style_bg_opa(part, LV_OPA_COVER, 0);
 }
 
+void FaceIdIndicator::eye(int x, int y, int width, int height) {
+    auto *part = plain(face_, x, y, width, height);
+    lv_obj_set_style_radius(part, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(part, lv_color_hex(0xf5f8ff), 0);
+    lv_obj_set_style_bg_opa(part, LV_OPA_COVER, 0);
+}
+
 void FaceIdIndicator::pulse(lv_opa_t opacity) {
-    for (unsigned i = 0; i < guideline_parts_; ++i)
-        lv_obj_set_style_bg_opa(lv_obj_get_child(face_, i), opacity, 0);
+    for (unsigned i = 0; i < frame_parts_; ++i)
+        lv_obj_set_style_bg_opa(lv_obj_get_child(frame_, i), opacity, 0);
 }
 
 lv_obj_t *FaceIdIndicator::line(lv_obj_t *parent, const lv_point_precise_t *points,
@@ -116,20 +125,22 @@ lv_obj_t *FaceIdIndicator::arc(lv_obj_t *parent, int size) {
 
 void FaceIdIndicator::init(lv_obj_t *screen) {
     root_ = plain(screen, 0, 0, 88, 88);
-    lv_obj_align(root_, LV_ALIGN_CENTER, 0, -43);
+    lv_obj_align(root_, LV_ALIGN_CENTER, 0, kIndicatorY);
     ring_ = arc(root_, 86);
     lv_arc_set_bg_angles(ring_, 0, 360);
     lv_arc_set_rotation(ring_, 270);
 
-    face_ = plain(root_, 0, 0, 88, 88);
+    frame_ = plain(root_, 0, 0, 88, 88);
     for (const int x : {5, 65}) {
         for (const int y : {5, 65}) {
-            guideline(x, y == 5 ? y : y + 14, 18, 4);
-            guideline(x == 5 ? x : x + 14, y, 4, 18);
+            corner_bar(x, y == 5 ? y : y + 14, 18, 4);
+            corner_bar(x == 5 ? x : x + 14, y, 4, 18);
         }
     }
-    guideline(27, 28, 5, 9);
-    guideline(56, 28, 5, 9);
+
+    face_ = plain(root_, 0, 0, 88, 88);
+    eye(27, 28, 5, 9);
+    eye(56, 28, 5, 9);
     static constexpr lv_point_precise_t nose[]{{43, 33}, {40, 45}, {47, 45}};
     line(face_, nose, 3);
     auto *smile = arc(face_, 34);
@@ -170,7 +181,7 @@ void FaceIdIndicator::animate(void *object, int32_t value) {
         lv_obj_invalidate(self.tick_);
     } else if (self.mode_ == Icon::kError) {
         const auto phase = (value + 6) % 24;
-        lv_obj_align(self.root_, LV_ALIGN_CENTER, 6 - std::abs(12 - phase), -43);
+        lv_obj_align(self.root_, LV_ALIGN_CENTER, 6 - std::abs(12 - phase), kIndicatorY);
     }
 }
 
@@ -204,8 +215,9 @@ void FaceIdIndicator::set(Icon mode, unsigned progress) {
         hide(root_, mode == Icon::kText);
         if (mode == Icon::kText)
             return;
-        lv_obj_align(root_, LV_ALIGN_CENTER, 0, -43);
+        lv_obj_align(root_, LV_ALIGN_CENTER, 0, kIndicatorY);
         pulse(LV_OPA_COVER);
+        hide(frame_, mode != Icon::kAligning);
         hide(face_, mode != Icon::kAligning && mode != Icon::kHolding);
         hide(ring_, mode == Icon::kAligning);
         hide(tick_, mode != Icon::kSuccess);
@@ -246,7 +258,8 @@ bool ota_lock = false;
 bool render(const char *text, Icon icon = Icon::kText, unsigned progress = 0) {
     if (!label || lcd_faulted)
         return false;
-    const bool changed = shown_icon != icon || shown_text != text;
+    const bool mode_changed = shown_icon != icon;
+    const bool changed = mode_changed || shown_text != text;
     indicator.set(icon, progress);
     if (!changed)
         return true;
@@ -255,7 +268,9 @@ bool render(const char *text, Icon icon = Icon::kText, unsigned progress = 0) {
     lv_label_set_text(label, text);
     lv_obj_set_style_text_align(label,
                                 icon == Icon::kText ? LV_TEXT_ALIGN_AUTO : LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(label, LV_ALIGN_CENTER, 0, icon == Icon::kText ? 0 : 38);
+    lv_obj_align(label, LV_ALIGN_CENTER, 0, icon == Icon::kText ? 0 : 48);
+    if (mode_changed)
+        lv_obj_invalidate(lv_screen_active());
     flush_ok = true;
     lv_refr_now(nullptr);
     return flush_ok;
@@ -368,6 +383,7 @@ bool display_init() {
     lv_display_set_flush_cb(d, flush);
     auto screen = lv_screen_active();
     lv_obj_set_style_bg_color(screen, lv_color_hex(0x102627), 0);
+    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     label = lv_label_create(screen);
     lv_obj_set_width(label, CONFIG_KIT_LCD_WIDTH - 24);
     lv_obj_set_style_text_color(label, lv_color_hex(0xc2ebcf), 0);
