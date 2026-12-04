@@ -83,11 +83,12 @@ export class Store {
       );
       if (
         version[0]?.version !== 1 ||
-        version.length > 5 ||
+        version.length > 6 ||
         (version.length >= 2 && version[1]?.version !== 2) ||
         (version.length >= 3 && version[2]?.version !== 3) ||
         (version.length >= 4 && version[3]?.version !== 4) ||
-        (version.length === 5 && version[4]?.version !== 5) ||
+        (version.length >= 5 && version[4]?.version !== 5) ||
+        (version.length === 6 && version[5]?.version !== 6) ||
         (options.requireWebAuth && version.length < 4)
       )
         throw new Error("SCHEMA_VERSION_MISMATCH");
@@ -110,6 +111,23 @@ export class Store {
           WHERE c.status IN ('pending','sent') AND o.dispatched_at IS NOT NULL`,
           [restartAt, restartAt],
         );
+        if (version.length >= 6) {
+          // Lệnh Face sửa kho đang sent/capturing khi khởi động lại chuyển sang unconfirmed
+          // (không đánh failed mù vì flash trên kit có thể đã commit).
+          await client.execute(
+            `UPDATE face_commands
+            SET status='unconfirmed', error_code=COALESCE(error_code,'INTERRUPTED')
+            WHERE command_type IN ('face.enroll','face.delete_template','face.delete_user','face.wipe')
+              AND status IN ('sent','capturing')`,
+            [],
+          );
+          await client.execute(
+            `UPDATE face_commands
+            SET status='failed', error_code='INTERRUPTED', finished_at=?
+            WHERE command_type='face.sync' AND status IN ('sent','capturing')`,
+            [restartAt],
+          );
+        }
       }
       return new Store(config, session, version.length);
     } catch (error) {

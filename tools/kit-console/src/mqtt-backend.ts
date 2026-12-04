@@ -3,25 +3,33 @@ import mqtt, { type MqttClient, type IClientOptions } from "mqtt";
 import { Store } from "./store.ts";
 import { identifier } from "./protocol.ts";
 import {
+  faceCommandTypes,
   messageDevice,
-  mqttObject,
+  mqttObjectVariants,
   mqttText,
+  parseFaceResult,
+  parseMqttEvent,
+  parsePresenceMessage,
   resultErrors,
   stamp,
   validStamp,
-  deviceTestEvent,
   eventAck,
+  type FaceCommandType,
+  type FacePresence,
 } from "./mqtt-protocol.ts";
 import type { MqttConfig } from "./mqtt-config.ts";
-import { type Ota, type OtaPresence, otaPresence, otaResult } from "./ota.ts";
+import { type Ota, type OtaPresence, otaResult } from "./ota.ts";
+import type { FaceService } from "./face.ts";
 interface Presence {
   boot: string;
   status: "online" | "offline";
   directAt?: number;
   ota?: OtaPresence;
+  face?: FacePresence;
 }
 export class MqttBackend {
   ota?: Ota;
+  face?: FaceService;
   private client?: MqttClient;
   private ready = false;
   private stopped = false;
@@ -97,7 +105,7 @@ export class MqttBackend {
         )
           throw new Error();
         if (kind === "events") {
-          const event = deviceTestEvent(bytes, device);
+          const event = parseMqttEvent(bytes, device);
           if (this.inbound >= 256) {
             this.event("MQTT_QUEUE_FULL");
             return;
@@ -106,16 +114,38 @@ export class MqttBackend {
           ++this.inbound;
           void this.enqueue(async () => {
             if (epoch !== this.epoch || this.stopped) return;
-            const accepted = await this.store.recordDeviceEvent(
-              event,
-              receivedAt,
-            );
-            if (!accepted) {
-              this.event("MQTT_EVENT_REJECTED");
-              return;
+            let ackAllowed = false;
+            let nextSyncCursor: number | null = null;
+            if (this.face) {
+              const res = await this.face.recordEvent(event, receivedAt);
+              if (res.outcome === "accepted" || res.outcome === "duplicate") {
+                ackAllowed = true;
+              } else if (res.outcome === "rejected") {
+                this.event("MQTT_EVENT_REJECTED");
+                return;
+              } else {
+                // conflict: không gửi event-acks.
+                return;
+              }
+              nextSyncCursor = res.restartSync ? 0 : res.nextSyncCursor ?? null;
+            } else {
+              if (event.type !== "device.test") {
+                this.event("MQTT_EVENT_REJECTED");
+                return;
+              }
+              const accepted = await this.store.recordDeviceEvent(
+                event,
+                receivedAt,
+              );
+              if (!accepted) {
+                this.event("MQTT_EVENT_REJECTED");
+                return;
+              }
+              ackAllowed = true;
             }
-            // recordDeviceEvent chỉ trả về sau COMMIT; không ACK khi SQL thất bại.
+            // Chỉ gửi event-acks sau khi transaction MariaDB đã COMMIT thành công.
             if (
+              !ackAllowed ||
               epoch !== this.epoch ||
               this.stopped ||
               !client.connected ||
@@ -140,58 +170,30 @@ export class MqttBackend {
                 if (error) this.event("MQTT_EVENT_ACK_FAILED");
               },
             );
+            if (this.face && event.type === "face.catalog" && nextSyncCursor !== null)
+              await this.face.continueSyncPage(
+                device,
+                event.payload.command_id,
+                nextSyncCursor,
+                this.state(device),
+              );
           })
             .catch(() => this.event("MQTT_STORAGE_ERROR"))
             .finally(() => --this.inbound);
           return;
         }
-        const keys =
-          kind === "presence"
-            ? ["v", "device_id", "boot_id", "status", "timestamp"]
-            : [
-                "v",
-                "device_id",
-                "boot_id",
-                "command_id",
-                "status",
-                "error_code",
-                "timestamp",
-              ];
-        const value = mqttObject(
-          bytes,
-          keys,
-          kind === "presence"
-            ? [...keys, "running_partition", "app_version", "ota_state"]
-            : [...keys, "type", "progress"],
-        );
-        if (kind === "results" && Object.hasOwn(value, "type")) {
-          const result = otaResult(bytes, device);
-          if (!this.ota || this.inbound >= 256) return;
-          ++this.inbound;
-          void this.enqueue(async () => {
-            if (epoch === this.epoch && (await this.active(device)))
-              await this.ota?.result(device, result);
-          })
-            .catch(() => this.event("MQTT_STORAGE_ERROR"))
-            .finally(() => --this.inbound);
-          return;
-        }
-        if (
-          value.v !== 1 ||
-          value.device_id !== device ||
-          !validStamp(value.timestamp)
-        )
-          throw new Error();
-        const boot = identifier(value.boot_id);
         if (kind === "presence") {
-          if (value.status !== "online" && value.status !== "offline")
-            throw new Error();
+          const parsed = parsePresenceMessage(bytes, device);
           // Xác nhận thời điểm nhận trực tiếp bằng đồng hồ đơn điệu, trước SQL await.
-          const ota = Object.hasOwn(value, "ota_state")
-            ? otaPresence(value)
-            : undefined;
-          this.presence(device, boot, value.status, packet.retain, ota);
-          if (value.status === "online" && !packet.retain) {
+          this.presence(
+            device,
+            parsed.boot_id,
+            parsed.status,
+            packet.retain,
+            parsed.ota,
+            parsed.face,
+          );
+          if (parsed.status === "online" && !packet.retain) {
             if (this.inbound >= 256) {
               this.event("MQTT_QUEUE_FULL");
               return;
@@ -205,14 +207,71 @@ export class MqttBackend {
                 AND paired=1 AND token_hash IS NOT NULL`,
                 [new Date(receivedAt), device],
               );
-              if (ota && this.ota && (await this.active(device)))
-                await this.ota.confirm(device, boot, ota);
+              if (parsed.ota && this.ota && (await this.active(device)))
+                await this.ota.confirm(device, parsed.boot_id, parsed.ota);
+              if (parsed.face && this.face)
+                await this.face.observePresence(
+                  device,
+                  parsed.face,
+                  receivedAt,
+                );
             })
               .catch(() => this.event("MQTT_STORAGE_ERROR"))
               .finally(() => --this.inbound);
           }
           return;
         }
+        const baseResultKeys = [
+          "v",
+          "device_id",
+          "boot_id",
+          "command_id",
+          "status",
+          "error_code",
+          "timestamp",
+        ];
+        const value = mqttObjectVariants(bytes, [
+          baseResultKeys,
+          [...baseResultKeys, "type", "progress"],
+          [...baseResultKeys, "type"],
+        ]);
+        if (Object.hasOwn(value, "type")) {
+          if (value.type === "ota.update") {
+            const result = otaResult(bytes, device);
+            if (!this.ota || this.inbound >= 256) return;
+            ++this.inbound;
+            void this.enqueue(async () => {
+              if (epoch === this.epoch && (await this.active(device)))
+                await this.ota?.result(device, result);
+            })
+              .catch(() => this.event("MQTT_STORAGE_ERROR"))
+              .finally(() => --this.inbound);
+            return;
+          }
+          if (
+            typeof value.type === "string" &&
+            faceCommandTypes.has(value.type as FaceCommandType)
+          ) {
+            const result = parseFaceResult(bytes, device);
+            if (!this.face || this.inbound >= 256) return;
+            ++this.inbound;
+            void this.enqueue(async () => {
+              if (epoch === this.epoch && (await this.active(device)))
+                await this.face?.handleResult(device, result);
+            })
+              .catch(() => this.event("MQTT_STORAGE_ERROR"))
+              .finally(() => --this.inbound);
+            return;
+          }
+          throw new Error();
+        }
+        if (
+          value.v !== 1 ||
+          value.device_id !== device ||
+          !validStamp(value.timestamp)
+        )
+          throw new Error();
+        const boot = identifier(value.boot_id);
         const command = identifier(value.command_id);
         if (
           (value.status !== "flushed" && value.status !== "failed") ||
@@ -286,6 +345,7 @@ export class MqttBackend {
     status: "online" | "offline",
     retained: boolean,
     ota?: OtaPresence,
+    face?: FacePresence,
   ) {
     const prior = this.presences.get(device);
     if (!prior && this.presences.size >= 1000) return;
@@ -294,13 +354,15 @@ export class MqttBackend {
         this.presences.set(device, { boot, status });
     } else if (!retained) {
       // Giới hạn bộ nhớ cả khi broker nhận nhiều mã thiết bị không thuộc registry.
+      // Nếu heartbeat trực tiếp mới thiếu face (ví dụ sau rollback về 0.2.2), capability Face bị xóa ngay.
       this.presences.set(device, {
         boot,
         status,
         directAt: this.monotonic(),
         ota,
+        face,
       });
-    } else if (!prior) this.presences.set(device, { boot, status, ota });
+    } else if (!prior) this.presences.set(device, { boot, status, ota, face });
   }
   state(device: string) {
     const p = this.presences.get(device);
@@ -315,6 +377,7 @@ export class MqttBackend {
       online,
       boot_id: p?.boot,
       ota: p?.ota,
+      face: p?.face,
       presence: online
         ? "online"
         : p?.status === "offline"
@@ -384,6 +447,7 @@ export class MqttBackend {
   }
   async revoke(device: string) {
     await this.ota?.reset(device);
+    await this.face?.revokeDevice(device);
     // Cùng transaction thu hồi claim: lệnh cũ không sống lại khi kit được ghép nối lại.
     await this.store.query(
       `UPDATE device_commands c JOIN mqtt_command_outbox o ON o.command_id=c.id
@@ -403,6 +467,7 @@ export class MqttBackend {
   async dispatch() {
     await this.expire();
     await this.ota?.expire();
+    await this.face?.expire();
     if (
       [...this.pendingAcks.values()].some(
         (deadline) => this.now() >= deadline,
@@ -421,6 +486,7 @@ export class MqttBackend {
     }
     if (!this.ready || !this.client?.connected) return;
     await this.dispatchOta();
+    await this.dispatchFace();
     const rows = await this.store.query(
       `SELECT c.id,c.device_id,o.target_boot_id,CAST(o.payload AS CHAR) AS payload
       FROM device_commands c JOIN mqtt_command_outbox o ON o.command_id=c.id
@@ -504,6 +570,46 @@ export class MqttBackend {
           this.pendingAcks.delete(row.id);
           if (error || epoch !== this.epoch || this.stopped) return;
           void this.enqueue(() => ota.sent(row.id)).catch(() =>
+            this.event("MQTT_STORAGE_ERROR"),
+          );
+        },
+      );
+    }
+  }
+  private async dispatchFace() {
+    const face = this.face;
+    if (!face) return;
+    for (const row of await face.pendingForDispatch()) {
+      // Kiểm tra lại ownership (device_owners & device_users) ngay trước khi gửi MQTT.
+      if (!(await face.checkDispatchOwnership(row))) {
+        await face.markOwnerRevoked(row.id);
+        continue;
+      }
+      const eligible = () => {
+        const live = this.state(row.device_id);
+        return (
+          live.online &&
+          live.boot_id === row.target_boot_id &&
+          live.face?.proto_v === 1 &&
+          this.now() <
+            Date.parse(String(row.command_expires_at).replace(" ", "T") + "Z")
+        );
+      };
+      if (!eligible() || !(await this.active(row.device_id)) || !eligible())
+        continue;
+      const payload = await face.prepareDispatchPayload(row);
+      const client = this.client;
+      if (!payload || !client || !eligible()) continue;
+      const epoch = this.epoch;
+      this.pendingAcks.set(row.id, this.now() + 10000);
+      client.publish(
+        `door/v1/devices/${row.device_id}/commands`,
+        payload,
+        { qos: 1, retain: false },
+        (error) => {
+          this.pendingAcks.delete(row.id);
+          if (error || epoch !== this.epoch || this.stopped) return;
+          void this.enqueue(() => face.markSent(row.id)).catch(() =>
             this.event("MQTT_STORAGE_ERROR"),
           );
         },

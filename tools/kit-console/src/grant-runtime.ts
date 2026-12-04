@@ -11,7 +11,7 @@ export async function grantRuntime(
     string,
     { insert?: string; update?: string; select?: string }
   > = {
-    users: { insert: "display_name,status", update: "display_name,status" },
+    users: { insert: "id,display_name,status", update: "display_name,status" },
     devices: {
       insert:
         "id,name,status,token_hash,paired,code_hash,expires,attempts,firmware,ip,last_seen_at",
@@ -49,6 +49,34 @@ export async function grantRuntime(
       update:
         "status,progress,error_code,dispatched_at,download_hash,download_expires_at,download_used_at",
     },
+    device_users: {
+      insert: "device_id,user_id,created_by_account_id,status",
+      update: "status",
+    },
+    device_face_state: {
+      insert:
+        "device_id,last_known_epoch,last_known_generation,last_health,last_count,rollback_detected_at,rollback_observed_epoch,rollback_observed_generation,rollback_cleared_at,rollback_cleared_by_account_id,updated_at",
+      update:
+        "last_known_epoch,last_known_generation,last_health,last_count,rollback_detected_at,rollback_observed_epoch,rollback_observed_generation,rollback_cleared_at,rollback_cleared_by_account_id,updated_at",
+    },
+    face_templates: {
+      insert:
+        "device_id,store_epoch,template_id,user_id,status,enrolled_at,deleted_at,updated_at",
+      update: "user_id,status,enrolled_at,deleted_at,updated_at",
+    },
+    face_commands: {
+      insert:
+        "id,device_id,account_id,user_id,template_id,command_type,target_boot_id,expected_epoch,expected_generation,capture_timeout_s,allow_recovery,cursor_value,status,issued_at,command_expires_at,result_expires_at",
+      update:
+        "status,error_code,result_template_id,result_removed,result_epoch,result_generation,dispatched_at,finished_at,updated_at",
+    },
+    face_events: {
+      insert:
+        "device_id,event_id,boot_id,event_type,user_id,template_id,score,margin,store_epoch,generation,seq,occurred_at,received_at",
+    },
+    event_dedup: {
+      insert: "device_id,event_id,event_type,payload_sha256,received_at",
+    },
     schema_migrations: {},
   };
   const versions = await client.query(
@@ -70,6 +98,18 @@ export async function grantRuntime(
     if (
       table.startsWith("ota_") &&
       !versions.some((v: { version: number }) => v.version === 5)
+    )
+      continue;
+    if (
+      [
+        "device_users",
+        "device_face_state",
+        "face_templates",
+        "face_commands",
+        "face_events",
+        "event_dedup",
+      ].includes(table) &&
+      !versions.some((v: { version: number }) => v.version === 6)
     )
       continue;
     const tableName = `${target}.${client.escapeId(table)}`;
