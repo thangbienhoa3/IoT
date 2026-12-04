@@ -817,12 +817,21 @@ function Dashboard({
                     </span>
                     {device.running_partition && (
                       <span className="mono-chip">
-                        {device.running_partition}
+                        Ô boot {device.running_partition}
                       </span>
                     )}
                     {device.ota_state && (
                       <span className="mono-chip">OTA: {device.ota_state}</span>
                     )}
+                    <span
+                      className={`badge ${
+                        device.face_supported ? "badge-info" : "badge-neutral"
+                      }`}
+                    >
+                      {device.face_supported
+                        ? "Face AI v1.1"
+                        : "Chưa bật Face AI"}
+                    </span>
                   </div>
 
                   {!device.paired ? (

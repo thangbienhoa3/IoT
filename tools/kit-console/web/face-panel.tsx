@@ -6,6 +6,50 @@ import type {
 } from "../src/mqtt-protocol.js";
 import { api, ApiError, errorText, showTime } from "./api.js";
 import { AlertCircleIcon, FaceIcon, RefreshIcon } from "./icons.js";
+import { InfoTip } from "./info-tip.js";
+
+const faceTips = {
+  health: {
+    label: "Sức khỏe kho (health)",
+    text: 'Tình trạng xác thực toàn vẹn dữ liệu sinh trắc học (HMAC-SHA256) trên bộ nhớ flash face_store của ESP32-S3. Chỉ khi "Hoạt động bình thường" kit mới cho phép nhận diện.',
+  },
+  capacity: {
+    label: "Số mẫu (count / capacity)",
+    text: "Số mẫu khuôn mặt đang lưu cục bộ trên kit (tối đa 32 mẫu, mỗi người tối đa 5 mẫu). Chỉ lưu vector đặc trưng trên bo, không gửi ảnh mặt lên máy chủ.",
+  },
+  epoch: {
+    label: "Epoch",
+    text: "Số chu kỳ của kho mẫu. Tự động tăng thêm 1 sau mỗi lần xóa trắng toàn bộ kho để đảm bảo mã mẫu mới không bị nhầm với mẫu đã xóa trước đó.",
+  },
+  generation: {
+    label: "Thế hệ (Generation)",
+    text: "Số phiên bản tăng dần sau mỗi lần thêm hoặc xóa mẫu trong cùng một Epoch. Dùng để chặn thao tác từ tab cũ bị lỗi thời (STALE_STATE) và phát hiện khôi phục dữ liệu cũ.",
+  },
+  camera: {
+    label: "Camera (OV3660)",
+    text: "Trạng thái cảm biến camera trên kit. Camera sẽ tự tạm tắt trong lúc cập nhật OTA để nhường RAM và tự bật lại nếu OTA hủy.",
+  },
+  outboxPending: {
+    label: "Hàng đợi bền (Outbox pending)",
+    text: "Số sự kiện nhận diện hoặc kết quả lệnh đang được lưu bền trên flash KFEO của kit chờ máy chủ ghi DB và gửi xác nhận (không mất khi mất mạng hay mất điện).",
+  },
+  outboxDropped: {
+    label: "Đã bỏ mục (Outbox dropped)",
+    text: "Số sự kiện nhận diện bị bỏ do hàng đợi đầy, quá hạn 24 giờ hoặc vượt giới hạn ghi offline trong ngày. Kết quả lệnh đăng ký/xóa có 4 ô riêng nên không bị đẩy mất.",
+  },
+  sync: {
+    label: "Đối soát kho (face.sync) & Chưa xác nhận",
+    text: 'Khi mất kết nối lúc kit đang ghi flash, lệnh chuyển sang "Chưa xác nhận" và khóa gửi lại mù. Bấm "Đối soát kho" để đọc lại danh sách metadata thực tế từ kit và mở khóa.',
+  },
+  rollback: {
+    label: "Cảnh báo lùi kho (STORE_ROLLBACK_DETECTED)",
+    text: "Hệ thống phát hiện Epoch hoặc Thế hệ mà kit báo về thấp hơn mốc máy chủ đã từng ghi nhận (nghi ngờ khôi phục ảnh flash cũ).",
+  },
+  recovery: {
+    label: "Xóa phục hồi (allow_recovery)",
+    text: "Chế độ chỉ dùng khi kho mẫu gặp lỗi hoặc cần chuyển đổi cưỡng bức từ định dạng cũ sang bản bảo mật mới.",
+  },
+} as const;
 
 type StoreStamp = { epoch: number; generation: number };
 type FaceFlags = { rollback_detected: boolean; sync_required: boolean };
@@ -182,18 +226,27 @@ function snapshotStamp(
 
 function FaceTable({
   title,
+  count,
   headers,
   empty,
+  embedded = false,
   children,
 }: {
   title: string;
+  count?: number;
   headers: string[];
   empty: string;
+  embedded?: boolean;
   children: ReactNode[];
 }) {
   return (
-    <section className="face-section">
-      <h3>{title}</h3>
+    <section className={embedded ? "face-table-block" : "face-subcard"}>
+      <div className="face-subcard-head">
+        <h3>{title}</h3>
+        {typeof count === "number" && (
+          <span className="count-pill">{count}</span>
+        )}
+      </div>
       {children.length > 0 ? (
         <div
           className="table-wrap"
@@ -472,59 +525,113 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
       )}
       {face && stamp && (
         <>
-          <div className="face-overview">
+          <div className="face-status-bar">
             <dl className="face-metrics">
-              <div>
-                <dt>Sức khỏe kho</dt>
-                <dd>{healthLabels[face.health]}</dd>
+              <div className="face-metric-card">
+                <dt className="metric-label-row">
+                  <span>Sức khỏe kho</span>
+                  <InfoTip {...faceTips.health} />
+                </dt>
+                <dd
+                  className={
+                    face.health === "healthy"
+                      ? "metric-value metric-ok"
+                      : "metric-value metric-danger"
+                  }
+                >
+                  {healthLabels[face.health]}
+                </dd>
               </div>
-              <div>
-                <dt>Số mẫu</dt>
-                <dd>
+              <div className="face-metric-card">
+                <dt className="metric-label-row">
+                  <span>Số mẫu</span>
+                  <InfoTip {...faceTips.capacity} />
+                </dt>
+                <dd className="metric-value tabular">
                   {face.count} / {face.capacity}
                 </dd>
               </div>
-              <div>
-                <dt>Epoch</dt>
-                <dd className="mono">{face.epoch}</dd>
+              <div className="face-metric-card">
+                <dt className="metric-label-row">
+                  <span>Epoch</span>
+                  <InfoTip {...faceTips.epoch} />
+                </dt>
+                <dd className="metric-value mono tabular">{face.epoch}</dd>
               </div>
-              <div>
-                <dt>Generation</dt>
-                <dd className="mono">{face.generation}</dd>
+              <div className="face-metric-card">
+                <dt className="metric-label-row">
+                  <span>Thế hệ</span>
+                  <InfoTip {...faceTips.generation} />
+                </dt>
+                <dd className="metric-value mono tabular">{face.generation}</dd>
               </div>
-              <div>
-                <dt>Camera</dt>
-                <dd>{face.camera_ok ? "Sẵn sàng" : "Chưa sẵn sàng"}</dd>
+              <div className="face-metric-card">
+                <dt className="metric-label-row">
+                  <span>Camera</span>
+                  <InfoTip {...faceTips.camera} />
+                </dt>
+                <dd
+                  className={
+                    face.camera_ok
+                      ? "metric-value metric-ok"
+                      : "metric-value metric-warn"
+                  }
+                >
+                  {face.camera_ok ? "Sẵn sàng" : "Chưa sẵn sàng"}
+                </dd>
               </div>
-              <div>
-                <dt>Sự kiện chờ ACK</dt>
-                <dd>{face.outbox_pending}</dd>
+              <div className="face-metric-card">
+                <dt className="metric-label-row">
+                  <span>Hàng đợi bền</span>
+                  <InfoTip {...faceTips.outboxPending} />
+                </dt>
+                <dd className="metric-value tabular">{face.outbox_pending}</dd>
               </div>
-              <div>
-                <dt>Sự kiện bị loại</dt>
-                <dd>{face.outbox_dropped}</dd>
+              <div className="face-metric-card">
+                <dt className="metric-label-row">
+                  <span>Đã bỏ mục</span>
+                  <InfoTip {...faceTips.outboxDropped} />
+                </dt>
+                <dd
+                  className={`metric-value tabular${
+                    face.outbox_dropped > 0 ? " metric-warn" : ""
+                  }`}
+                >
+                  {face.outbox_dropped}
+                </dd>
               </div>
             </dl>
-            <button
-              type="button"
-              className={`btn ${syncRequired ? "btn-primary" : "btn-secondary"}`}
-              disabled={!canSend || !!working || otaBlocked}
-              onClick={() =>
-                void post<FaceCommand>("face/sync", {}, setSubmitted)
-              }
-            >
-              <RefreshIcon />{" "}
-              {syncing ? "Đang đối soát kho" : "Đối soát kho (face.sync)"}
-            </button>
+            <div className="face-sync-box">
+              <div className="face-sync-label">
+                <span>Đồng bộ trạng thái kho</span>
+                <InfoTip {...faceTips.sync} />
+              </div>
+              <button
+                type="button"
+                className={`btn ${syncRequired ? "btn-primary" : "btn-secondary"}`}
+                disabled={!canSend || !!working || otaBlocked}
+                onClick={() =>
+                  void post<FaceCommand>("face/sync", {}, setSubmitted)
+                }
+              >
+                <RefreshIcon />{" "}
+                {syncing ? "Đang đối soát kho" : "Đối soát kho (face.sync)"}
+              </button>
+            </div>
           </div>
           {!sameStamp(stamp, face) && (
-            <p className="hint">Mốc đã ghi nhận trên máy chủ · Epoch {stamp.epoch} · Generation {stamp.generation}</p>
+            <p className="hint">
+              Mốc đã ghi nhận trên máy chủ · Epoch {stamp.epoch} · Thế hệ{" "}
+              {stamp.generation}
+            </p>
           )}
           {rollback && (
             <div className="alert alert-error face-alert">
               <div>
-                <strong>
-                  <AlertCircleIcon /> STORE_ROLLBACK_DETECTED
+                <strong className="alert-title-row">
+                  <AlertCircleIcon />
+                  <span>STORE_ROLLBACK_DETECTED</span>
+                  <InfoTip {...faceTips.rollback} />
                 </strong>
                 <p>
                   Phát hiện thế hệ kho lùi so với lịch sử máy chủ. Mọi thao tác
@@ -555,7 +662,10 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
           {syncRequired && (
             <div className="alert alert-warn face-alert">
               <div>
-                <strong>Chưa xác nhận</strong>
+                <strong className="alert-title-row">
+                  <span>Chưa xác nhận</span>
+                  <InfoTip {...faceTips.sync} />
+                </strong>
                 <p>
                   Chưa có kết quả cuối của một lệnh sửa kho. Hãy chạy Đối soát
                   kho (face.sync) để cập nhật danh mục và mở lại thao tác.
@@ -574,217 +684,358 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
 
       {data && (
         <>
-          <section className="face-section">
-            <form className="face-form" onSubmit={createUser}>
-              <label className="field">
-                <span className="field-label">
-                  Tên hiển thị của người dùng mới
-                </span>
-                <input
-                  required
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  aria-describedby="face-name-bytes"
-                />
-                <span
-                  className={`byte-meter-row${nameBytes > 64 ? " over" : ""}`}
-                  id="face-name-bytes"
+          <div className="face-ops-grid">
+            <section className="face-subcard">
+              <div className="face-subcard-head">
+                <h3>Danh bạ &amp; đăng ký khuôn mặt</h3>
+                <span className="count-pill">{data.users.length}</span>
+              </div>
+              <form className="face-form" onSubmit={createUser}>
+                <label className="field">
+                  <span className="field-label">
+                    Tên hiển thị của người dùng mới
+                  </span>
+                  <input
+                    required
+                    value={name}
+                    placeholder="Ví dụ: Nguyễn Văn A"
+                    onChange={(event) => setName(event.target.value)}
+                    aria-describedby="face-name-bytes"
+                  />
+                  <span
+                    className={`byte-meter-row${nameBytes > 64 ? " over" : ""}`}
+                    id="face-name-bytes"
+                  >
+                    {nameBytes} / 64 byte UTF-8
+                  </span>
+                </label>
+                <button
+                  type="submit"
+                  className="btn btn-secondary"
+                  disabled={!canSend || !validName}
                 >
-                  {nameBytes} / 64 byte UTF-8
-                </span>
-              </label>
-              <button
-                type="submit"
-                className="btn btn-secondary"
-                disabled={!canSend || !validName}
-              >
-                Thêm người dùng
-              </button>
-            </form>
+                  Thêm người dùng
+                </button>
+              </form>
 
-            <FaceTable
-              title="Danh bạ của kit"
-              headers={["Người dùng", "Số mẫu", "Thao tác"]}
-              empty="Danh bạ chưa có người dùng."
-            >
-              {data.users.map((user) => (
-                <tr key={user.user_id}>
-                  <td>
-                    {user.display_name}
-                    <div className="sub-text mono" title={user.user_id}>
-                      {shortId(user.user_id)}
-                    </div>
-                  </td>
-                  <td>{user.template_count}</td>
-                  <td>
-                    <div className="face-actions">
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        disabled={!canEnroll || user.status !== "active"}
-                        onClick={() => {
-                          setEnrollUser(user);
-                          setTimeoutValue("30");
-                        }}
-                      >
-                        Đăng ký khuôn mặt
-                      </button>
-                      {user.template_count > 0 && (
+              {enrollUser && (
+                <form
+                  className="face-confirm"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (canEnroll && validTimeout)
+                      mutate("enroll", {
+                        user_id: enrollUser.user_id,
+                        capture_timeout_s: seconds,
+                      });
+                  }}
+                >
+                  <h4>Đăng ký khuôn mặt cho {enrollUser.display_name}</h4>
+                  <label className="field face-timeout">
+                    <span className="field-label">
+                      Thời gian chờ chụp (giây)
+                    </span>
+                    <input
+                      type="number"
+                      min={10}
+                      max={60}
+                      step={1}
+                      required
+                      value={timeout}
+                      onChange={(event) => setTimeoutValue(event.target.value)}
+                    />
+                  </label>
+                  <div className="face-actions">
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={!canEnroll || !validTimeout}
+                    >
+                      Gửi lệnh đăng ký
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => setEnrollUser(undefined)}
+                    >
+                      Đóng
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {enrollProgress && (
+                <div
+                  className={`alert ${
+                    enrollProgress.status === "unconfirmed"
+                      ? "alert-warn"
+                      : enrollProgress.status === "failed"
+                        ? "alert-error"
+                        : "face-progress"
+                  }`}
+                  role="status"
+                >
+                  <div>
+                    <strong>{statusLabels[enrollProgress.status]}</strong>
+                    {enrollProgress.status === "capturing" && (
+                      <p>
+                        Hãy nhìn vào camera, căn khoảng cách theo LCD rồi nhấn
+                        ngắn nút BOOT và giữ yên 3 giây.
+                      </p>
+                    )}
+                    {enrollProgress.error_code && (
+                      <p>
+                        {errorLabels.get(enrollProgress.error_code) ??
+                          "Kit trả về lỗi."}{" "}
+                        <code>{enrollProgress.error_code}</code>
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <FaceTable
+                title="Danh bạ của kit"
+                headers={["Người dùng", "Số mẫu", "Thao tác"]}
+                empty="Danh bạ chưa có người dùng."
+                embedded
+              >
+                {data.users.map((user) => (
+                  <tr key={user.user_id}>
+                    <td>
+                      {user.display_name}
+                      <div className="sub-text mono" title={user.user_id}>
+                        {shortId(user.user_id)}
+                      </div>
+                    </td>
+                    <td className="tabular">{user.template_count}</td>
+                    <td>
+                      <div className="face-actions">
                         <button
                           type="button"
-                          className="btn btn-danger-ghost btn-sm"
-                          disabled={!normalStore}
+                          className="btn btn-secondary btn-sm"
+                          disabled={!canEnroll || user.status !== "active"}
                           onClick={() => {
-                            if (
-                              window.confirm(
-                                `Xóa toàn bộ mẫu của ${user.display_name} trên kit này?`,
-                              )
-                            )
-                              mutate(
-                                `users/${encodeURIComponent(user.user_id)}/delete`,
-                                {},
-                              );
+                            setEnrollUser(user);
+                            setTimeoutValue("30");
                           }}
                         >
-                          Xóa toàn bộ mẫu
+                          Đăng ký khuôn mặt
                         </button>
-                      )}
+                        {user.template_count > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-danger-ghost btn-sm"
+                            disabled={!normalStore}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Xóa toàn bộ mẫu của ${user.display_name} trên kit này?`,
+                                )
+                              )
+                                mutate(
+                                  `users/${encodeURIComponent(user.user_id)}/delete`,
+                                  {},
+                                );
+                            }}
+                          >
+                            Xóa toàn bộ mẫu
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </FaceTable>
+            </section>
+
+            <FaceTable
+              title="Mẫu khuôn mặt đang lưu"
+              count={data.status.templates.length}
+              headers={[
+                "Mẫu",
+                "Người dùng",
+                "Epoch",
+                "Đăng ký lúc",
+                "Thao tác",
+              ]}
+              empty="Chưa có mẫu khuôn mặt trong danh mục."
+            >
+              {data.status.templates.map((template) => (
+                <tr key={`${template.store_epoch}-${template.template_id}`}>
+                  <td className="mono tabular">#{template.template_id}</td>
+                  <td>
+                    {template.display_name ?? "Người dùng ngoài danh bạ"}
+                    <div className="sub-text mono" title={template.user_id}>
+                      {shortId(template.user_id)}
                     </div>
+                  </td>
+                  <td className="mono tabular">{template.store_epoch}</td>
+                  <td className="tabular">
+                    {template.enrolled_at
+                      ? showTime(template.enrolled_at)
+                      : "—"}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn btn-danger-ghost btn-sm"
+                      disabled={
+                        !normalStore || template.store_epoch !== stamp?.epoch
+                      }
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            `Xóa mẫu #${template.template_id} khỏi kit này?`,
+                          )
+                        )
+                          mutate(
+                            `templates/${template.template_id}/delete`,
+                            {},
+                          );
+                      }}
+                    >
+                      Xóa mẫu
+                    </button>
                   </td>
                 </tr>
               ))}
             </FaceTable>
-            {enrollUser && (
-              <form
-                className="face-confirm"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (canEnroll && validTimeout)
-                    mutate("enroll", {
-                      user_id: enrollUser.user_id,
-                      capture_timeout_s: seconds,
-                    });
-                }}
-              >
-                <h4>Đăng ký khuôn mặt cho {enrollUser.display_name}</h4>
-                <label className="field face-timeout">
-                  <span className="field-label">Thời gian chờ chụp (giây)</span>
-                  <input
-                    type="number"
-                    min={10}
-                    max={60}
-                    step={1}
-                    required
-                    value={timeout}
-                    onChange={(event) => setTimeoutValue(event.target.value)}
-                  />
-                </label>
-                <div className="face-actions">
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    disabled={!canEnroll || !validTimeout}
-                  >
-                    Gửi lệnh đăng ký
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => setEnrollUser(undefined)}
-                  >
-                    Đóng
-                  </button>
-                </div>
-              </form>
-            )}
-            {enrollProgress && (
-              <div
-                className={`alert ${
-                  enrollProgress.status === "unconfirmed"
-                    ? "alert-warn"
-                    : enrollProgress.status === "failed"
-                      ? "alert-error"
-                      : "face-progress"
-                }`}
-                role="status"
-              >
-                <div>
-                  <strong>{statusLabels[enrollProgress.status]}</strong>
-                  {enrollProgress.status === "capturing" && (
-                    <p>
-                      Hãy nhìn vào camera, căn khoảng cách theo LCD rồi nhấn
-                      ngắn nút BOOT và giữ yên 3 giây.
-                    </p>
-                  )}
-                  {enrollProgress.error_code && (
-                    <p>
-                      {errorLabels.get(enrollProgress.error_code) ??
-                        "Kit trả về lỗi."}{" "}
-                      <code>{enrollProgress.error_code}</code>
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
-          </section>
+          </div>
 
-          <FaceTable
-            title="Mẫu khuôn mặt đang lưu"
-            headers={["Mẫu", "Người dùng", "Epoch", "Đăng ký lúc", "Thao tác"]}
-            empty="Chưa có mẫu khuôn mặt trong danh mục."
-          >
-            {data.status.templates.map((template) => (
-              <tr key={`${template.store_epoch}-${template.template_id}`}>
-                <td className="mono">#{template.template_id}</td>
-                <td>
-                  {template.display_name ?? "Người dùng ngoài danh bạ"}
-                  <div className="sub-text mono" title={template.user_id}>
-                    {shortId(template.user_id)}
-                  </div>
-                </td>
-                <td className="mono">{template.store_epoch}</td>
-                <td>
-                  {template.enrolled_at ? showTime(template.enrolled_at) : "—"}
-                </td>
-                <td>
-                  <button
-                    type="button"
-                    className="btn btn-danger-ghost btn-sm"
-                    disabled={
-                      !normalStore || template.store_epoch !== stamp?.epoch
-                    }
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          `Xóa mẫu #${template.template_id} khỏi kit này?`,
-                        )
-                      )
-                        mutate(`templates/${template.template_id}/delete`, {});
-                    }}
-                  >
-                    Xóa mẫu
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </FaceTable>
+          <div className="face-logs-grid">
+            <FaceTable
+              title="Nhật ký nhận diện"
+              count={data.events.length}
+              headers={[
+                "Sự kiện",
+                "Kết quả",
+                "Xảy ra trên kit",
+                "Máy chủ nhận",
+              ]}
+              empty="Chưa có sự kiện nhận diện."
+            >
+              {data.events.map((event) => (
+                <tr key={event.event_id}>
+                  <td>
+                    <span
+                      className={`badge badge-${eventLabels[event.event_type].tone}`}
+                    >
+                      {eventLabels[event.event_type].label}
+                    </span>
+                  </td>
+                  <td>
+                    {event.user_id && (
+                      <span title={event.user_id}>
+                        {event.display_name ?? shortId(event.user_id)}{" "}
+                      </span>
+                    )}
+                    {event.template_id !== null && (
+                      <span className="mono tabular">
+                        Mẫu #{event.template_id}
+                      </span>
+                    )}
+                    <div className="sub-text tabular">
+                      {event.score !== null && (
+                        <span>Điểm {event.score.toFixed(3)} </span>
+                      )}
+                      {event.margin !== null && (
+                        <span>· Chênh lệch {event.margin.toFixed(3)}</span>
+                      )}
+                    </div>
+                    {!event.user_id &&
+                      event.score === null &&
+                      event.margin === null &&
+                      "—"}
+                  </td>
+                  <td className="tabular">
+                    {event.occurred_at
+                      ? showTime(event.occurred_at)
+                      : "Chưa đồng bộ giờ SNTP"}
+                  </td>
+                  <td className="tabular">{showTime(event.received_at)}</td>
+                </tr>
+              ))}
+            </FaceTable>
+
+            <FaceTable
+              title="Lịch sử lệnh Face gần đây"
+              count={commands.length}
+              headers={[
+                "Lệnh",
+                "Trạng thái",
+                "Kết quả / lỗi",
+                "Tạo lúc",
+                "Kết thúc lúc",
+              ]}
+              empty="Chưa có lệnh Face."
+            >
+              {commands.map((command) => (
+                <tr key={command.id}>
+                  <td>{commandLabels[command.command_type]}</td>
+                  <td>
+                    <span
+                      className={`badge badge-${command.status === "unconfirmed" ? "warn" : command.status === "capturing" ? "info" : command.status}`}
+                    >
+                      {statusLabels[command.status]}
+                    </span>
+                  </td>
+                  <td>
+                    {command.result_template_id !== null && (
+                      <div className="tabular">
+                        Mẫu #{command.result_template_id}
+                      </div>
+                    )}
+                    {command.result_removed !== null && (
+                      <div className="tabular">
+                        Đã xóa {command.result_removed} mẫu
+                      </div>
+                    )}
+                    {command.error_code && (
+                      <div>
+                        {errorLabels.get(command.error_code) ??
+                          "Kit trả về lỗi."}{" "}
+                        <code>{command.error_code}</code>
+                      </div>
+                    )}
+                    {command.result_template_id === null &&
+                      command.result_removed === null &&
+                      !command.error_code &&
+                      "—"}
+                  </td>
+                  <td className="tabular">{showTime(command.issued_at)}</td>
+                  <td className="tabular">
+                    {command.finished_at ? showTime(command.finished_at) : "—"}
+                  </td>
+                </tr>
+              ))}
+            </FaceTable>
+          </div>
 
           <section className="face-danger" aria-labelledby="face-wipe-heading">
-            <h3 id="face-wipe-heading">Xóa trắng kho</h3>
-            <p>
-              Xóa tất cả mẫu khuôn mặt trên kit. Thao tác này không thể hoàn
-              tác.
-            </p>
-            {!wipe ? (
-              <button
-                type="button"
-                className="btn btn-danger-ghost"
-                disabled={!canWipe}
-                onClick={startWipe}
-              >
-                Mở xác nhận xóa trắng
-              </button>
-            ) : (
+            <div className="face-danger-head">
+              <div>
+                <h3 id="face-wipe-heading" className="alert-title-row">
+                  <span>Khu vực nguy hiểm · Xóa trắng kho</span>
+                  <InfoTip {...faceTips.recovery} />
+                </h3>
+                <p>
+                  Xóa tất cả mẫu khuôn mặt trên kit. Thao tác này không thể hoàn
+                  tác.
+                </p>
+              </div>
+              {!wipe && (
+                <button
+                  type="button"
+                  className="btn btn-danger-ghost"
+                  disabled={!canWipe}
+                  onClick={startWipe}
+                >
+                  Mở xác nhận xóa trắng
+                </button>
+              )}
+            </div>
+            {wipe && (
               <form
                 className="face-confirm"
                 onSubmit={(event) => {
@@ -800,9 +1051,9 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
                     );
                 }}
               >
-                <p>
-                  <strong>{wipe.count} mẫu</strong> · Epoch {wipe.epoch} ·
-                  Generation {wipe.generation}
+                <p className="tabular">
+                  <strong>{wipe.count} mẫu</strong> · Epoch {wipe.epoch} · Thế
+                  hệ {wipe.generation}
                 </p>
                 {!wipeMatches && (
                   <p role="alert">
@@ -821,14 +1072,17 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
                   />
                 </label>
                 {recoveryAvailable && (
-                  <label className="face-checkbox">
-                    <input
-                      type="checkbox"
-                      checked={recovery}
-                      onChange={(event) => setRecovery(event.target.checked)}
-                    />
-                    Xóa phục hồi kho lỗi / chuyển đổi từ B4
-                  </label>
+                  <div className="face-checkbox-row">
+                    <label className="face-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={recovery}
+                        onChange={(event) => setRecovery(event.target.checked)}
+                      />
+                      <span>Xóa phục hồi kho lỗi / chuyển đổi từ B4</span>
+                    </label>
+                    <InfoTip {...faceTips.recovery} />
+                  </div>
                 )}
                 <div className="face-actions">
                   <button
@@ -849,99 +1103,6 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
               </form>
             )}
           </section>
-
-          <FaceTable
-            title="Nhật ký nhận diện"
-            headers={["Sự kiện", "Kết quả", "Xảy ra trên kit", "Máy chủ nhận"]}
-            empty="Chưa có sự kiện nhận diện."
-          >
-            {data.events.map((event) => (
-              <tr key={event.event_id}>
-                <td>
-                  <span
-                    className={`badge badge-${eventLabels[event.event_type].tone}`}
-                  >
-                    {eventLabels[event.event_type].label}
-                  </span>
-                </td>
-                <td>
-                  {event.user_id && (
-                    <span title={event.user_id}>
-                      {event.display_name ?? shortId(event.user_id)}{" "}
-                    </span>
-                  )}
-                  {event.template_id !== null && (
-                    <span className="mono">Mẫu #{event.template_id}</span>
-                  )}
-                  <div className="sub-text">
-                    {event.score !== null && (
-                      <span>Điểm {event.score.toFixed(3)} </span>
-                    )}
-                    {event.margin !== null && (
-                      <span>· Chênh lệch {event.margin.toFixed(3)}</span>
-                    )}
-                  </div>
-                  {!event.user_id &&
-                    event.score === null &&
-                    event.margin === null &&
-                    "—"}
-                </td>
-                <td>
-                  {event.occurred_at
-                    ? showTime(event.occurred_at)
-                    : "Chưa đồng bộ giờ SNTP"}
-                </td>
-                <td>{showTime(event.received_at)}</td>
-              </tr>
-            ))}
-          </FaceTable>
-
-          <FaceTable
-            title="Lịch sử lệnh Face gần đây"
-            headers={[
-              "Lệnh",
-              "Trạng thái",
-              "Kết quả / lỗi",
-              "Tạo lúc",
-              "Kết thúc lúc",
-            ]}
-            empty="Chưa có lệnh Face."
-          >
-            {commands.map((command) => (
-              <tr key={command.id}>
-                <td>{commandLabels[command.command_type]}</td>
-                <td>
-                  <span
-                    className={`badge badge-${command.status === "unconfirmed" ? "warn" : command.status === "capturing" ? "info" : command.status}`}
-                  >
-                    {statusLabels[command.status]}
-                  </span>
-                </td>
-                <td>
-                  {command.result_template_id !== null && (
-                    <div>Mẫu #{command.result_template_id}</div>
-                  )}
-                  {command.result_removed !== null && (
-                    <div>Đã xóa {command.result_removed} mẫu</div>
-                  )}
-                  {command.error_code && (
-                    <div>
-                      {errorLabels.get(command.error_code) ?? "Kit trả về lỗi."}{" "}
-                      <code>{command.error_code}</code>
-                    </div>
-                  )}
-                  {command.result_template_id === null &&
-                    command.result_removed === null &&
-                    !command.error_code &&
-                    "—"}
-                </td>
-                <td>{showTime(command.issued_at)}</td>
-                <td>
-                  {command.finished_at ? showTime(command.finished_at) : "—"}
-                </td>
-              </tr>
-            ))}
-          </FaceTable>
         </>
       )}
     </>
