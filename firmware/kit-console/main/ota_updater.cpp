@@ -25,8 +25,8 @@ namespace ota_updater {
 namespace {
 constexpr char tag[] = "kit_ota";
 #if defined(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) && !defined(CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK)
-static const char ota_image_descriptor[] __attribute__((section(".rodata_custom_desc"), used, aligned(1))) =
-    "KITOTA-MQTT-RB1";
+static const char ota_image_descriptor[]
+    __attribute__((section(".rodata_custom_desc"), used, aligned(1))) = "KITOTA-MQTT-RB1";
 static_assert(sizeof(ota_image_descriptor) == sizeof(kit::ota::ota_descriptor));
 #endif
 constexpr size_t stack_bytes = 12288;
@@ -43,45 +43,56 @@ uint64_t test_deadline = 0;
 uint64_t next_health_call = 0;
 const esp_partition_t *running = nullptr;
 QueueHandle_t reports = nullptr;
-uint64_t now() { return esp_timer_get_time()/1000; }
+uint64_t now() { return esp_timer_get_time() / 1000; }
 
 bool expected_slot(const esp_partition_t *p) {
     return p && p->type == ESP_PARTITION_TYPE_APP && p->size == kit::ota::max_image_size &&
-        ((p->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_0 && p->address == 0x20000) ||
-         (p->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_1 && p->address == 0x410000));
+           ((p->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_0 && p->address == 0x20000) ||
+            (p->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_1 && p->address == 0x410000));
 }
 bool expected_metadata() {
-    const auto *meta = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, nullptr);
+    const auto *meta =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, nullptr);
     return meta && meta->address == 0xd000 && meta->size == 0x2000;
 }
 bool running_selected() {
     const auto *selected = esp_ota_get_boot_partition();
-    return expected_slot(selected) && expected_slot(running) && selected->address == running->address;
+    return expected_slot(selected) && expected_slot(running) &&
+           selected->address == running->address;
 }
 bool enabled() {
-#if defined(CONFIG_KIT_OTA_ALLOW_ACTIVATION) && defined(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) && !defined(CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK)
+#if defined(CONFIG_KIT_OTA_ALLOW_ACTIVATION) && defined(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) &&  \
+    !defined(CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK)
     return valid && expected_slot(running) && expected_metadata() && running_selected();
 #else
     return false;
 #endif
 }
-void report(const kit::mqtt::OtaCommand &cmd, const char *status, unsigned progress, const char *error = nullptr) {
+void report(const kit::mqtt::OtaCommand &cmd, const char *status, unsigned progress,
+            const char *error = nullptr) {
     Report item{};
     std::snprintf(item.id, sizeof(item.id), "%s", cmd.id.c_str());
     item.status = status;
     item.progress = progress;
     item.error = error;
     // Một lượt có tối đa 14 mục; khi offline vẫn giữ trạng thái cuối.
-    if (xQueueSend(reports, &item, 0) != pdTRUE) ESP_LOGW(tag, "Hàng đợi tiến độ OTA đầy");
+    if (xQueueSend(reports, &item, 0) != pdTRUE)
+        ESP_LOGW(tag, "Hàng đợi tiến độ OTA đầy");
 }
 struct Http {
     esp_http_client_handle_t handle = nullptr;
-    ~Http() { if (handle) esp_http_client_cleanup(handle); }
+    ~Http() {
+        if (handle)
+            esp_http_client_cleanup(handle);
+    }
 };
 struct Writer {
     esp_ota_handle_t handle = 0;
     bool active = false;
-    ~Writer() { if (active) esp_ota_abort(handle); }
+    ~Writer() {
+        if (active)
+            esp_ota_abort(handle);
+    }
 };
 struct Sha {
     mbedtls_sha256_context context;
@@ -90,12 +101,15 @@ struct Sha {
 };
 
 const char *stage(const kit::mqtt::OtaCommand &cmd, unsigned &progress) {
-    if (std::time(nullptr) >= cmd.expires) return "OTA_EXPIRED";
+    if (std::time(nullptr) >= cmd.expires)
+        return "OTA_EXPIRED";
     const auto target = esp_ota_get_next_update_partition(nullptr);
     if (!expected_slot(running) || !expected_slot(target) || target->address == running->address ||
-        !expected_metadata()) return "OTA_FLASH_ERROR";
+        !expected_metadata())
+        return "OTA_FLASH_ERROR";
     auto buffer = std::unique_ptr<char[]>(new (std::nothrow) char[read_chunk]);
-    if (!buffer) return "OTA_LOW_MEMORY";
+    if (!buffer)
+        return "OTA_LOW_MEMORY";
     esp_http_client_config_t config{};
     config.url = cmd.url.c_str();
     config.transport_type = HTTP_TRANSPORT_OVER_SSL;
@@ -104,30 +118,38 @@ const char *stage(const kit::mqtt::OtaCommand &cmd, unsigned &progress) {
     config.timeout_ms = 8000;
     config.buffer_size = read_chunk;
     Http http{esp_http_client_init(&config)};
-    if (!http.handle || esp_http_client_open(http.handle, 0) != ESP_OK) return "OTA_HTTP_ERROR";
+    if (!http.handle || esp_http_client_open(http.handle, 0) != ESP_OK)
+        return "OTA_HTTP_ERROR";
     const auto length = esp_http_client_fetch_headers(http.handle);
-    if (esp_http_client_get_status_code(http.handle) != 200) return "OTA_HTTP_ERROR";
-    if (length != static_cast<int64_t>(cmd.size) || esp_http_client_is_chunked_response(http.handle))
+    if (esp_http_client_get_status_code(http.handle) != 200)
+        return "OTA_HTTP_ERROR";
+    if (length != static_cast<int64_t>(cmd.size) ||
+        esp_http_client_is_chunked_response(http.handle))
         return "OTA_SIZE_INVALID";
     report(cmd, "downloading", 0);
 
     kit::ota::ImageCheck image(cmd.size);
     Writer writer;
     Sha sha;
-    if (mbedtls_sha256_starts(&sha.context, 0) != 0) return "OTA_FLASH_ERROR";
+    if (mbedtls_sha256_starts(&sha.context, 0) != 0)
+        return "OTA_FLASH_ERROR";
     uint8_t prefix[kit::ota::ota_prefix_size]{};
     size_t consumed = 0;
     const auto deadline = now() + download_ms;
     while (consumed < cmd.size) {
-        if (cancelled.load() || now() >= deadline) return "OTA_HTTP_ERROR";
+        if (cancelled.load() || now() >= deadline)
+            return "OTA_HTTP_ERROR";
         const int got = esp_http_client_read(http.handle, buffer.get(), read_chunk);
-        if (got <= 0) return got < 0 ? "OTA_HTTP_ERROR" : "OTA_SIZE_INVALID";
+        if (got <= 0)
+            return got < 0 ? "OTA_HTTP_ERROR" : "OTA_SIZE_INVALID";
         const auto size = static_cast<size_t>(got);
         const auto *bytes = reinterpret_cast<const uint8_t *>(buffer.get());
         const auto check = image.feed(bytes, size);
         if (check != kit::ota::ImageError::ok)
-            return check == kit::ota::ImageError::chip_invalid ? "OTA_CHIP_INVALID" : "OTA_SIZE_INVALID";
-        if (mbedtls_sha256_update(&sha.context, bytes, size) != 0) return "OTA_FLASH_ERROR";
+            return check == kit::ota::ImageError::chip_invalid ? "OTA_CHIP_INVALID"
+                                                               : "OTA_SIZE_INVALID";
+        if (mbedtls_sha256_update(&sha.context, bytes, size) != 0)
+            return "OTA_FLASH_ERROR";
 
         size_t held = 0;
         if (!writer.active) {
@@ -140,13 +162,17 @@ const char *stage(const kit::mqtt::OtaCommand &cmd, unsigned &progress) {
                 if (std::memcmp(prefix + 48, cmd.version.c_str(), cmd.version.size() + 1) != 0)
                     return "OTA_VERSION_INVALID";
                 if (std::memcmp(prefix + kit::ota::ota_descriptor_offset, kit::ota::ota_descriptor,
-                                sizeof(kit::ota::ota_descriptor)) != 0) return "OTA_IMAGE_INCOMPATIBLE";
-                if (esp_ota_begin(target, cmd.size, &writer.handle) != ESP_OK) return "OTA_FLASH_ERROR";
+                                sizeof(kit::ota::ota_descriptor)) != 0)
+                    return "OTA_IMAGE_INCOMPATIBLE";
+                if (esp_ota_begin(target, cmd.size, &writer.handle) != ESP_OK)
+                    return "OTA_FLASH_ERROR";
                 writer.active = true;
-                if (esp_ota_write(writer.handle, prefix, sizeof(prefix)) != ESP_OK) return "OTA_FLASH_ERROR";
+                if (esp_ota_write(writer.handle, prefix, sizeof(prefix)) != ESP_OK)
+                    return "OTA_FLASH_ERROR";
             }
         }
-        if (writer.active && size > held && esp_ota_write(writer.handle, bytes + held, size - held) != ESP_OK)
+        if (writer.active && size > held &&
+            esp_ota_write(writer.handle, bytes + held, size - held) != ESP_OK)
             return "OTA_FLASH_ERROR";
         consumed += size;
         const auto percent = static_cast<unsigned>((100 * consumed / cmd.size) / 10) * 10;
@@ -155,18 +181,23 @@ const char *stage(const kit::mqtt::OtaCommand &cmd, unsigned &progress) {
             report(cmd, "downloading", progress);
         }
     }
-    if (!writer.active || !esp_http_client_is_complete_data_received(http.handle)) return "OTA_SIZE_INVALID";
+    if (!writer.active || !esp_http_client_is_complete_data_received(http.handle))
+        return "OTA_SIZE_INVALID";
     kit::ota::Digest actual{};
-    if (mbedtls_sha256_finish(&sha.context, actual.data()) != 0) return "OTA_FLASH_ERROR";
-    if (image.finish(actual, cmd.sha256) != kit::ota::ImageError::ok) return "OTA_SHA256_MISMATCH";
+    if (mbedtls_sha256_finish(&sha.context, actual.data()) != 0)
+        return "OTA_FLASH_ERROR";
+    if (image.finish(actual, cmd.sha256) != kit::ota::ImageError::ok)
+        return "OTA_SHA256_MISMATCH";
     const auto finalized = esp_ota_end(writer.handle);
-    writer.active = false;  // esp_ota_end consumes the handle even on failure.
-    if (finalized != ESP_OK) return "OTA_FLASH_ERROR";
+    writer.active = false; // esp_ota_end consumes the handle even on failure.
+    if (finalized != ESP_OK)
+        return "OTA_FLASH_ERROR";
     progress = 100;
     report(cmd, "verified", 100);
     if (cancelled.load() || !expected_metadata() || !running_selected())
         return "OTA_FLASH_ERROR";
-    if (esp_ota_set_boot_partition(target) != ESP_OK) return "OTA_FLASH_ERROR";
+    if (esp_ota_set_boot_partition(target) != ESP_OK)
+        return "OTA_FLASH_ERROR";
     report(cmd, "rebooting", 100);
     restart_at = now() + reboot_wait_ms;
     restart_ready.store(true);
@@ -175,7 +206,8 @@ const char *stage(const kit::mqtt::OtaCommand &cmd, unsigned &progress) {
 
 void worker(void *argument) {
     {
-        std::unique_ptr<kit::mqtt::OtaCommand> command(static_cast<kit::mqtt::OtaCommand *>(argument));
+        std::unique_ptr<kit::mqtt::OtaCommand> command(
+            static_cast<kit::mqtt::OtaCommand *>(argument));
         unsigned progress = 0;
         report(*command, "accepted", 0);
         if (const char *error = stage(*command, progress)) {
@@ -197,32 +229,46 @@ void init() {
     reports = xQueueCreateStatic(16, sizeof(Report), storage, &control);
     running = esp_ota_get_running_partition();
     esp_ota_img_states_t image_state = ESP_OTA_IMG_UNDEFINED;
-    const auto result = expected_slot(running) ? esp_ota_get_state_partition(running, &image_state) : ESP_ERR_NOT_FOUND;
-    const char *label = image_state == ESP_OTA_IMG_PENDING_VERIFY ? "PENDING_VERIFY" :
-        image_state == ESP_OTA_IMG_VALID ? "VALID" : image_state == ESP_OTA_IMG_NEW ? "NEW" : "OTHER";
-    ESP_LOGI(tag, "running_partition=%s app_version=%s esp_ota_get_state_partition=%s state=%s (%d)",
+    const auto result = expected_slot(running) ? esp_ota_get_state_partition(running, &image_state)
+                                               : ESP_ERR_NOT_FOUND;
+    const char *label = image_state == ESP_OTA_IMG_PENDING_VERIFY ? "PENDING_VERIFY"
+                        : image_state == ESP_OTA_IMG_VALID        ? "VALID"
+                        : image_state == ESP_OTA_IMG_NEW          ? "NEW"
+                                                                  : "OTHER";
+    ESP_LOGI(tag,
+             "running_partition=%s app_version=%s esp_ota_get_state_partition=%s state=%s (%d)",
              partition(), version(), esp_err_to_name(result), label, static_cast<int>(image_state));
 #if defined(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) && !defined(CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK)
-    pending_verify = result == ESP_OK && image_state == ESP_OTA_IMG_PENDING_VERIFY && expected_metadata();
+    pending_verify =
+        result == ESP_OK && image_state == ESP_OTA_IMG_PENDING_VERIFY && expected_metadata();
     valid = result == ESP_OK && image_state == ESP_OTA_IMG_VALID;
-    if (pending_verify) test_deadline = now() + health_ms;
+    if (pending_verify)
+        test_deadline = now() + health_ms;
 #endif
 }
 const char *partition() { return expected_slot(running) ? running->label : ""; }
 const char *version() { return esp_app_get_description()->version; }
 const char *state() {
-    if (pending_verify) return "pending_verify";
-    if (working.load()) return "busy";
+    if (pending_verify)
+        return "pending_verify";
+    if (working.load())
+        return "busy";
     return enabled() ? "ready" : valid ? "valid" : "disabled";
 }
+bool pending_verification() { return pending_verify; }
 bool busy() { return working.load(); }
-void cancel() { if (busy()) cancelled.store(true); }
+void cancel() {
+    if (busy())
+        cancelled.store(true);
+}
 
-void boot_health(bool lcd_ready, bool wifi_has_ip, bool mqtt_online, uint64_t now_ms) {
+void boot_health(bool lcd_ready, bool wifi_has_ip, bool mqtt_online, bool face_fw_ready,
+                 uint64_t now_ms) {
 #if defined(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) && !defined(CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK)
-    if (!pending_verify || now_ms < next_health_call || !expected_metadata()) return;
+    if (!pending_verify || now_ms < next_health_call || !expected_metadata())
+        return;
     const auto action = kit::ota::boot_action(pending_verify, lcd_ready, wifi_has_ip,
-                                              mqtt_online, now_ms, test_deadline);
+                                              mqtt_online && face_fw_ready, now_ms, test_deadline);
     if (action == kit::ota::BootAction::rollback) {
         next_health_call = now_ms + 5000;
         ESP_LOGE(tag, "Tự kiểm OTA quá hạn, yêu cầu quay lại app trước");
@@ -240,27 +286,50 @@ void boot_health(bool lcd_ready, bool wifi_has_ip, bool mqtt_online, uint64_t no
         }
     }
 #else
-    (void)lcd_ready; (void)wifi_has_ip; (void)mqtt_online; (void)now_ms;
+    (void)lcd_ready;
+    (void)wifi_has_ip;
+    (void)mqtt_online;
+    (void)face_fw_ready;
+    (void)now_ms;
 #endif
 }
+const char *preflight(const kit::mqtt::OtaCommand &command) {
+    if (busy() || pending_verify)
+        return "OTA_BUSY";
+    if (!enabled() || !reports)
+        return "OTA_DISABLED";
+    if (command.version == version())
+        return "OTA_VERSION_INVALID";
+    return nullptr;
+}
+
 const char *start(kit::mqtt::OtaCommand command) {
-    if (busy() || pending_verify) return "OTA_BUSY";
-    if (!enabled() || !reports) return "OTA_DISABLED";
-    if (command.version == version()) return "OTA_VERSION_INVALID";
+    if (const auto error = preflight(command))
+        return error;
     if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < internal_heap_floor ||
-        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < stack_bytes + 2048)
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) <
+            stack_bytes + 2048)
         return "OTA_LOW_MEMORY";
     auto *job = new (std::nothrow) kit::mqtt::OtaCommand(std::move(command));
-    if (!job) return "OTA_LOW_MEMORY";
+    if (!job)
+        return "OTA_LOW_MEMORY";
     cancelled.store(false);
     working.store(true);
-    if (xTaskCreate(worker, "kit_ota", stack_bytes, job, 4, nullptr) == pdPASS) return nullptr;
+#ifdef CONFIG_KIT_FACE_AI
+    const auto created =
+        xTaskCreatePinnedToCore(worker, "kit_ota", stack_bytes, job, 4, nullptr, 0);
+#else
+    const auto created = xTaskCreate(worker, "kit_ota", stack_bytes, job, 4, nullptr);
+#endif
+    if (created == pdPASS)
+        return nullptr;
     working.store(false);
     delete job;
     return "OTA_LOW_MEMORY";
 }
 bool next(Report &report) { return reports && xQueueReceive(reports, &report, 0) == pdTRUE; }
 void restart_if_due(uint64_t now_ms) {
-    if (restart_ready.load() && now_ms >= restart_at) esp_restart();
+    if (restart_ready.load() && now_ms >= restart_at)
+        esp_restart();
 }
 } // namespace ota_updater

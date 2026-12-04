@@ -1,6 +1,10 @@
 #include "mqtt_transport.hpp"
 #include "board.hpp"
 #include "ota_updater.hpp"
+#ifdef CONFIG_KIT_FACE_AI
+#include "display.hpp"
+#include "face_worker.hpp"
+#endif
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -13,9 +17,10 @@
 #include "mqtt_client.h"
 #include <algorithm>
 #include <atomic>
-#include <ctime>
 #include <cstring>
+#include <ctime>
 #include <limits>
+#include <new>
 
 namespace mqtt_transport {
 namespace {
@@ -26,9 +31,13 @@ esp_mqtt_client_handle_t client;
 QueueHandle_t queue, pubacks, event_acks;
 kit::mqtt::PresenceDelivery presence_delivery;
 kit::mqtt::PendingResults pending_results;
+#ifdef CONFIG_KIT_FACE_AI
+kit::mqtt::FaceCommandDedupCache *face_commands;
+#else
 kit::mqtt::PendingEvents pending_events;
-kit::mqtt::EventCooldown event_cooldown;
 uint32_t event_sequence;
+#endif
+kit::mqtt::EventCooldown event_cooldown;
 std::atomic<bool> confirmed_online{false};
 std::atomic<bool> ack_overflow{false};
 std::atomic<unsigned> mqtt_stack_min{std::numeric_limits<unsigned>::max()};
@@ -51,21 +60,25 @@ struct RecentOta {
     std::string id;
     int64_t expires = 0;
 };
-std::array<RecentOta,16> recent_ota;
+std::array<RecentOta, 16> recent_ota;
 int64_t utc_now();
 bool ota_duplicate(const kit::mqtt::OtaCommand &command) {
     RecentOta *free = nullptr;
     for (auto &item : recent_ota) {
         if (item.expires <= utc_now()) {
-            if (!free) free = &item;
-        } else if (item.id == command.id) return true;
+            if (!free)
+                free = &item;
+        } else if (item.id == command.id)
+            return true;
     }
-    if (!free) return true;
+    if (!free)
+        return true;
     *free = {command.id, command.expires};
     return false;
 }
 
-std::string commands_topic, results_topic, presence_topic, events_topic, event_acks_topic, device_id, boot;
+std::string commands_topic, results_topic, presence_topic, events_topic, event_acks_topic,
+    device_id, boot;
 
 const char *state(const char *value) {
     confirmed_online.store(std::strcmp(value, "MQTT_ONLINE") == 0);
@@ -79,7 +92,8 @@ void receive(void *, esp_event_base_t, int32_t event, void *data) {
     // Callback chạy trong task MQTT; không giữ handle task sau khi destroy client.
     const unsigned stack = uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t);
     const unsigned previous = mqtt_stack_min.load();
-    if (stack < previous) mqtt_stack_min.store(stack);
+    if (stack < previous)
+        mqtt_stack_min.store(stack);
     switch (event) {
     case MQTT_EVENT_CONNECTED:
     case MQTT_EVENT_DISCONNECTED:
@@ -87,7 +101,8 @@ void receive(void *, esp_event_base_t, int32_t event, void *data) {
         event_ack_assembler.reset();
         confirmed_online.store(false);
         suback.store(0);
-        if (event == MQTT_EVENT_DISCONNECTED) link_down.store(true);
+        if (event == MQTT_EVENT_DISCONNECTED)
+            link_down.store(true);
         // Disconnected can also be emitted for a failed CONNECT attempt.
         if ((connection.load() & 1U) != static_cast<unsigned>(event == MQTT_EVENT_CONNECTED))
             ++connection;
@@ -97,12 +112,13 @@ void receive(void *, esp_event_base_t, int32_t event, void *data) {
         const bool accepted = kit::mqtt::event_subscriptions_granted(e->data, e->data_len);
         suback.store(accepted ? e->msg_id : -e->msg_id);
         if (!accepted)
-            ESP_LOGW(tag, "SUBACK phải cấp QoS 1 cho commands và event-acks (data_len=%d)", e->data_len);
+            ESP_LOGW(tag, "SUBACK phải cấp QoS 1 cho commands và event-acks (data_len=%d)",
+                     e->data_len);
         break;
     }
     case MQTT_EVENT_PUBLISHED: {
         const kit::mqtt::Puback ack{connection.load(), e->msg_id,
-                                   static_cast<uint64_t>(esp_timer_get_time() / 1000)};
+                                    static_cast<uint64_t>(esp_timer_get_time() / 1000)};
         if (xQueueSend(pubacks, &ack, 0) != pdTRUE) {
             ++drops;
             ack_overflow.store(true);
@@ -111,31 +127,42 @@ void receive(void *, esp_event_base_t, int32_t event, void *data) {
     }
     case MQTT_EVENT_DATA: {
         const auto current = connection.load();
-        if (!(current & 1U) || suback.load() <= 0) break;
+        if (!(current & 1U) || suback.load() <= 0)
+            break;
         // Hai bộ ghép mảnh riêng: ACK đầy đủ xen giữa không phá lệnh đang ghép.
         kit::mqtt::Assembler *selected = nullptr;
         bool is_ack = false;
         if (e->topic && e->topic_len > 0) {
             const std::string_view topic(e->topic, e->topic_len);
-            if (topic == commands_topic) selected = &assembler;
-            else if (topic == event_acks_topic) { selected = &event_ack_assembler; is_ack = true; }
+            if (topic == commands_topic)
+                selected = &assembler;
+            else if (topic == event_acks_topic) {
+                selected = &event_ack_assembler;
+                is_ack = true;
+            }
         } else if (assembler.pending() != event_ack_assembler.pending()) {
             is_ack = event_ack_assembler.pending();
             selected = is_ack ? &event_ack_assembler : &assembler;
         }
         if (!selected || e->qos != 1 || (is_ack && e->total_data_len > 512)) {
-            if (selected) selected->reset();
-            else { assembler.reset(); event_ack_assembler.reset(); }
+            if (selected)
+                selected->reset();
+            else {
+                assembler.reset();
+                event_ack_assembler.reset();
+            }
             ++drops;
             break;
         }
-        const auto message = selected->feed(is_ack ? event_acks_topic : commands_topic,
-            e->topic, e->topic_len, e->retain, e->data, e->data_len,
-            e->current_data_offset, e->total_data_len, current,
-            static_cast<uint64_t>(esp_timer_get_time() / 1000));
+        const auto message = selected->feed(is_ack ? event_acks_topic : commands_topic, e->topic,
+                                            e->topic_len, e->retain, e->data, e->data_len,
+                                            e->current_data_offset, e->total_data_len, current,
+                                            static_cast<uint64_t>(esp_timer_get_time() / 1000));
         if (message) {
-            if (xQueueSend(is_ack ? event_acks : queue, message, 0) != pdTRUE) ++drops;
-        } else if (selected->rejected()) ++drops;
+            if (xQueueSend(is_ack ? event_acks : queue, message, 0) != pdTRUE)
+                ++drops;
+        } else if (selected->rejected())
+            ++drops;
         break;
     }
     default:
@@ -158,12 +185,15 @@ int publish(const std::string &topic, std::string_view body, bool retain) {
 }
 
 bool start(const kit::mqtt::Config &config, const std::string &boot_id) {
-    const auto route = std::string(config.hostname) + "/" + config.device_id + "/" + config.username;
+    const auto route =
+        std::string(config.hostname) + "/" + config.device_id + "/" + config.username;
     if (!result_route.empty() && route != result_route) {
         ESP_LOGW(tag, "Đổi đích MQTT: bỏ %u results chờ của cấu hình cũ",
                  static_cast<unsigned>(pending_results.size()));
         pending_results.discard();
+#ifndef CONFIG_KIT_FACE_AI
         pending_events.discard();
+#endif
         retry_failures = 0;
     }
     result_route = route;
@@ -200,7 +230,8 @@ bool start(const kit::mqtt::Config &config, const std::string &boot_id) {
     ack_overflow.store(false);
     xQueueReset(pubacks);
     client = esp_mqtt_client_init(&cfg);
-    if (!client) return false;
+    if (!client)
+        return false;
     if (esp_mqtt_client_register_event(client, MQTT_EVENT_ANY, receive, nullptr) == ESP_OK &&
         esp_mqtt_client_start(client) == ESP_OK)
         return true;
@@ -211,7 +242,11 @@ bool start(const kit::mqtt::Config &config, const std::string &boot_id) {
 
 void close_client(bool network_available) {
     confirmed_online.store(false);
-    if (!client) return;
+#ifdef CONFIG_KIT_FACE_AI
+    face_worker::next_event(false);
+#endif
+    if (!client)
+        return;
     const auto current = connection.load();
     if (network_available && (current & 1U)) {
         const auto offline = kit::mqtt::presence(device_id, boot, false, clock_synced(), utc_now());
@@ -225,7 +260,8 @@ void close_client(bool network_available) {
                 pending_results.ack(ack);
                 confirmed |= ack.id == id && ack.generation == current;
             }
-            if (!confirmed) vTaskDelay(1);
+            if (!confirmed)
+                vTaskDelay(1);
         }
         if (!confirmed)
             ESP_LOGW(tag, "Chưa xác nhận PUBACK cho presence offline");
@@ -234,7 +270,8 @@ void close_client(bool network_available) {
     esp_mqtt_client_stop(client);
     esp_mqtt_client_destroy(client);
     client = nullptr;
-    if (connection.load() & 1U) ++connection;
+    if (connection.load() & 1U)
+        ++connection;
     assembler.reset();
     event_ack_assembler.reset();
     xQueueReset(event_acks);
@@ -256,38 +293,74 @@ const char *retry() {
 } // namespace
 
 void init() {
+#ifdef CONFIG_KIT_FACE_AI
+    if (auto *mem = heap_caps_malloc(sizeof(kit::mqtt::FaceCommandDedupCache),
+                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT))
+        face_commands = new (mem) kit::mqtt::FaceCommandDedupCache{};
+#endif
     static StaticQueue_t control, ack_control, event_ack_control;
     static uint8_t ack_storage[32 * sizeof(kit::mqtt::Puback)];
     pubacks = xQueueCreateStatic(32, sizeof(kit::mqtt::Puback), ack_storage, &ack_control);
-    if (!pubacks) abort();
+    if (!pubacks)
+        abort();
     const auto storage = static_cast<uint8_t *>(heap_caps_malloc(
         queue_depth * sizeof(kit::mqtt::Message), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (!storage) abort();
+    if (!storage)
+        abort();
     queue = xQueueCreateStatic(queue_depth, sizeof(kit::mqtt::Message), storage, &control);
-    if (!queue) abort();
+    if (!queue)
+        abort();
     const auto ack_storage_events = static_cast<uint8_t *>(heap_caps_malloc(
         queue_depth * sizeof(kit::mqtt::Message), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (!ack_storage_events) abort();
-    event_acks = xQueueCreateStatic(queue_depth, sizeof(kit::mqtt::Message), ack_storage_events, &event_ack_control);
-    if (!event_acks) abort();
+    if (!ack_storage_events)
+        abort();
+    event_acks = xQueueCreateStatic(queue_depth, sizeof(kit::mqtt::Message), ack_storage_events,
+                                    &event_ack_control);
+    if (!event_acks)
+        abort();
 }
 
 bool clock_synced() { return synced.load(); }
 unsigned dropped() { return drops.load(); }
 DeliveryStats diagnostics() {
     const auto stack = mqtt_stack_min.load();
-    return {pending_results.size(), pending_results.counters,
+    return {pending_results.size(),
+            pending_results.counters,
             stack == std::numeric_limits<unsigned>::max() ? 0 : stack,
+#ifdef CONFIG_KIT_FACE_AI
+            face_worker::snapshot().presence.outbox_pending,
+            {}};
+#else
             pending_events.size(), pending_events.counters};
+#endif
 }
 
 bool online() { return confirmed_online.load() && (connection.load() & 1U) && !link_down.load(); }
 
+#ifdef CONFIG_KIT_FACE_AI
+void face_route(const kit::mqtt::Config &config) {
+    if (kit::mqtt::valid_config(config))
+        face_worker::route(std::string(config.hostname) + "/" + config.device_id + "/" +
+                               config.username,
+                           config.device_id);
+    else
+        face_worker::route({}, {});
+}
+#endif
+
 bool test_event(uint64_t now_ms) {
-    if (!online() || !event_cooldown.ready(now_ms) || event_sequence >= 2147483647U) return false;
+#ifdef CONFIG_KIT_FACE_AI
+    if (!online() || !event_cooldown.ready(now_ms) || !face_worker::test_event())
+        return false;
+    event_cooldown.accepted(now_ms);
+    return true;
+#else
+    if (!online() || !event_cooldown.ready(now_ms) || event_sequence >= 2147483647U)
+        return false;
     const auto sequence = event_sequence + 1;
     const auto id = boot + "-" + std::to_string(sequence);
-    const auto body = kit::mqtt::device_test(device_id, boot, id, "portal", sequence, clock_synced(), utc_now());
+    const auto body =
+        kit::mqtt::device_test(device_id, boot, id, "portal", sequence, clock_synced(), utc_now());
     if (!pending_events.push(id, body, now_ms)) {
         ESP_LOGW(tag, "Không thêm được sự kiện thử: bộ đệm RAM đã đầy");
         return false;
@@ -296,12 +369,14 @@ bool test_event(uint64_t now_ms) {
     event_cooldown.accepted(now_ms);
     ESP_LOGI(tag, "Đã xếp sự kiện thử %s (không phải sự kiện kiểm soát cửa)", id.c_str());
     return true;
+#endif
 }
 
 void stop(bool network_available, bool reset_backoff) {
     close_client(network_available);
     next_start = 0;
-    if (reset_backoff) retry_failures = 0;
+    if (reset_backoff)
+        retry_failures = 0;
 }
 
 const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, uint64_t now_ms) {
@@ -309,19 +384,31 @@ const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, ui
     const auto ack_generation = connection.load();
     kit::mqtt::Puback ack;
     for (unsigned n = 0; n < 32 && xQueueReceive(pubacks, &ack, 0) == pdTRUE; ++n) {
-        if (ack.generation != ack_generation) continue;
-        if (presence_delivery.ack(ack)) retry_failures = 0;
+        if (ack.generation != ack_generation)
+            continue;
+        if (presence_delivery.ack(ack))
+            retry_failures = 0;
         pending_results.ack(ack);
     }
     // Cập nhật tuổi results cả khi đang chờ CONNECT, SUBACK hoặc presence PUBACK.
     pending_results.expire(now_ms);
     // Đối chiếu ACK ứng dụng trước TTL; PUBACK không xóa pending_events.
-    for (unsigned n = 0; n < queue_depth && xQueueReceive(event_acks, &incoming, 0) == pdTRUE; ++n) {
-        if (incoming.connection != connection.load()) continue;
-        const auto id = kit::mqtt::event_ack({incoming.bytes, incoming.length}, device_id);
-        if (id.empty() || !pending_events.ack(id, incoming.received_ms)) ++drops;
+    for (unsigned n = 0; n < queue_depth && xQueueReceive(event_acks, &incoming, 0) == pdTRUE;
+         ++n) {
+        if (incoming.connection != connection.load())
+            continue;
+        auto id = kit::mqtt::event_ack({incoming.bytes, incoming.length}, device_id);
+#ifdef CONFIG_KIT_FACE_AI
+        if (id.empty() || !face_worker::ack(std::move(id), incoming.received_ms))
+            ++drops;
+#else
+        if (id.empty() || !pending_events.ack(id, incoming.received_ms))
+            ++drops;
+#endif
     }
+#ifndef CONFIG_KIT_FACE_AI
     pending_events.expire(now_ms);
+#endif
     if (!sntp_started && now_ms >= next_sntp_start) {
         esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
 #if CONFIG_LWIP_SNTP_MAX_SERVERS >= 2
@@ -330,11 +417,14 @@ const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, ui
         sntp.wait_for_sync = false;
         sntp.sync_cb = [](struct timeval *) { synced.store(true); };
         sntp_started = esp_netif_sntp_init(&sntp) == ESP_OK;
-        if (!sntp_started) next_sntp_start = now_ms + 5000;
+        if (!sntp_started)
+            next_sntp_start = now_ms + 5000;
     }
-    if (!kit::mqtt::valid_config(config)) return state("MQTT_CONFIG_REQUIRED");
+    if (!kit::mqtt::valid_config(config))
+        return state("MQTT_CONFIG_REQUIRED");
     if (!client) {
-        if (now_ms < next_start) return state("MQTT_RETRY_WAIT");
+        if (now_ms < next_start)
+            return state("MQTT_RETRY_WAIT");
         if (!start(config, boot_id)) {
             ESP_LOGW(tag, "Không khởi động được MQTT client");
             return retry();
@@ -342,7 +432,8 @@ const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, ui
         return state("MQTT_CONNECTING");
     }
 
-    if (link_down.load()) return retry();
+    if (link_down.load())
+        return retry();
     if (ack_overflow.exchange(false)) {
         ESP_LOGW(tag, "Tràn queue PUBACK; kết nối lại và giữ results chờ");
         return retry();
@@ -353,9 +444,11 @@ const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, ui
         subscription = 0;
         presence_delivery.begin(current, now_ms);
     }
-    if (!(current & 1U)) return state("MQTT_CONNECTING");
+    if (!(current & 1U))
+        return state("MQTT_CONNECTING");
     if (subscription == 0) {
-        const esp_mqtt_topic_t topics[] = {{commands_topic.c_str(), 1}, {event_acks_topic.c_str(), 1}};
+        const esp_mqtt_topic_t topics[] = {{commands_topic.c_str(), 1},
+                                           {event_acks_topic.c_str(), 1}};
         subscription = esp_mqtt_client_subscribe_multiple(client, topics, 2);
         subscribe_deadline = now_ms + 5000;
     }
@@ -364,26 +457,45 @@ const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, ui
         ESP_LOGW(tag, "Không đăng ký được topic lệnh MQTT");
         return retry();
     }
-    if (suback.load() != subscription || connection.load() != current) return state("MQTT_SUBSCRIBING");
+    if (suback.load() != subscription || connection.load() != current)
+        return state("MQTT_SUBSCRIBING");
 
     if (presence_delivery.timed_out(now_ms)) {
         ESP_LOGW(tag, "Presence chưa nhận PUBACK trong 10 giây; kết nối lại");
         return retry();
     }
     if (presence_delivery.due(now_ms)) {
+#ifdef CONFIG_KIT_FACE_AI
+        const auto face = face_worker::snapshot().presence;
+#endif
         const auto body = kit::mqtt::ota_presence(device_id, boot, clock_synced(), utc_now(),
-            ota_updater::partition(), ota_updater::version(), ota_updater::state());
+                                                  ota_updater::partition(), ota_updater::version(),
+                                                  ota_updater::state()
+#ifdef CONFIG_KIT_FACE_AI
+                                                      ,
+                                                  &face
+#endif
+        );
         presence_delivery.sent(publish(presence_topic, body, true), now_ms);
     }
-    if (!presence_delivery.online()) return state("MQTT_PRESENCE_PENDING");
+    if (!presence_delivery.online())
+        return state("MQTT_PRESENCE_PENDING");
 
+#ifdef CONFIG_KIT_FACE_AI
+    if (auto event = face_worker::next_event(true); !event.empty())
+        publish(events_topic, event, false);
+#else
     const auto event = pending_events.due(now_ms);
-    if (!event.empty()) pending_events.sent(publish(events_topic, event, false), now_ms);
+    if (!event.empty())
+        pending_events.sent(publish(events_topic, event, false), now_ms);
+#endif
 
     const auto waiting = pending_results.due(now_ms);
-    if (!waiting.empty()) pending_results.sent(publish(results_topic, waiting, false), current, now_ms);
+    if (!waiting.empty())
+        pending_results.sent(publish(results_topic, waiting, false), current, now_ms);
     if (pending_results.full()) {
-        if (!backpressured) ESP_LOGW(tag, "Đủ 8 results chờ; tạm ngừng lấy lệnh LCD mới");
+        if (!backpressured)
+            ESP_LOGW(tag, "Đủ 8 results chờ; tạm ngừng lấy lệnh LCD mới");
         backpressured = true;
         return state("MQTT_ONLINE");
     }
@@ -400,25 +512,123 @@ const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, ui
         } else {
             std::snprintf(lcd, sizeof(lcd), "Đang tải bản cập nhật... %u%%", ota_report.progress);
         }
-        pending_results.push(kit::mqtt::ota_result(device_id, boot, ota_report.id, ota_report.status,
-            ota_report.progress, ota_report.error, clock_synced(), utc_now()), now_ms);
+        pending_results.push(kit::mqtt::ota_result(device_id, boot, ota_report.id,
+                                                   ota_report.status, ota_report.progress,
+                                                   ota_report.error, clock_synced(), utc_now()),
+                             now_ms);
+#ifdef CONFIG_KIT_FACE_AI
+        display_ota(lcd, now_ms, ota_report.error != nullptr);
+#else
         display_text(lcd);
+#endif
         return state("MQTT_ONLINE");
     }
+#ifdef CONFIG_KIT_FACE_AI
+    using kit::mqtt::FaceCommandState;
+    using kit::mqtt::FaceError;
+    const auto report_face = [&](const kit::mqtt::FaceCommand &command, FaceCommandState status,
+                                 FaceError error) {
+        if (status == FaceCommandState::kCapturing || status == FaceCommandState::kFailed)
+            pending_results.push(kit::mqtt::face_result(device_id, boot, command, status, error,
+                                                        clock_synced(), utc_now()),
+                                 now_ms);
+    };
+    face_worker::Reply face_reply;
+    if (face_worker::reply(face_reply)) {
+        if (face_commands)
+            face_commands->update(face_reply.command, face_reply.state, face_reply.error,
+                                  utc_now());
+        if (face_reply.command.device == device_id)
+            report_face(face_reply.command, face_reply.state, face_reply.error);
+        return state("MQTT_ONLINE");
+    }
+#endif
     if (xQueueReceive(queue, &incoming, 0) == pdTRUE && incoming.connection == connection.load()) {
         const std::string_view input{incoming.bytes, incoming.length};
         auto ota = kit::mqtt::ota_command(input, device_id, boot, clock_synced(), utc_now());
         if (ota.handled) {
-            if (ota.command.id.empty()) { ++drops; return state("MQTT_ONLINE"); }
+            if (ota.command.id.empty()) {
+                ++drops;
+                return state("MQTT_ONLINE");
+            }
             const auto id = ota.command.id;
-            if (!ota.error && ota_duplicate(ota.command)) return state("MQTT_ONLINE");
-            const char *error = ota.error ? ota.error : ota_updater::start(std::move(ota.command));
-            if (error) pending_results.push(kit::mqtt::ota_result(device_id, boot, id, "failed", 0,
-                error, clock_synced(), utc_now()), now_ms);
+            if (!ota.error && ota_duplicate(ota.command))
+                return state("MQTT_ONLINE");
+            const char *error = ota.error;
+#ifdef CONFIG_KIT_FACE_AI
+            bool paused_for_ota = false;
+            if (!error)
+                error = ota_updater::preflight(ota.command);
+            if (!error) {
+                display_ota("Đang chuẩn bị cập nhật...", now_ms, false);
+                paused_for_ota = true;
+                if (!face_worker::pause_for_ota(5000))
+                    error = "OTA_BUSY";
+                else if (utc_now() >= ota.command.expires)
+                    error = "OTA_EXPIRED";
+            }
+#endif
+            if (!error)
+                error = ota_updater::start(std::move(ota.command));
+#ifdef CONFIG_KIT_FACE_AI
+            if (error && paused_for_ota) {
+                face_worker::resume_after_ota();
+                display_ota("Không bắt đầu được cập nhật", esp_timer_get_time() / 1000, true);
+            }
+#endif
+            if (error)
+                pending_results.push(kit::mqtt::ota_result(device_id, boot, id, "failed", 0, error,
+                                                           clock_synced(), utc_now()),
+                                     now_ms);
             return state("MQTT_ONLINE");
         }
-        auto result = commands.receive(input, device_id, boot, clock_synced(), utc_now,
-            [](const char *text) { return !ota_updater::busy() && display_text(text); });
+#ifdef CONFIG_KIT_FACE_AI
+        const auto face =
+            kit::mqtt::face_command(input, device_id, boot, clock_synced(), utc_now());
+        if (face.handled) {
+            const auto &cmd = face.command;
+            if (cmd.id.empty()) {
+                ++drops;
+                return state("MQTT_ONLINE");
+            }
+            if (face.error != FaceError::kNone && face.error != FaceError::kExpired) {
+                report_face(cmd, FaceCommandState::kFailed, face.error);
+                return state("MQTT_ONLINE");
+            }
+            if (!face_commands) {
+                report_face(cmd, FaceCommandState::kFailed, FaceError::kFaceBusy);
+                return state("MQTT_ONLINE");
+            }
+            const auto reservation = face_commands->reserve(cmd, utc_now());
+            if (!reservation.inserted) {
+                report_face(cmd, reservation.state, reservation.error);
+                return state("MQTT_ONLINE");
+            }
+            auto error = FaceError::kNone;
+            if (cmd.kind != kit::mqtt::FaceCommandKind::kSync) {
+                if (ota_updater::busy())
+                    error = FaceError::kOtaBusy;
+                else if (ota_updater::pending_verification())
+                    error = FaceError::kOtaPendingVerify;
+            }
+            if (error == FaceError::kNone && !face_worker::submit(cmd))
+                error = FaceError::kFaceBusy;
+            if (error != FaceError::kNone) {
+                face_commands->update(cmd, FaceCommandState::kFailed, error, utc_now());
+                report_face(cmd, FaceCommandState::kFailed, error);
+            }
+            return state("MQTT_ONLINE");
+        }
+#endif
+        auto result =
+            commands.receive(input, device_id, boot, clock_synced(), utc_now, [](const char *text) {
+#ifdef CONFIG_KIT_FACE_AI
+                return !ota_updater::busy() && !ota_updater::pending_verification() &&
+                       display_web(text, esp_timer_get_time() / 1000);
+#else
+                return !ota_updater::busy() && display_text(text);
+#endif
+            });
         if (result.empty()) {
             ++drops;
             ESP_LOGW(tag, "Bỏ lệnh MQTT không hợp lệ hoặc sai thiết bị");

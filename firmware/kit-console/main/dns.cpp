@@ -2,6 +2,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
+#include "sdkconfig.h"
 #include <cstring>
 // Bounded DNS response: redirect an A/IN question to the local configuration
 // AP.
@@ -51,4 +52,10 @@ static void dns_task(void *) {
         sendto(fd, buffer, n + sizeof(answer), 0, reinterpret_cast<sockaddr *>(&peer), size);
     }
 }
-void dns_start() { xTaskCreate(dns_task, "portal_dns", 3072, nullptr, 3, nullptr); }
+void dns_start() {
+#ifdef CONFIG_KIT_FACE_AI
+    xTaskCreatePinnedToCore(dns_task, "portal_dns", 3072, nullptr, 3, nullptr, 0);
+#else
+    xTaskCreate(dns_task, "portal_dns", 3072, nullptr, 3, nullptr);
+#endif
+}
