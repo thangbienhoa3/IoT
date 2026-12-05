@@ -1,0 +1,1365 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Báo cáo tuần 30/11 – 05/12/2026 | Đồ án Kiểm soát cửa ESP32-S3</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-soft: #f8fafc;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-subtle: #64748b;
+
+      --blue: #1d4ed8;
+      --blue-bg: #eff6ff;
+      --blue-bd: #bfdbfe;
+
+      --teal: #0f766e;
+      --teal-bg: #f0fdfa;
+      --teal-bd: #99f6e4;
+
+      --amber: #b45309;
+      --amber-bg: #fffbeb;
+      --amber-bd: #fde68a;
+
+      --red: #b91c1c;
+      --red-bg: #fef2f2;
+      --red-bd: #fecaca;
+
+      --indigo: #4338ca;
+      --indigo-bg: #eef2ff;
+      --indigo-bd: #c7d2fe;
+
+      --slate: #334155;
+      --slate-bg: #f1f5f9;
+      --slate-bd: #cbd5e1;
+
+      --radius: 12px;
+      --radius-sm: 8px;
+      --shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.03);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Sticky Topbar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: -0.01em;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      background: var(--blue);
+      flex-shrink: 0;
+    }
+    .nav {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .nav a {
+      text-decoration: none;
+      color: var(--text-muted);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 6px;
+      transition: background 0.15s, color 0.15s;
+    }
+    .nav a:hover {
+      background: var(--slate-bg);
+      color: var(--text);
+    }
+
+    /* Main Container */
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+    }
+
+    /* Hero Header */
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 4px solid var(--blue);
+      border-radius: var(--radius);
+      padding: 28px 30px;
+      box-shadow: var(--shadow);
+      margin-bottom: 24px;
+    }
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-soft);
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .pill.blue { background: var(--blue-bg); border-color: var(--blue-bd); color: var(--blue); }
+    .pill.teal { background: var(--teal-bg); border-color: var(--teal-bd); color: var(--teal); }
+    .pill.amber { background: var(--amber-bg); border-color: var(--amber-bd); color: var(--amber); }
+    .pill.red { background: var(--red-bg); border-color: var(--red-bd); color: var(--red); }
+    .pill.indigo { background: var(--indigo-bg); border-color: var(--indigo-bd); color: var(--indigo); }
+    .pill.slate { background: var(--slate-bg); border-color: var(--slate-bd); color: var(--slate); }
+
+    h1 {
+      margin: 0 0 10px;
+      font-size: 28px;
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+    }
+    .hero-lead {
+      margin: 0;
+      color: var(--text-muted);
+      max-width: 900px;
+      font-size: 15.5px;
+    }
+
+    /* KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-top: 22px;
+    }
+    .kpi {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 14px 16px;
+    }
+    .kpi.warn { background: var(--red-bg); border-color: var(--red-bd); }
+    .kpi.ok { background: var(--teal-bg); border-color: var(--teal-bd); }
+    .kpi-label {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-subtle);
+      margin-bottom: 4px;
+    }
+    .kpi.warn .kpi-label { color: var(--red); }
+    .kpi.ok .kpi-label { color: var(--teal); }
+    .kpi-value {
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+      margin-bottom: 4px;
+    }
+    .kpi-sub {
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    /* Section Cards */
+    section {
+      margin-bottom: 28px;
+      scroll-margin-top: 68px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px 26px;
+      box-shadow: var(--shadow);
+    }
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .section-num {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--blue);
+      background: var(--blue-bg);
+      padding: 2px 8px;
+      border-radius: 4px;
+      margin-right: 8px;
+    }
+    h2 {
+      margin: 0;
+      font-size: 20px;
+      letter-spacing: -0.015em;
+      display: flex;
+      align-items: center;
+    }
+    h3 {
+      margin: 20px 0 10px;
+      font-size: 16px;
+      letter-spacing: -0.01em;
+    }
+    .section-desc {
+      margin: 0 0 16px;
+      color: var(--text-muted);
+      font-size: 14.5px;
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.88em;
+      background: var(--slate-bg);
+      padding: 1.5px 5px;
+      border-radius: 4px;
+      color: #0f172a;
+    }
+
+    /* Architecture SVG box */
+    .diagram-wrap {
+      background: #fbfcfd;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 16px;
+      overflow-x: auto;
+      margin-bottom: 18px;
+    }
+    .diagram-wrap svg {
+      display: block;
+      margin: 0 auto;
+      max-width: 100%;
+      height: auto;
+    }
+
+    /* Flash Partition Bar */
+    .flash-bar {
+      display: flex;
+      height: 44px;
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+      border: 1px solid var(--border-strong);
+      margin: 12px 0 10px;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+    .flash-seg {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      border-right: 1px solid rgba(255, 255, 255, 0.55);
+    }
+    .flash-seg:last-child { border-right: none; }
+    .flash-legend {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+      font-size: 13px;
+    }
+    .legend-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 8px 10px;
+    }
+    .swatch {
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      flex-shrink: 0;
+      margin-top: 4px;
+    }
+
+    /* Approach Grid */
+    .method-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+    }
+    .method-box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 16px;
+      background: var(--surface-soft);
+      border-left: 3px solid var(--blue);
+    }
+    .method-box.teal { border-left-color: var(--teal); }
+    .method-box.indigo { border-left-color: var(--indigo); }
+    .method-box.amber { border-left-color: var(--amber); }
+    .method-step {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--text-subtle);
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+    .method-title {
+      font-weight: 700;
+      font-size: 15px;
+      margin-bottom: 6px;
+    }
+    .method-text {
+      font-size: 13.5px;
+      color: var(--text-muted);
+      margin: 0;
+    }
+
+    /* Filter Bar */
+    .filter-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .filter-group {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .filter-btn {
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .filter-btn:hover { background: var(--slate-bg); color: var(--text); }
+    .filter-btn.active {
+      background: var(--text);
+      color: #ffffff;
+      border-color: var(--text);
+    }
+    .filter-count {
+      font-size: 13px;
+      color: var(--text-subtle);
+      font-weight: 600;
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.8px;
+      background: var(--surface);
+    }
+    thead th {
+      text-align: left;
+      background: var(--slate-bg);
+      color: var(--slate);
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--border-strong);
+      white-space: nowrap;
+    }
+    tbody td {
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: #f8fafc; }
+    tr.hidden-row { display: none; }
+    .num {
+      text-align: right;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .day-cell {
+      font-weight: 700;
+      white-space: nowrap;
+      color: var(--text);
+    }
+    .day-date {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-subtle);
+    }
+    .pr-tag {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--indigo);
+      background: var(--indigo-bg);
+      border: 1px solid var(--indigo-bd);
+      padding: 1px 6px;
+      border-radius: 4px;
+      margin-top: 4px;
+    }
+
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 6px;
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+    .badge.hw { background: var(--teal-bg); color: var(--teal); border-color: var(--teal-bd); }
+    .badge.host { background: var(--blue-bg); color: var(--blue); border-color: var(--blue-bd); }
+    .badge.wip { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-bd); }
+    .badge.risk { background: var(--red-bg); color: var(--red); border-color: var(--red-bd); }
+    .badge.layer-fw { background: #eff6ff; color: #1e40af; }
+    .badge.layer-web { background: #eef2ff; color: #3730a3; }
+    .badge.layer-ops { background: #f1f5f9; color: #334155; }
+
+    /* Visual Charts */
+    .chart-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+      margin-bottom: 18px;
+    }
+    .chart-box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 16px 18px;
+      background: var(--surface-soft);
+    }
+    .chart-title {
+      font-weight: 700;
+      font-size: 14.5px;
+      margin-bottom: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .bar-row {
+      margin-bottom: 11px;
+    }
+    .bar-row:last-child { margin-bottom: 0; }
+    .bar-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      margin-bottom: 4px;
+      gap: 8px;
+    }
+    .bar-label strong { font-weight: 600; }
+    .bar-val {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .track {
+      width: 100%;
+      height: 12px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .fill {
+      height: 100%;
+      border-radius: 999px;
+    }
+
+    /* Callouts */
+    .callout {
+      border-radius: var(--radius-sm);
+      padding: 14px 16px;
+      border: 1px solid var(--border);
+      margin-top: 14px;
+      font-size: 14px;
+    }
+    .callout.danger {
+      background: var(--red-bg);
+      border-color: var(--red-bd);
+      border-left: 4px solid var(--red);
+    }
+    .callout.warn {
+      background: var(--amber-bg);
+      border-color: var(--amber-bd);
+      border-left: 4px solid var(--amber);
+    }
+    .callout.ok {
+      background: var(--teal-bg);
+      border-color: var(--teal-bd);
+      border-left: 4px solid var(--teal);
+    }
+    .callout-title {
+      font-weight: 800;
+      margin-bottom: 4px;
+    }
+    .callout.danger .callout-title { color: var(--red); }
+    .callout.warn .callout-title { color: var(--amber); }
+    .callout.ok .callout-title { color: var(--teal); }
+
+    /* Two-column split */
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+    }
+    ul.clean {
+      margin: 8px 0 0;
+      padding-left: 18px;
+    }
+    ul.clean li {
+      margin-bottom: 6px;
+      font-size: 14px;
+    }
+
+    /* Footer */
+    footer {
+      text-align: center;
+      font-size: 12.5px;
+      color: var(--text-subtle);
+      margin-top: 32px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+    }
+
+    @media (max-width: 960px) {
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+      .method-grid { grid-template-columns: 1fr; }
+      .chart-grid, .two-col { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 600px) {
+      .kpi-grid { grid-template-columns: 1fr; }
+      .hero { padding: 20px; }
+      .card { padding: 18px; }
+      h1 { font-size: 23px; }
+    }
+    @media print {
+      .topbar, .filter-bar { display: none; }
+      body { background: #ffffff; }
+      .card, .hero { box-shadow: none; break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Navigation -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>Báo cáo tuần | Đồ án Kiểm soát cửa ESP32-S3</span>
+      </div>
+      <nav class="nav">
+        <a href="#tong-quan">Tổng quan</a>
+        <a href="#kien-truc">Kiến trúc</a>
+        <a href="#cach-lam">Cách thực hiện</a>
+        <a href="#dau-viec">Bảng đầu việc</a>
+        <a href="#ket-qua">Kết quả đo</a>
+        <a href="#rui-ro">Nút thắt &amp; Tuần sau</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+
+    <!-- Hero Summary -->
+    <section id="tong-quan" class="hero">
+      <div class="hero-meta">
+        <span class="pill blue">Tuần: T2 30/11 → T7 05/12/2026</span>
+        <span class="pill indigo">Nhánh hiện tại: features/iot-cli-v1</span>
+        <span class="pill teal">Mốc chính: Face AI B0 → B5 + Web Swiss Light + CLI ./iot</span>
+      </div>
+      <h1>Tổng kết tuần: Đưa nhận diện khuôn mặt cục bộ từ model thử nghiệm vào hệ thống chạy thật</h1>
+      <p class="hero-lead">
+        Tuần trước hệ thống mới có nền <strong>MQTT/TLS + LCD + OTA</strong>. Trong 6 ngày tuần này, toàn bộ chuỗi
+        <strong>Face AI cục bộ trên ESP32-S3</strong> đã đi trọn từ cắt gọn kernel ESP-DL (B0–B1), nối camera OV3660 (B2),
+        xây logic so khớp (B3), tách phân vùng lưu mẫu bền vững chống rollback (B4) cho tới tích hợp thẳng vào
+        <code>kit-console</code> cùng MariaDB v6 và giao diện Web quản trị (B5). Phần cuối tuần tập trung gom công cụ
+        build <code>./iot</code>, hiển thị tên người trên LCD và soi bộ nhớ thực tế để chuẩn bị cho tuần sau.
+      </p>
+
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-label">Khối lượng đã merge</div>
+          <div class="kpi-value">34 commit · 8 PR</div>
+          <div class="kpi-sub">PR #8 → #15 · 151 file (+20.710 / -4.458 dòng)</div>
+        </div>
+        <div class="kpi ok">
+          <div class="kpi-label">Nghiệm thu bo thật</div>
+          <div class="kpi-value">B1 → B4 đạt + B5 boot</div>
+          <div class="kpi-sub">OV3660 45/45 khung · B3 5/6 ca · B4 7/7 ca · 0 byte rò</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Kiểm thử tự động</div>
+          <div class="kpi-value">79/79 DB · 2.048 fuzz</div>
+          <div class="kpi-sub">MariaDB v6 + TLS mock · ASan/UBSan C++17 · CI 2 job</div>
+        </div>
+        <div class="kpi warn">
+          <div class="kpi-label">Nút thắt mới lộ (05/12)</div>
+          <div class="kpi-value">IRAM 1 B · RAM 18,3 KiB</div>
+          <div class="kpi-sub">Bản tích hợp B5 bị chặn OTA (OTA_LOW_MEMORY) — cần xử lý đầu tuần sau</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 1: Architecture -->
+    <section id="kien-truc" class="card">
+      <div class="section-head">
+        <h2><span class="section-num">01</span>Kiến trúc tổng quan sau tuần này</h2>
+        <span class="pill slate">5 topic MQTT · 12 ACL · MariaDB v6 · Flash 16 MiB</span>
+      </div>
+      <p class="section-desc">
+        Mọi thành phần vẫn chạy theo một đường trục thống nhất từ Web đến ESP32-S3. Điểm mới lớn nhất tuần này là
+        <strong>tách đôi 2 nhân trên ESP32-S3</strong> (Core 0 lo mạng/LCD/OTA, Core 1 lo Camera + AI + ghi Flash)
+        và thêm kho lưu mẫu có ký <strong>HMAC-SHA256</strong> cùng hàng đợi sự kiện bền vững <strong>KFEO</strong>.
+      </p>
+
+      <!-- Inline SVG Architecture Diagram -->
+      <div class="diagram-wrap">
+        <svg viewBox="0 0 1120 430" width="1120" height="430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Sơ đồ kiến trúc tổng quan hệ thống">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569" />
+            </marker>
+            <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8" />
+            </marker>
+          </defs>
+
+          <!-- Zone 1: User / Web -->
+          <rect x="14" y="24" width="215" height="382" rx="10" fill="#eef2ff" stroke="#c7d2fe" stroke-width="1.5" />
+          <text x="30" y="50" font-size="12" font-weight="700" fill="#4338ca">TẦNG NGƯỜI DÙNG</text>
+
+          <rect x="28" y="68" width="187" height="122" rx="8" fill="#ffffff" stroke="#818cf8" stroke-width="1.5" />
+          <text x="40" y="90" font-size="13.5" font-weight="700" fill="#0f172a">Web Console (React)</text>
+          <text x="40" y="110" font-size="11.5" fill="#475569">• Giao diện Swiss Light</text>
+          <text x="40" y="127" font-size="11.5" fill="#475569">• 4 tab: Điều khiển, Face AI,</text>
+          <text x="48" y="142" font-size="11.5" fill="#475569">OTA, Nhật ký</text>
+          <text x="40" y="159" font-size="11.5" fill="#475569">• Không CDN (chạy được LAN)</text>
+          <text x="40" y="176" font-size="11.5" fill="#475569">• Cookie phiên + CSRF</text>
+
+          <rect x="28" y="218" width="187" height="80" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
+          <text x="40" y="240" font-size="13" font-weight="700" fill="#0f172a">Cloudflare Tunnel</text>
+          <text x="40" y="258" font-size="11.5" fill="#475569">https://iot.vuquangthang.xyz</text>
+          <text x="40" y="275" font-size="11.5" fill="#475569">1 lệnh: kit-console-tunnel.sh</text>
+
+          <rect x="28" y="322" width="187" height="68" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-dasharray="4 3" />
+          <text x="40" y="344" font-size="12" font-weight="700" fill="#334155">Tương thích ngược</text>
+          <text x="40" y="362" font-size="11.5" fill="#475569">Chỉ bật panel Face khi kit</text>
+          <text x="40" y="378" font-size="11.5" fill="#475569">quảng bá giao thức v1.1</text>
+
+          <!-- Zone 2: Backend & Broker -->
+          <rect x="255" y="24" width="265" height="382" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" />
+          <text x="271" y="50" font-size="12" font-weight="700" fill="#334155">MÁY CHỦ &amp; BROKER</text>
+
+          <rect x="271" y="68" width="233" height="128" rx="8" fill="#ffffff" stroke="#4338ca" stroke-width="1.5" />
+          <text x="283" y="90" font-size="13.5" font-weight="700" fill="#0f172a">Backend Fastify (Node 22)</text>
+          <text x="283" y="110" font-size="11.5" fill="#475569">• API Face: enroll, sync, del, wipe</text>
+          <text x="283" y="127" font-size="11.5" fill="#475569">• Khóa lệnh khi lùi thế hệ kho</text>
+          <text x="283" y="144" font-size="11.5" fill="#475569">• Tự nối lại DB + GET /api/health</text>
+          <text x="283" y="161" font-size="11.5" fill="#475569">• ACK MQTT chỉ gửi sau COMMIT</text>
+          <text x="283" y="178" font-size="11.5" fill="#475569">• Phân phát OTA token 1 lần</text>
+
+          <rect x="271" y="212" width="233" height="84" rx="8" fill="#ffffff" stroke="#0f766e" stroke-width="1.5" />
+          <text x="283" y="234" font-size="13" font-weight="700" fill="#0f172a">MariaDB 10.6 (Schema v6)</text>
+          <text x="283" y="252" font-size="11.5" fill="#475569">• Thêm 6 bảng Face &amp; danh bạ</text>
+          <text x="283" y="269" font-size="11.5" fill="#475569">• ACID event_dedup chống lặp</text>
+          <text x="283" y="286" font-size="11.5" fill="#475569">• Unix socket, tài khoản tối thiểu</text>
+
+          <rect x="271" y="312" width="233" height="78" rx="8" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.5" />
+          <text x="283" y="334" font-size="13" font-weight="700" fill="#92400e">EMQX Broker (MQTT/TLS v1.1)</text>
+          <text x="283" y="352" font-size="11.5" fill="#78350f">• Cổng 8883 TLS, QoS 1</text>
+          <text x="283" y="369" font-size="11.5" fill="#78350f">• 5 topic cũ (presence/cmd/res/ev/ack)</text>
+
+          <!-- Zone 3: ESP32-S3 -->
+          <rect x="548" y="24" width="558" height="382" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5" />
+          <text x="564" y="50" font-size="12" font-weight="700" fill="#1d4ed8">THIẾT BỊ ESP32-S3 N16R8 (16 MiB Flash · 8 MiB Octal PSRAM)</text>
+
+          <!-- Core 0 -->
+          <rect x="564" y="68" width="248" height="202" rx="8" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5" />
+          <text x="576" y="90" font-size="13" font-weight="700" fill="#1d4ed8">Core 0 — Mạng, Hiển thị &amp; OTA</text>
+          <text x="576" y="111" font-size="11.5" fill="#334155">• Wi-Fi STA + Portal cấu hình AP</text>
+          <text x="576" y="129" font-size="11.5" fill="#334155">• Client MQTT/TLS v1.1 + SNTP</text>
+          <text x="576" y="147" font-size="11.5" fill="#334155">• LCD ST7789 240×240 (LVGL):</text>
+          <text x="586" y="163" font-size="11.5" fill="#475569">vòng Face ID + tên tiếng Việt</text>
+          <text x="576" y="181" font-size="11.5" fill="#334155">• Nút BOOT (ngắn: enroll, 3s: AP)</text>
+          <text x="576" y="199" font-size="11.5" fill="#334155">• LED trạng thái GPIO2 non-blocking</text>
+          <text x="576" y="217" font-size="11.5" fill="#334155">• OTA HTTPS + Arbiter tạm dừng AI</text>
+          <text x="576" y="235" font-size="11.5" fill="#b91c1c" font-weight="600">! RAM nội active chỉ còn 18,3 KiB</text>
+          <text x="576" y="253" font-size="11.5" fill="#b91c1c" font-weight="600">! Static IRAM còn đúng 1 B</text>
+
+          <!-- Core 1 -->
+          <rect x="828" y="68" width="262" height="202" rx="8" fill="#ffffff" stroke="#0f766e" stroke-width="1.5" />
+          <text x="840" y="90" font-size="13" font-weight="700" fill="#0f766e">Core 1 — Worker Face AI (16 KiB)</text>
+          <text x="840" y="111" font-size="11.5" fill="#334155">• Camera OV3660 (320×240 RGB565BE)</text>
+          <text x="840" y="129" font-size="11.5" fill="#334155">• ESP-DL cắt còn 6 op / 10 kernel:</text>
+          <text x="850" y="145" font-size="11.5" fill="#475569">MSR/MNP (~40 ms) + MFN (~251 ms)</text>
+          <text x="840" y="163" font-size="11.5" fill="#334155">• FaceService: tối đa 32 mẫu,</text>
+          <text x="850" y="179" font-size="11.5" fill="#475569">5 mẫu/người, threshold 0.55</text>
+          <text x="840" y="197" font-size="11.5" fill="#334155">• Enroll 2 pha: giữ yên 3s lấy 3 ảnh</text>
+          <text x="840" y="215" font-size="11.5" fill="#334155">• Phát hiện lỗi → khóa match</text>
+          <text x="840" y="233" font-size="11.5" fill="#0f766e" font-weight="600">✓ Model &amp; FB nằm PSRAM (dư 3 MiB)</text>
+          <text x="840" y="251" font-size="11.5" fill="#0f766e" font-weight="600">✓ Chống trùng 9 chân LCD + 14 chân Cam</text>
+
+          <!-- Storage Row inside ESP32 -->
+          <rect x="564" y="286" width="526" height="104" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.5" />
+          <text x="576" y="308" font-size="12.5" font-weight="700" fill="#0f172a">Lưu trữ bền vững trên SPI Flash (16 MiB)</text>
+
+          <rect x="576" y="318" width="160" height="60" rx="6" fill="#f1f5f9" stroke="#cbd5e1" />
+          <text x="586" y="336" font-size="11.5" font-weight="700" fill="#0f172a">NVS (16 KiB · 0x9000)</text>
+          <text x="586" y="352" font-size="11" fill="#475569">Wi-Fi/MQTT · khóa face_sec</text>
+          <text x="586" y="367" font-size="11" fill="#475569">Tên LCD face_labels (≤2,2K)</text>
+
+          <rect x="746" y="318" width="168" height="60" rx="6" fill="#f0fdfa" stroke="#99f6e4" />
+          <text x="756" y="336" font-size="11.5" font-weight="700" fill="#0f766e">face_store (256 KiB)</text>
+          <text x="756" y="352" font-size="11" fill="#334155">2 slot A/B KFDB v1 (120K×2)</text>
+          <text x="756" y="367" font-size="11" fill="#334155">2 Meta KFDM + HMAC-SHA256</text>
+
+          <rect x="924" y="318" width="154" height="60" rx="6" fill="#fffbeb" stroke="#fde68a" />
+          <text x="934" y="336" font-size="11.5" font-weight="700" fill="#b45309">Outbox KFEO (2 sector)</text>
+          <text x="934" y="352" font-size="11" fill="#78350f">4 slot kết quả + 28 Watch</text>
+          <text x="934" y="367" font-size="11" fill="#78350f">Quota 200 ghi offline/ngày</text>
+
+          <!-- Arrows -->
+          <line x1="122" y1="190" x2="122" y2="215" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)" marker-start="url(#arrow)" />
+          <path d="M 215 258 L 242 258 L 242 132 L 268 132" fill="none" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)" marker-start="url(#arrow)" />
+          <line x1="387" y1="196" x2="387" y2="210" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)" marker-start="url(#arrow)" />
+          <line x1="387" y1="296" x2="387" y2="310" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)" marker-start="url(#arrow)" />
+          <path d="M 504 351 L 534 351 L 534 155 L 561 155" fill="none" stroke="#1d4ed8" stroke-width="2" marker-end="url(#arrow-blue)" marker-start="url(#arrow-blue)" />
+          <line x1="812" y1="168" x2="825" y2="168" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)" marker-start="url(#arrow)" />
+          <line x1="688" y1="270" x2="688" y2="283" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)" />
+          <line x1="955" y1="270" x2="955" y2="283" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)" />
+        </svg>
+      </div>
+
+      <!-- Flash Partition Layout Bar -->
+      <h3>Bố cục Flash 16 MiB sau migration B4.0 (đã chạy trên bo thật ngày 03/12)</h3>
+      <div class="flash-bar" aria-label="Bản đồ phân vùng Flash 16 MiB">
+        <div class="flash-seg" style="width: 7%; background: #334155; color: #fff;" title="0x00000–0x1FFFF (128 KiB) Bảo vệ">Bảo vệ</div>
+        <div class="flash-seg" style="width: 25.5%; background: #1d4ed8; color: #fff;" title="ota_0: 0x20000, 4.128.768 B (đang dùng 3,72 MiB = 90,2%)">ota_0 · 3,94 MiB (dùng 90,2%)</div>
+        <div class="flash-seg" style="width: 25.5%; background: #60a5fa; color: #0f172a;" title="ota_1: 0x410000, 4.128.768 B">ota_1 · 3,94 MiB (dự phòng OTA)</div>
+        <div class="flash-seg" style="width: 34%; background: #e2e8f0; color: #334155;" title="assets: 0x800000, 7,75 MiB (không mount SPIFFS)">assets · 7,75 MiB (cấm mount SPIFFS)</div>
+        <div class="flash-seg" style="width: 8%; background: #0f766e; color: #fff;" title="face_store: 0xFC0000, 256 KiB">face_store</div>
+      </div>
+
+      <div class="flash-legend">
+        <div class="legend-item">
+          <span class="swatch" style="background: #334155;"></span>
+          <div><strong>Vùng bảo vệ (0x00000–0x1FFFF):</strong> Bootloader, bảng phân vùng, NVS (16 KiB), <code>otadata</code>, <code>phy_init</code>. Script nạp khóa cứng vùng này và so SHA-256 trước/sau.</div>
+        </div>
+        <div class="legend-item">
+          <span class="swatch" style="background: #1d4ed8;"></span>
+          <div><strong>ota_0 / ota_1 (mỗi ô 4.128.768 B):</strong> Bản Face tích hợp đang chiếm <code>3.722.432 B</code>, còn dư <code>406.336 B</code> (9,8%). Chỉ nạp app vào <code>0x20000</code>.</div>
+        </div>
+        <div class="legend-item">
+          <span class="swatch" style="background: #0f766e;"></span>
+          <div><strong>face_store (0xFC0000, 256 KiB):</strong> Tách từ cuối phân vùng <code>assets</code> (đã kiểm trống 100% <code>0xFF</code> trước khi ghi 3.072 B tại <code>0x8000</code>).</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: How we did it -->
+    <section id="cach-lam" class="card">
+      <div class="section-head">
+        <h2><span class="section-num">02</span>Cách thức thực hiện trong tuần</h2>
+        <span class="pill blue">Làm cuốn chiếu theo 6 lớp · Chặn lỗi sớm từ trên máy</span>
+      </div>
+      <p class="section-desc">
+        Thay vì đổ thẳng Camera + ESP-DL + Lưu trữ vào firmware <code>kit-console</code> ngay từ đầu (rất khó khoanh lỗi),
+        tuần này đi theo thứ tự bóc tách từng rủi ro, đo chắc từng lớp rồi mới ghép lại:
+      </p>
+
+      <div class="method-grid">
+        <div class="method-box">
+          <div class="method-step">Bước 1 · B0 – B1 (30/11)</div>
+          <div class="method-title">Cắt kernel ESP-DL thay vì đổi ô OTA</div>
+          <p class="method-text">
+            Bản mẫu gốc nặng <code>3,32 MB</code>, nếu ghép vào <code>kit-console</code> sẽ vượt ô <code>ota_0</code>.
+            Ta trích đúng <strong>6 op / 10 kernel <code>tie728</code></strong> từ 3 model ghim để giảm ngay <code>828,5 KiB</code> (-24,94%),
+            giữ nguyên được cơ chế OTA 2 ô.
+          </p>
+        </div>
+
+        <div class="method-box teal">
+          <div class="method-step">Bước 2 · B2 – B3 (01–02/12)</div>
+          <div class="method-title">Chứng minh từng phần cứng qua harness UART0</div>
+          <p class="method-text">
+            Dùng project riêng <code>firmware/face-ai</code> (profile <code>b2</code>, <code>b3</code>) chạy độc lập trên bo thật để chốt chân OV3660,
+            hướng ảnh (<code>rot 0°</code>, <code>RGB565BE</code>), tốc độ và rò rỉ bộ nhớ (100 lượt liên tiếp). Xong mỗi buổi đều nạp trả <code>kit-console 0.2.2</code>.
+          </p>
+        </div>
+
+        <div class="method-box">
+          <div class="method-step">Bước 3 · B3.1 &amp; B4 (02–03/12)</div>
+          <div class="method-title">Tách lõi C++17 thuần &amp; fuzz trước khi nạp</div>
+          <p class="method-text">
+            Viết <code>FaceService</code>, <code>FaceStore</code> (KFDB/KFDM v1), <code>HMAC</code>, <code>KFEO</code> và <code>face_labels</code> bằng C++17 không phụ thuộc ESP-IDF.
+            Chạy trên máy với ASan/UBSan, mô phỏng NOR Flash mất điện giữa chừng và <strong>2.048 đầu vào fuzz</strong> trước khi đụng phần cứng.
+          </p>
+        </div>
+
+        <div class="method-box teal">
+          <div class="method-step">Bước 4 · B4.0 &amp; B4 (03/12)</div>
+          <div class="method-title">Migration bảng phân vùng có kiểm soát</div>
+          <p class="method-text">
+            Sao lưu toàn bộ 16 MiB flash ngoài Git (SHA-256), xác minh 256 KiB cuối trống <code>0xFF</code>, rồi chỉ ghi đúng <code>3.072 B</code> tại <code>0x8000</code>.
+            Sau đó kiểm chứng 7 ca lỗi tiêm trực tiếp trên bo (mất điện pha ghi, rollback quyền, sai model, wipe dở).
+          </p>
+        </div>
+
+        <div class="method-box indigo">
+          <div class="method-step">Bước 5 · B5.0 – B5.4 (04/12)</div>
+          <div class="method-title">Chốt hợp đồng MQTT v1.1 trước, ghép 3 tầng sau</div>
+          <p class="method-text">
+            Giữ nguyên 5 topic và 12 rule ACL cũ, tạo fixture JSON dùng chung giữa C++ và TypeScript.
+            Sau đó ghép đồng bộ: Firmware Core 1 (<code>B5.2</code>) → Backend MariaDB v6 có <code>event_dedup</code> ACID (<code>B5.3</code>) → Web Console (<code>B5.4</code>).
+          </p>
+        </div>
+
+        <div class="method-box amber">
+          <div class="method-step">Bước 6 · Chuẩn hóa &amp; Soi bộ nhớ (05/12)</div>
+          <div class="method-title">Gom công cụ, tái thiết kế Web &amp; đo thực tế</div>
+          <p class="method-text">
+            Tạo launcher <code>./iot</code> thay lệnh rời rạc, tổ chức Web thành 4 tab Swiss Light, thêm tên người trên LCD,
+            và đọc file <code>.map</code> + log UART 65 s để khoanh chính xác 7 nguyên nhân gây cạn RAM nội/IRAM cho tuần sau.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: Detailed Task Tracker Table -->
+    <section id="dau-viec" class="card">
+      <div class="section-head">
+        <h2><span class="section-num">03</span>Bảng theo dõi chi tiết các đầu việc trong tuần</h2>
+        <span class="filter-count" id="rowCount">Hiển thị 17 / 17 đầu việc</span>
+      </div>
+      <p class="section-desc">
+        Tách bạch rõ 3 mức độ xác minh: <strong>Đã đo bo thật</strong> (có log UART trên ESP32-S3),
+        <strong>Pass máy/build</strong> (đạt test host/DB/CI nhưng chưa chạy đủ ca trên bo), và
+        <strong>Đang làm / Kế hoạch</strong> (chưa commit trên nhánh hiện tại).
+      </p>
+
+      <div class="filter-bar">
+        <div class="filter-group" id="statusFilters">
+          <button class="filter-btn active" data-filter="all">Tất cả</button>
+          <button class="filter-btn" data-filter="hw">Đã đo bo thật</button>
+          <button class="filter-btn" data-filter="host">Pass máy / Build</button>
+          <button class="filter-btn" data-filter="wip">Đang làm / Kế hoạch</button>
+        </div>
+        <div class="filter-group" id="layerFilters">
+          <button class="filter-btn active" data-layer="all">Mọi mảng</button>
+          <button class="filter-btn" data-layer="fw">Firmware &amp; AI</button>
+          <button class="filter-btn" data-layer="web">Backend &amp; Web</button>
+          <button class="filter-btn" data-layer="ops">Tooling &amp; CI</button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table id="taskTable">
+          <thead>
+            <tr>
+              <th>Ngày</th>
+              <th>Đầu việc</th>
+              <th>Mảng</th>
+              <th>Cách làm cụ thể</th>
+              <th>Kết quả đo / Bằng chứng</th>
+              <th>Trạng thái</th>
+            </tr>
+          </thead>
+          <tbody>
+            <!-- Mon 30/11 -->
+            <tr data-status="hw" data-layer="fw">
+              <td class="day-cell">Thứ 2<span class="day-date">30/11</span><span class="pr-tag">PR #8</span></td>
+              <td><strong>B0 &amp; B1: Cắt kernel ESP-DL &amp; đo suy luận mẫu trên bo</strong></td>
+              <td><span class="badge layer-fw">Firmware &amp; AI</span></td>
+              <td>Xuất <code>face_models.compile_req.yml</code> (6 op, 10 kernel <code>tie728</code>); chuyển boot về <code>ota_0</code> bằng OTA <code>0.2.2</code> rồi nạp app-only kiểm thử ảnh mẫu <code>bill1.jpg</code>.</td>
+              <td>Binary giảm từ <code>3,32 MB</code> → <code>2,49 MB</code> (<strong>-24,94%</strong>). Bo đạt <code>SMOKE_PASS</code>: detect <code>40,2 ms</code>, feature <code>250,7 ms</code>, tổng <code>291 ms</code>, <code>min_int = 230 KiB</code>.</td>
+              <td><span class="badge hw">Đã đo bo thật</span></td>
+            </tr>
+            <tr data-status="hw" data-layer="web">
+              <td class="day-cell">Thứ 2<span class="day-date">30/11</span><span class="pr-tag">PR #8</span></td>
+              <td><strong>Script 1 lệnh tunnel &amp; nâng cấp Web Console v1</strong></td>
+              <td><span class="badge layer-web">Backend &amp; Web</span></td>
+              <td>Gom MariaDB + Backend + Cloudflare Tunnel vào <code>scripts/kit-console-tunnel.sh</code>; làm mới UI <code>tools/kit-console/web/</code> không dùng CDN ngoài.</td>
+              <td>3 tiến trình chạy ổn định (<code>HTTP 200</code> qua domain thật); build TS/Vite + 4/4 bước local test đạt.</td>
+              <td><span class="badge hw">Đã chạy thật</span></td>
+            </tr>
+
+            <!-- Tue 01/12 -->
+            <tr data-status="hw" data-layer="fw">
+              <td class="day-cell">Thứ 3<span class="day-date">01/12</span><span class="pr-tag">PR #9</span></td>
+              <td><strong>B2: Driver Camera OV3660 &amp; phát hiện mặt trực tiếp</strong></td>
+              <td><span class="badge layer-fw">Firmware &amp; AI</span></td>
+              <td>Viết <code>camera_ov3660.hpp/.cpp</code> (14 chân đúng datasheet, <code>static_assert</code> không trùng 9 chân LCD/loa, RAII trả buffer); build <code>--profile b2</code>, QVGA <code>320×240</code> 2 buffer trong PSRAM.</td>
+              <td>Bo đạt <code>CAM_B2_PASS</code>: nhận đúng <code>OV3660 (0x3660)</code>, hướng gốc <code>0°</code>, <code>45/45</code> khung đạt (<code>fail=0</code>), detect <code>35,4 ms</code>, <code>delta_psram = 0 B</code>.</td>
+              <td><span class="badge hw">Đã đo bo thật</span></td>
+            </tr>
+            <tr data-status="host" data-layer="ops">
+              <td class="day-cell">Thứ 3<span class="day-date">01/12</span><span class="pr-tag">PR #9</span></td>
+              <td><strong>Chuẩn hóa quy trình nạp an toàn vào skill &amp; AGENTS.md</strong></td>
+              <td><span class="badge layer-ops">Tooling &amp; CI</span></td>
+              <td>Đóng gói quy trình cắt kernel, kiểm <code>otadata</code>, nạp <code>ota_0</code> và thu log UART vào <code>.agents/skills/esp32-s3-camera-ai/</code>.</td>
+              <td>Áp dụng nhất quán xuyên suốt các buổi nạp B2, B3, B4, B5; không lần nào làm hỏng NVS hay bootloader.</td>
+              <td><span class="badge host">Đã áp dụng</span></td>
+            </tr>
+
+            <!-- Wed 02/12 -->
+            <tr data-status="host" data-layer="web">
+              <td class="day-cell">Thứ 4<span class="day-date">02/12</span><span class="pr-tag">PR #10</span></td>
+              <td><strong>Chuyển Web Console sang giao diện nền sáng</strong></td>
+              <td><span class="badge layer-web">Backend &amp; Web</span></td>
+              <td>Đổi token màu trong <code>style.css</code> từ nền tối sang nền sáng dễ đọc ngoài trời, giữ nguyên API và CSRF.</td>
+              <td>Build TypeScript/Vite đạt, không phát sinh dependency mới.</td>
+              <td><span class="badge host">Pass build</span></td>
+            </tr>
+            <tr data-status="host" data-layer="web">
+              <td class="day-cell">Thứ 4<span class="day-date">02/12</span><span class="pr-tag">PR #11</span></td>
+              <td><strong>Backend tự phục hồi phiên MariaDB &amp; endpoint /api/health</strong></td>
+              <td><span class="badge layer-web">Backend &amp; Web</span></td>
+              <td>Kiểm tra kết nối trước khi query, gom các request chờ 1 lần nối lại + lấy lại <code>GET_LOCK</code>; thêm kiểm tra DB vào <code>kit-console-tunnel.sh status</code>.</td>
+              <td>MariaDB tạm đạt <strong>68/68 ca</strong> (+6 ca mới về rớt phiên, rollback, bật/tắt DB). Chưa thử sleep/wake thật trên Mac.</td>
+              <td><span class="badge host">Pass DB test</span></td>
+            </tr>
+            <tr data-status="host" data-layer="ops">
+              <td class="day-cell">Thứ 4<span class="day-date">02/12</span><span class="pr-tag">PR #11</span></td>
+              <td><strong>Đổi tên firmware/face-ai &amp; tạo SSOT Firmware Registry</strong></td>
+              <td><span class="badge layer-ops">Tooling &amp; CI</span></td>
+              <td>Gom cấu hình build về <code>config/firmware.json</code> và <code>scripts/firmware.py</code>, bỏ gắn cứng đường dẫn hay tên file <code>.bin</code> trong script.</td>
+              <td><code>test_firmware_registry.py</code> đạt 10/10; <code>check_repository.py</code> đạt PASS.</td>
+              <td><span class="badge host">Pass test</span></td>
+            </tr>
+            <tr data-status="hw" data-layer="fw">
+              <td class="day-cell">Thứ 4<span class="day-date">02/12</span><span class="pr-tag">PR #11</span></td>
+              <td><strong>B3.1 &amp; B3.2: FaceService C++17 &amp; harness enroll/match qua UART0</strong></td>
+              <td><span class="badge layer-fw">Firmware &amp; AI</span></td>
+              <td>Viết <code>kit::FaceService</code> (32 mẫu, 5 mẫu/người, <code>threshold 0.55</code>, <code>margin 0.08</code>, tách trường <code>nearest_*</code>) và nối vào OV3660 + ESP-DL (<code>--profile b3</code>).</td>
+              <td>Bo đạt <strong>5/6 ca</strong>: match <code>u01</code> 5/5 (0.85–0.91), chặn người lạ, chặn <code>AMBIGUOUS</code> &amp; <code>USER_LIMIT</code>; 5 lô <code>match 100</code> đạt <strong>0 byte rò</strong>. (Ca 5: 2 mặt thật chưa đo vì chỉ có 1 người).</td>
+              <td><span class="badge hw">Đã đo bo thật</span></td>
+            </tr>
+
+            <!-- Thu 03/12 -->
+            <tr data-status="host" data-layer="ops">
+              <td class="day-cell">Thứ 5<span class="day-date">03/12</span><span class="pr-tag">PR #12</span></td>
+              <td><strong>Thiết lập CI GitHub Actions (2 job kiểm tra tự động)</strong></td>
+              <td><span class="badge layer-ops">Tooling &amp; CI</span></td>
+              <td>Job 1: Gitleaks, Cppcheck, Ruff, ShellCheck, ClangFormat 18, kiểm pinout &amp; registry. Job 2: Build Web, kiểm URL ngoài, host test C++17 với ASan/UBSan.</td>
+              <td>Chạy tự động trên mỗi PR/push; sửa lỗi <code>cppcheck</code> và <code>shellcheck SC2054</code> để toàn bộ pipeline xanh.</td>
+              <td><span class="badge host">Pass CI</span></td>
+            </tr>
+            <tr data-status="hw" data-layer="fw">
+              <td class="day-cell">Thứ 5<span class="day-date">03/12</span><span class="pr-tag">PR #13</span></td>
+              <td><strong>B4.0 &amp; B4: Phân vùng face_store (256 KiB) &amp; FaceStore bền vững</strong></td>
+              <td><span class="badge layer-fw">Firmware &amp; AI</span></td>
+              <td>Chạy script migration chỉ ghi <code>3.072 B</code> ở <code>0x8000</code> (đã backup 16 MiB ngoài Git). Viết <code>FaceStore</code> KFDB/KFDM v1 (2 slot A/B, ghi 2 pha, xóa vật lý slot cũ, khóa nhận diện khi rollback/hỏng).</td>
+              <td>Bo đạt <strong>7/7 ca</strong>: reboot giữ mẫu, xóa vật lý + không lệch ID, chặn <code>ROLLBACK_DETECTED</code>, <code>MODEL_MISMATCH</code>, phục hồi <code>WIPE_PENDING</code>, <code>delta=0 B</code>. Host pass 2.048 fuzz.</td>
+              <td><span class="badge hw">Đã đo bo thật</span></td>
+            </tr>
+
+            <!-- Fri 04/12 -->
+            <tr data-status="host" data-layer="fw">
+              <td class="day-cell">Thứ 6<span class="day-date">04/12</span><span class="pr-tag">PR #14</span></td>
+              <td><strong>B5.0 &amp; B5.1: Hợp đồng MQTT v1.1, HMAC-SHA256 &amp; Outbox KFEO</strong></td>
+              <td><span class="badge layer-fw">Firmware &amp; AI</span></td>
+              <td>Chốt JSON fixture chung (49 vector); viết HMAC streaming (mbedTLS/OpenSSL), Outbox KFEO 2 sector (4 kết quả + 28 Watch, quota 200/ngày), bộ kiểm khung enroll giữ yên 3s.</td>
+              <td>Build/verify 4 cấu hình đạt; host ASan/UBSan đạt 49 vector MQTT + 4 RFC 4231 + 7 golden vector + mô phỏng mất điện.</td>
+              <td><span class="badge host">Pass build/host</span></td>
+            </tr>
+            <tr data-status="hw" data-layer="fw">
+              <td class="day-cell">Thứ 6<span class="day-date">04/12</span><span class="pr-tag">PR #14</span></td>
+              <td><strong>B5.2: Tích hợp Worker Core 1, LVGL Face ID &amp; LED GPIO2 vào kit-console</strong></td>
+              <td><span class="badge layer-fw">Firmware &amp; AI</span></td>
+              <td>Nối worker <code>kit_face</code> Core 1, khóa NVS <code>face_sec</code>, nút BOOT ngắn xác nhận enroll, OTA arbiter, giao diện vòng tiến độ LVGL, LED GPIO2 non-blocking và tự chuyển đổi kho B4 rỗng.</td>
+              <td>Build <code>--profile face</code> nặng <code>3.718.656 B</code> (dư <code>410 KiB</code>). Đã nạp app-only boot ổn định trên bo thật (<code>state=VALID</code>, TLS OK); chưa chạy hết kịch bản B5.5.</td>
+              <td><span class="badge hw">Boot ổn · Chưa xong B5.5</span></td>
+            </tr>
+            <tr data-status="host" data-layer="web">
+              <td class="day-cell">Thứ 6<span class="day-date">04/12</span><span class="pr-tag">PR #14</span></td>
+              <td><strong>B5.3 &amp; B5.4: MariaDB v6 (6 bảng Face), API &amp; giao diện Face AI</strong></td>
+              <td><span class="badge layer-web">Backend &amp; Web</span></td>
+              <td>Thêm 6 bảng Face, <code>event_dedup</code> ACID, tự phân trang <code>face.sync</code>, khóa thao tác khi kho lùi thế hệ; làm panel Face AI có chú giải <code>(i)</code> và xác nhận xóa trắng 2 lớp.</td>
+              <td>MariaDB tạm + TLS mock đạt <strong>79/79 ca</strong>; 3 bộ test trình duyệt (capability 0.2.2, BOOT, rollback, wipe) đạt.</td>
+              <td><span class="badge host">Pass DB &amp; Mock</span></td>
+            </tr>
+
+            <!-- Sat 05/12 -->
+            <tr data-status="host" data-layer="web">
+              <td class="day-cell">Thứ 7<span class="day-date">05/12</span><span class="pr-tag">PR #15</span></td>
+              <td><strong>Tái thiết kế Web Console thành bố cục 4 tab Swiss Light</strong></td>
+              <td><span class="badge layer-web">Backend &amp; Web</span></td>
+              <td>Chia quản trị thiết bị thành 4 tab (Điều khiển, Face AI, OTA, Nhật ký) có phím tắt ARIA; tách sub-view Danh bạ/Lịch sử; nâng cấp popover chú giải bấm mở.</td>
+              <td>Build TS/Vite đạt, giữ nguyên API/CSRF và khả năng chạy offline không CDN.</td>
+              <td><span class="badge host">Pass build</span></td>
+            </tr>
+            <tr data-status="host" data-layer="ops">
+              <td class="day-cell">Thứ 7<span class="day-date">05/12</span><span class="pr-tag">HEAD</span></td>
+              <td><strong>Thêm launcher ./iot v1 &amp; tự reconfigure Kconfig</strong></td>
+              <td><span class="badge layer-ops">Tooling &amp; CI</span></td>
+              <td>Tạo script <code>./iot</code> ở gốc repo chuyển tiếp vào <code>scripts/firmware.py</code>, kiểm tra đối số/profile rõ ràng, cập nhật CI kiểm thử launcher.</td>
+              <td>Test registry/CLI đạt PASS, tài liệu <code>build-va-ci.md</code> đã đồng bộ. (Đang ở nhánh <code>features/iot-cli-v1</code>).</td>
+              <td><span class="badge host">Pass test</span></td>
+            </tr>
+            <tr data-status="wip" data-layer="fw">
+              <td class="day-cell">Thứ 7<span class="day-date">05/12</span><span class="pr-tag">WIP</span></td>
+              <td><strong>Hiển thị tên tiếng Việt trên LCD khi nhận diện thành công</strong></td>
+              <td><span class="badge layer-fw">Firmware &amp; AI</span></td>
+              <td>Lưu bảng tên <code>face_labels/table</code> trong NVS (≤ <code>2.226 B</code>), tách khỏi <code>face_sec</code>; cắt tên theo biên UTF-8 vừa 3 dòng LCD; lệch epoch/gen thì tự fallback về <code>ID: ...</code>.</td>
+              <td>Build 3 profile đạt (Face <code>3.722.416 B</code>, tăng <code>2.640 B</code>), host ASan/UBSan đạt. <strong>Chưa commit &amp; chưa đo đủ ca trên bo thật.</strong></td>
+              <td><span class="badge wip">Đang làm (WIP)</span></td>
+            </tr>
+            <tr data-status="wip" data-layer="fw">
+              <td class="day-cell">Thứ 7<span class="day-date">05/12</span><span class="pr-tag">Kế hoạch</span></td>
+              <td><strong>Soi bộ nhớ bản B5 (65 s), lập Đặc tả RAM 4 tầng &amp; Kế hoạch tuần sau</strong></td>
+              <td><span class="badge layer-fw">Firmware &amp; AI</span></td>
+              <td>Đọc log UART 65 s + file <code>.map</code> của <code>build-face</code>, xác định 7 nguyên nhân cạn RAM nội/IRAM; viết đặc tả quản lý bộ nhớ và kế hoạch <code>door.unlock</code> + đăng ký đa góc.</td>
+              <td>Hoàn thành 2 tài liệu đặc tả &amp; lộ trình 07/12–13/12. <strong>Chưa sửa Kconfig hay mã tối ưu RAM.</strong></td>
+              <td><span class="badge wip">Đã chốt đặc tả</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Section 4: Measurable Results -->
+    <section id="ket-qua" class="card">
+      <div class="section-head">
+        <h2><span class="section-num">04</span>Kết quả thực hiện bằng số liệu</h2>
+        <span class="pill teal">Mọi số liệu lấy từ log đo thật, .map và kết quả test</span>
+      </div>
+
+      <!-- Visual Charts -->
+      <div class="chart-grid">
+        <!-- Chart 1: Binary size evolution -->
+        <div class="chart-box">
+          <div class="chart-title">
+            <span>Dung lượng Firmware trong ô ota_0 (giới hạn 4.128.768 B)</span>
+            <span class="pill slate">Flash</span>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label"><strong>B0 gốc (chưa cắt ESP-DL)</strong><span class="bar-val">3.321.584 B (80,5%)</span></div>
+            <div class="track"><div class="fill" style="width: 80.5%; background: #94a3b8;"></div></div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label"><strong>B1 sau cắt kernel (-828,5 KiB)</strong><span class="bar-val">2.493.072 B (60,4%)</span></div>
+            <div class="track"><div class="fill" style="width: 60.4%; background: #0f766e;"></div></div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label"><strong>B4 harness (Cam + AI + FaceStore)</strong><span class="bar-val">2.632.048 B (63,7%)</span></div>
+            <div class="track"><div class="fill" style="width: 63.7%; background: #0284c7;"></div></div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label"><strong>B5 tích hợp đầy đủ (+ MQTT + LCD + tên)</strong><span class="bar-val">3.722.432 B (90,2%)</span></div>
+            <div class="track"><div class="fill" style="width: 90.2%; background: #1d4ed8;"></div></div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label"><strong>Kit Console bản MQTT thuần (không Face)</strong><span class="bar-val">1.263.536 B (30,6%)</span></div>
+            <div class="track"><div class="fill" style="width: 30.6%; background: #64748b;"></div></div>
+          </div>
+        </div>
+
+        <!-- Chart 2: AI Inference latency breakdown -->
+        <div class="chart-box">
+          <div class="chart-title">
+            <span>Thời gian 1 lượt nhận diện trên ESP32-S3 (240 MHz)</span>
+            <span class="pill teal">~291 ms · 3,4 khung/s</span>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label"><strong>1. Phát hiện mặt (MSR/MNP_S8_V1)</strong><span class="bar-val">35,4 – 40,4 ms (~14%)</span></div>
+            <div class="track"><div class="fill" style="width: 14%; background: #0284c7;"></div></div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label"><strong>2. Trích vector 512 chiều (MFN_S8_V1)</strong><span class="bar-val">250,7 – 253,7 ms (~86%)</span></div>
+            <div class="track"><div class="fill" style="width: 86%; background: #1d4ed8;"></div></div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-label"><strong>3. So khớp Cosine (≤ 32 mẫu đã chuẩn hóa)</strong><span class="bar-val">&lt; 1,0 ms (&lt;0,4%)</span></div>
+            <div class="track"><div class="fill" style="width: 2%; background: #0f766e;"></div></div>
+          </div>
+          <div class="callout ok" style="margin-top: 14px; padding: 10px 12px; font-size: 13px;">
+            <strong>Kết luận thực dụng:</strong> Bước so khớp trong PSRAM đã dưới 1 ms. Vì vậy <em>không</em> cần dời bảng mẫu sang RAM nội — giữ RAM nội cho Wi-Fi/TLS và OTA quan trọng hơn nhiều.
+          </div>
+        </div>
+      </div>
+
+      <!-- Benchmark Summary Table -->
+      <h3>Đối chiếu số liệu đo trên bo ESP32-S3 thật qua các chặng</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Chặng đo trên bo</th>
+              <th>Độ trễ Detect (p50 / p95)</th>
+              <th>Độ trễ Feature (MFN)</th>
+              <th>RAM nội thấp nhất (min_int)</th>
+              <th>PSRAM trống</th>
+              <th>Rò rỉ bộ nhớ</th>
+              <th>Kết luận</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>B1 — Ảnh mẫu cố định</strong><br><span style="color:var(--text-subtle);font-size:12px;">30/11 · 20 lượt đo</span></td>
+              <td class="num">40,2 / 40,2 ms</td>
+              <td class="num">250,7 ms</td>
+              <td class="num">235.747 B (~230 K)</td>
+              <td class="num">4,27 MiB</td>
+              <td class="num">Ổn định</td>
+              <td><span class="badge hw">SMOKE_PASS</span></td>
+            </tr>
+            <tr>
+              <td><strong>B2 — Camera OV3660</strong><br><span style="color:var(--text-subtle);font-size:12px;">01/12 · 45 khung sống</span></td>
+              <td class="num">35,4 / 42,0 ms</td>
+              <td class="num">251,3 ms</td>
+              <td class="num">193.207 B (~189 K)</td>
+              <td class="num">4,10 MiB</td>
+              <td class="num">PSRAM 0 B · Int +64 B</td>
+              <td><span class="badge hw">CAM_B2_PASS</span></td>
+            </tr>
+            <tr>
+              <td><strong>B3 — FaceService RAM</strong><br><span style="color:var(--text-subtle);font-size:12px;">02/12 · 5 lô × 100 lượt</span></td>
+              <td class="num">40,4 / 41,8 ms</td>
+              <td class="num">253,7 ms</td>
+              <td class="num">165.943 B (~162 K)</td>
+              <td class="num">4,10 MiB</td>
+              <td class="num"><strong>0 B / 0 B</strong></td>
+              <td><span class="badge hw">5/6 ca PASS</span></td>
+            </tr>
+            <tr>
+              <td><strong>B4 — FaceStore Flash</strong><br><span style="color:var(--text-subtle);font-size:12px;">03/12 · 7 ca tiêm lỗi</span></td>
+              <td class="num">~40 ms</td>
+              <td class="num">~251 ms</td>
+              <td class="num">157.111 B (~153 K)</td>
+              <td class="num">4,09 MiB</td>
+              <td class="num"><strong>0 B / 0 B</strong></td>
+              <td><span class="badge hw">7/7 ca PASS</span></td>
+            </tr>
+            <tr style="background: #fef2f2;">
+              <td><strong>B5 — Tích hợp đầy đủ</strong><br><span style="color:var(--red);font-size:12px;">05/12 · Wi-Fi + TLS + Cam + LCD (65 s)</span></td>
+              <td class="num">Chưa đo lô B5.5</td>
+              <td class="num">Chưa đo lô B5.5</td>
+              <td class="num" style="color:var(--red);font-weight:700;">18.775 B (18,3 K)</td>
+              <td class="num">3,00 MiB</td>
+              <td class="num" style="color:var(--amber);">PSRAM tụt 53 K (cần đo 10p)</td>
+              <td><span class="badge risk">Boot OK · Cạn RAM nội</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Section 5: Bottlenecks, Unverified Gaps, Next Week -->
+    <section id="rui-ro" class="card">
+      <div class="section-head">
+        <h2><span class="section-num">05</span>Nút thắt vừa lộ, phần chưa kiểm chứng &amp; tuần sau</h2>
+        <span class="pill red">Ưu tiên số 1: Giải cứu RAM nội &amp; IRAM</span>
+      </div>
+
+      <!-- Memory Pressure Visual -->
+      <div class="chart-box" style="background: #fff; margin-bottom: 18px;">
+        <div class="chart-title">
+          <span>Thực trạng mất cân đối bộ nhớ trên bản tích hợp B5 (đo ngày 05/12)</span>
+          <span class="badge risk">Chặn OTA (OTA_LOW_MEMORY)</span>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label">
+            <strong>Static IRAM (16.383 / 16.384 B) — Còn đúng 1 byte!</strong>
+            <span class="bar-val" style="color: var(--red);">99,99% đầy → Mục tiêu trống ≥ 8–19 KiB</span>
+          </div>
+          <div class="track"><div class="fill" style="width: 99.9%; background: #dc2626;"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label">
+            <strong>Internal Heap lúc chạy thật (min 18,3 KiB · khối lớn nhất 12,5 KiB)</strong>
+            <span class="bar-val" style="color: var(--red);">Thấp hơn ngưỡng OTA 64 KiB / 14,3 KiB</span>
+          </div>
+          <div class="track"><div class="fill" style="width: 93%; background: #ea580c;"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label">
+            <strong>Octal PSRAM (còn trống ~3,00 / 8,00 MiB)</strong>
+            <span class="bar-val" style="color: var(--teal);">Đang rất dư — cần đẩy đệm Wi-Fi/lwIP và cấp phát nhỏ sang đây</span>
+          </div>
+          <div class="track"><div class="fill" style="width: 62%; background: #0f766e;"></div></div>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div class="callout danger" style="margin-top: 0;">
+          <div class="callout-title">Tại sao RAM nội tụt mạnh ở bản B5? (Đã soi xong mã nguồn)</div>
+          <ul class="clean">
+            <li><code>SPIRAM_MALLOC_ALWAYSINTERNAL = 16 KiB</code> ép mọi cấp phát nhỏ của ESP-DL, LVGL, cJSON, HTTP vào RAM nội thay vì PSRAM.</li>
+            <li>Wi-Fi/lwIP chưa bật đẩy buffer sang PSRAM, đồng thời giữ <code>WIFI_IRAM_OPT=y</code> ngốn ~17,7 KiB IRAM.</li>
+            <li><code>update_snapshot()</code> chạy <strong>20 lần/giây</strong> dù Portal AP đã đóng, tạo 500–800 phép <code>malloc/free</code>/giây gây phân mảnh heap.</li>
+            <li><code>esp32-camera</code> đang biên dịch đủ 13 cảm biến (chỉ dùng OV3660); LVGL đang bật cả ví dụ mẫu (<code>LV_BUILD_EXAMPLES</code>).</li>
+            <li><code>idf.py reconfigure</code> không tự ghi đè <code>sdkconfig-face</code> cũ nên vài cờ tối ưu chưa có hiệu lực.</li>
+          </ul>
+        </div>
+
+        <div class="callout warn" style="margin-top: 0;">
+          <div class="callout-title">Các phần CHƯA kiểm chứng trên phần cứng thật</div>
+          <ul class="clean">
+            <li><strong>Nghiệm thu tích hợp B5.5 (G4/G5):</strong> Chưa chạy 100 lệnh LCD + theo dõi 2 giờ khi Camera + Face AI + MQTT + LCD chạy chung; chưa thử ngắt mạng/broker/DB, outbox đầy và mất ACK trên bo thật.</li>
+            <li><strong>Rút nguồn vật lý đúng lúc ghi flash (T22):</strong> Mới kiểm bằng lệnh tiêm lỗi phần mềm và mô phỏng NOR Flash.</li>
+            <li><strong>Hiển thị tên trên LCD (<code>face_labels</code>):</strong> Mới pass build và host test; chưa thử tên dài/có dấu, reboot và xóa mẫu trên bo.</li>
+            <li><strong>2 mặt thật cùng lúc (Ca 5 B3):</strong> Mới kiểm trong unit test trên máy do thực nghiệm chỉ có 1 người.</li>
+            <li><strong>Chống giả mạo (liveness):</strong> Hệ thống chưa phân biệt được mặt thật với ảnh/video chiếu vào camera.</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Next week roadmap -->
+      <h3>Lộ trình tuần sau (T2 07/12 → CN 13/12/2026)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Nhiệm vụ</th>
+              <th>Ngày dự kiến</th>
+              <th>Việc cần làm</th>
+              <th>Tiêu chí đạt</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Nhiệm vụ 0 (Bắt buộc)</strong><br>Tối ưu RAM nội &amp; IRAM</td>
+              <td class="day-cell">T2 · 07/12</td>
+              <td>Bật đẩy Wi-Fi/lwIP sang PSRAM, hạ ngưỡng <code>ALWAYSINTERNAL</code> xuống 2–4 KiB, tắt <code>WIFI_IRAM_OPT</code>, sửa <code>update_snapshot()</code> 20 Hz, tắt driver camera &amp; widget thừa.</td>
+              <td>IRAM trống ≥ 8 KiB, bo chạy ≥ 3–10 phút đạt <code>min_int &gt; 80 KiB</code>, <code>largest &gt; 50 KiB</code>, PSRAM không tụt đều, mở lại được OTA.</td>
+            </tr>
+            <tr>
+              <td><strong>Nhiệm vụ 1</strong><br>Lệnh mở khóa cửa (<code>door.unlock</code>)</td>
+              <td class="day-cell">T2, T4–T5<br><span class="day-date">07, 09–10/12</span></td>
+              <td>Khảo sát chân trống không glitch khi boot/mất điện; chốt hợp đồng MQTT (TTL 5–10s, chống mở lặp QoS 1, hẹn giờ tự ngắt cứng); làm core C++17 + API/UI xác nhận 2 bước (thử mức LED/mô phỏng trước relay thật).</td>
+              <td>Host test ASan/UBSan + test MariaDB/TLS PASS; không tự kích mở khi reset, mất mạng hay nhận trùng gói QoS 1.</td>
+            </tr>
+            <tr>
+              <td><strong>Nhiệm vụ 2</strong><br>Đăng ký khuôn mặt đa góc</td>
+              <td class="day-cell">T3, T6<br><span class="day-date">08, 11/12</span></td>
+              <td>Dùng 5 keypoints có sẵn của <code>MSR/MNP</code> để tính góc mặt (yaw/pitch/roll, tốn ~0 B RAM); so sánh lưu 3 mẫu đa góc vs gộp mẫu; làm hướng dẫn 3 bước (Thẳng → Trái → Phải) trên LCD.</td>
+              <td>Chốt phương án + code core C++17 PASS host test; hủy sạch nếu hết giờ giữa chừng, không lưu dở dang.</td>
+            </tr>
+            <tr>
+              <td><strong>Nghiệm thu &amp; Chốt sổ</strong></td>
+              <td class="day-cell">T7 – CN<br><span class="day-date">12 – 13/12</span></td>
+              <td>Khi được phép nạp: kiểm chứng <code>door.unlock</code>, đo đối chứng nhận diện 1 góc vs 3 góc, đo lại tên LCD &amp; RAM; cập nhật sổ tiến độ.</td>
+              <td>Có log UART ngoài Git và bảng số liệu đối chứng thực tế (TAR/FAR/margin/RAM).</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer>
+      Tổng hợp ngày 05/12/2026 từ lịch sử Git (PR #8 → #15 + nhánh <code>features/iot-cli-v1</code>), sổ tiến độ và báo cáo benchmark. File HTML độc lập, mở offline không cần Internet.
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      let currentStatus = "all";
+      let currentLayer = "all";
+
+      const rows = Array.from(document.querySelectorAll("#taskTable tbody tr"));
+      const countEl = document.getElementById("rowCount");
+      const statusBtns = document.querySelectorAll("#statusFilters .filter-btn");
+      const layerBtns = document.querySelectorAll("#layerFilters .filter-btn");
+
+      function applyFilters() {
+        let visible = 0;
+        rows.forEach((row) => {
+          const matchStatus = currentStatus === "all" || row.dataset.status === currentStatus;
+          const matchLayer = currentLayer === "all" || row.dataset.layer === currentLayer;
+          const show = matchStatus && matchLayer;
+          row.classList.toggle("hidden-row", !show);
+          if (show) visible++;
+        });
+        countEl.textContent = "Hiển thị " + visible + " / " + rows.length + " đầu việc";
+      }
+
+      statusBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          statusBtns.forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          currentStatus = btn.dataset.filter;
+          applyFilters();
+        });
+      });
+
+      layerBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          layerBtns.forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          currentLayer = btn.dataset.layer;
+          applyFilters();
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
