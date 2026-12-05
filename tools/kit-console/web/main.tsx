@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { createRoot } from "react-dom/client";
 import {
   ActivityIcon,
@@ -6,10 +15,10 @@ import {
   CheckCircleIcon,
   ClockIcon,
   CpuIcon,
+  FaceIcon,
   LogOutIcon,
   RefreshIcon,
   SendIcon,
-  ShieldIcon,
   UploadIcon,
 } from "./icons.js";
 import { api, errorText, showTime } from "./api.js";
@@ -63,6 +72,8 @@ type OtaJob = {
   error_code: string | null;
 };
 
+type WorkspaceTab = "control" | "face" | "ota" | "logs";
+
 const commandLabels: Record<Command["status"], string> = {
   pending: "Đang xếp hàng",
   sent: "Đang gửi tới kit",
@@ -106,6 +117,8 @@ function CommandStatusBadge({ status }: { status: Command["status"] }) {
 }
 
 function Login({ onLogin }: { onLogin: (session: Session) => void }) {
+  const userId = useId();
+  const passId = useId();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -131,14 +144,8 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
 
   return (
     <div className="login-wrap">
-      <section className="login-card" aria-labelledby="login-heading">
+      <section className="login-surface" aria-labelledby="login-heading">
         <div className="login-header">
-          <div className="brand-row">
-            <span className="brand-mark">
-              <ShieldIcon width={18} height={18} />
-            </span>
-            <span className="brand-tag">ESP32-S3 · ACCESS CONSOLE</span>
-          </div>
           <h2 id="login-heading">Đăng nhập quản trị</h2>
           <p>Kết nối và điều khiển thiết bị thuộc tài khoản của bạn.</p>
         </div>
@@ -151,9 +158,12 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
           </div>
         )}
         <form onSubmit={login}>
-          <label className="field">
-            <span className="field-label">Tên đăng nhập</span>
+          <div className="field">
+            <label className="field-label" htmlFor={userId}>
+              Tên đăng nhập
+            </label>
             <input
+              id={userId}
               autoComplete="username"
               value={username}
               required
@@ -161,18 +171,21 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
               placeholder="Nhập tên tài khoản"
               onChange={(e) => setUsername(e.target.value)}
             />
-          </label>
-          <label className="field">
-            <span className="field-label">Mật khẩu</span>
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor={passId}>
+              Mật khẩu
+            </label>
             <input
+              id={passId}
               type="password"
               autoComplete="current-password"
               value={password}
               required
-              placeholder="••••••••"
+              placeholder="Nhập mật khẩu"
               onChange={(e) => setPassword(e.target.value)}
             />
-          </label>
+          </div>
           <button className="btn btn-primary btn-full" disabled={busy}>
             {busy ? "Đang xác thực…" : "Đăng nhập"}
           </button>
@@ -194,6 +207,10 @@ function OtaPanel({
   fresh: boolean;
 }) {
   const path = `admin/devices/${device.id}/ota`;
+  const versionId = useId();
+  const fileId = useId();
+  const releaseId = useId();
+
   const [releases, setReleases] = useState<Release[]>([]);
   const [jobs, setJobs] = useState<OtaJob[]>([]);
   const [selected, setSelected] = useState("");
@@ -337,22 +354,7 @@ function OtaPanel({
   }
 
   return (
-    <section className="panel" aria-labelledby="ota-heading">
-      <div className="panel-header">
-        <h2 id="ota-heading" className="panel-title">
-          <UploadIcon />
-          Cập nhật firmware (OTA)
-        </h2>
-        <div className="device-chips" style={{ marginBottom: 0 }}>
-          <span className="mono-chip">
-            App {device.app_version ?? "chưa rõ"}
-          </span>
-          <span className="mono-chip">
-            Ô boot {device.running_partition ?? "chưa rõ"}
-          </span>
-        </div>
-      </div>
-
+    <>
       {device.ota_state !== "ready" && (
         <div className="alert alert-warn">
           <span className="alert-content">
@@ -384,118 +386,303 @@ function OtaPanel({
         </div>
       )}
 
-      <div className="ota-grid">
-        <form
-          className="ota-subcard"
-          onSubmit={(event) => void upload(event)}
-        >
-          <h3>1. Tải &amp; lưu ảnh firmware</h3>
-          <label className="field">
-            <span className="field-label">Phiên bản nhúng trong ảnh</span>
-            <input
-              required
-              maxLength={31}
-              placeholder="Ví dụ: 0.2.2"
-              value={version}
-              onChange={(event) => setVersion(event.target.value)}
-            />
-          </label>
-          <label className="field">
-            <span className="field-label">Ảnh ứng dụng ESP32-S3 (.bin)</span>
-            <input
-              type="file"
-              accept=".bin,application/octet-stream"
-              disabled={busy}
-              onChange={(event) => {
-                setSha256("");
-                setError("");
-                setFile(event.target.files?.[0] ?? null);
-              }}
-            />
-          </label>
-          {sha256 && (
-            <p className="ota-digest">
-              SHA-256 đã tính trên trình duyệt
-              <code>{sha256}</code>
-            </p>
-          )}
-          <button
-            className="btn btn-secondary btn-full"
-            disabled={busy || !sha256 || !version.trim()}
-          >
-            <UploadIcon />
-            Lưu bản firmware
-          </button>
-        </form>
+      <div className="section-block">
+        <div className="section-head">
+          <h3 className="section-title">Triển khai bản cập nhật</h3>
+          <span className="section-count mono">
+            Đang chạy: {device.app_version ?? "chưa rõ"} · Phân vùng:{" "}
+            {device.running_partition ?? "chưa rõ"}
+          </span>
+        </div>
 
-        <div className="ota-subcard">
-          <h3>2. Chọn bản &amp; kích hoạt</h3>
-          <label className="field">
-            <span className="field-label">Bản firmware đã lưu</span>
-            <select
-              value={selected}
-              onChange={(event) => setSelected(event.target.value)}
+        <div className="ota-split">
+          <form className="ota-col" onSubmit={(event) => void upload(event)}>
+            <h3>Bước 1: Tải và lưu ảnh firmware</h3>
+            <div className="field">
+              <label className="field-label" htmlFor={versionId}>
+                Phiên bản nhúng trong ảnh
+              </label>
+              <input
+                id={versionId}
+                required
+                maxLength={31}
+                placeholder="Ví dụ: 0.2.2"
+                value={version}
+                onChange={(event) => setVersion(event.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label className="field-label" htmlFor={fileId}>
+                Ảnh ứng dụng ESP32-S3 (.bin)
+              </label>
+              <input
+                id={fileId}
+                type="file"
+                accept=".bin,application/octet-stream"
+                disabled={busy}
+                onChange={(event) => {
+                  setSha256("");
+                  setError("");
+                  setFile(event.target.files?.[0] ?? null);
+                }}
+              />
+            </div>
+            {sha256 && (
+              <p className="ota-digest">
+                SHA-256 đã tính trên trình duyệt
+                <code>{sha256}</code>
+              </p>
+            )}
+            <button
+              className="btn btn-secondary btn-full"
+              disabled={busy || !sha256 || !version.trim()}
             >
-              <option value="">Chọn một phiên bản</option>
-              {releases.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.version} · {item.size.toLocaleString("vi-VN")} byte
-                </option>
-              ))}
-            </select>
-          </label>
-          {release && (
-            <p className="ota-digest">
-              SHA-256 của bản chọn
-              <code>{release.sha256}</code>
-            </p>
-          )}
-          <button
-            type="button"
-            className="btn btn-primary btn-full"
-            disabled={!canStart}
-            onClick={() => void start()}
-          >
-            Kích hoạt OTA
-          </button>
+              <UploadIcon width={15} height={15} />
+              Lưu bản firmware
+            </button>
+          </form>
+
+          <div className="ota-col">
+            <h3>Bước 2: Chọn bản và kích hoạt</h3>
+            <div className="field">
+              <label className="field-label" htmlFor={releaseId}>
+                Bản firmware đã lưu
+              </label>
+              <select
+                id={releaseId}
+                value={selected}
+                onChange={(event) => setSelected(event.target.value)}
+              >
+                <option value="">Chọn một phiên bản</option>
+                {releases.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.version} · {item.size.toLocaleString("vi-VN")} byte
+                  </option>
+                ))}
+              </select>
+            </div>
+            {release && (
+              <p className="ota-digest">
+                SHA-256 của bản chọn
+                <code>{release.sha256}</code>
+              </p>
+            )}
+            <button
+              type="button"
+              className="btn btn-primary btn-full"
+              disabled={!canStart}
+              onClick={() => void start()}
+            >
+              Kích hoạt OTA
+            </button>
+          </div>
         </div>
       </div>
 
-      {jobs.length > 0 && (
-        <ul className="ota-jobs" aria-label="Lịch sử cập nhật firmware">
-          {jobs.map((job) => (
-            <li key={job.id} className="ota-job-item">
-              <div className="ota-job-top">
-                <span>
-                  <strong className="mono">{job.version}</strong>{" "}
-                  <span className="sub-text" style={{ display: "inline" }}>
-                    → {job.target_partition}
+      <div className="section-block">
+        <div className="section-head">
+          <h3 className="section-title">
+            Lịch sử cập nhật firmware
+            <span className="section-count">({jobs.length})</span>
+          </h3>
+        </div>
+        {jobs.length === 0 ? (
+          <p className="hint">Chưa có phiên cập nhật OTA nào cho thiết bị này.</p>
+        ) : (
+          <ul className="ota-jobs" aria-label="Lịch sử cập nhật firmware">
+            {jobs.map((job) => (
+              <li key={job.id} className="ota-job-row">
+                <div className="ota-job-top">
+                  <span>
+                    <strong className="mono">{job.version}</strong>{" "}
+                    <span className="sub-text" style={{ display: "inline" }}>
+                      → {job.target_partition}
+                    </span>
                   </span>
-                </span>
-                <span className={`badge badge-${job.status}`}>
-                  {otaLabels[job.status] ?? job.status} · {job.progress}%
-                </span>
-              </div>
-              <div className="progress-track" aria-hidden="true">
-                <div
-                  className={`progress-fill ${
-                    job.status === "failed" || job.status === "timed_out"
-                      ? "over"
-                      : ""
-                  }`}
-                  style={{ width: `${Math.min(100, Math.max(0, job.progress))}%` }}
-                />
-              </div>
-              {job.error_code && (
-                <span className="sub-text">
-                  Mã lỗi <code className="mono">{job.error_code}</code>
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+                  <span className={`badge badge-${job.status} tabular`}>
+                    {otaLabels[job.status] ?? job.status} · {job.progress}%
+                  </span>
+                </div>
+                <div className="progress-track" aria-hidden="true">
+                  <div
+                    className={`progress-fill ${
+                      job.status === "failed" || job.status === "timed_out"
+                        ? "over"
+                        : ""
+                    }`}
+                    style={{
+                      width: `${Math.min(100, Math.max(0, job.progress))}%`,
+                    }}
+                  />
+                </div>
+                {job.error_code && (
+                  <span className="sub-text">
+                    Mã lỗi <code className="mono">{job.error_code}</code>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </>
+  );
+}
+
+function LogsPanel({
+  commands,
+  events,
+  device,
+  onlySelected,
+  setOnlySelected,
+}: {
+  commands: Command[];
+  events: DeviceEvent[] | undefined;
+  device: Device | undefined;
+  onlySelected: boolean;
+  setOnlySelected: (value: boolean) => void;
+}) {
+  return (
+    <>
+      <div className="section-block">
+        <div className="section-head">
+          <h3 id="commands-heading" className="section-title">
+            Lịch sử lệnh LCD
+            <span className="section-count">({commands.length})</span>
+          </h3>
+        </div>
+        {!commands.length ? (
+          <p className="hint">Chưa có lệnh LCD nào được gửi.</p>
+        ) : (
+          <div
+            className="table-wrap table-wrap-scroll"
+            tabIndex={0}
+            role="region"
+            aria-labelledby="commands-heading"
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Kit / mã lệnh</th>
+                  <th scope="col">Nội dung</th>
+                  <th scope="col">Thời gian</th>
+                  <th scope="col">Trạng thái</th>
+                </tr>
+              </thead>
+              <tbody>
+                {commands.map((command) => (
+                  <tr key={command.command_id}>
+                    <td>
+                      <strong className="mono">{command.device_id}</strong>
+                      <span className="sub-text mono">
+                        CMD {command.command_id}
+                      </span>
+                      <span className="sub-text mono">
+                        REQ {command.request_id}
+                      </span>
+                    </td>
+                    <td>{command.text}</td>
+                    <td>
+                      <span className="mono tabular">
+                        {showTime(command.created_at)}
+                      </span>
+                      <span className="sub-text tabular">
+                        Cập nhật {showTime(command.updated_at)}
+                      </span>
+                    </td>
+                    <td>
+                      <CommandStatusBadge status={command.status} />
+                      {command.error_code && (
+                        <span className="sub-text">
+                          Mã lỗi{" "}
+                          <code className="mono">{command.error_code}</code>
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="hint">
+          Khi kit báo đã flush, hãy quan sát LCD thật để xác nhận nội dung hiển
+          thị vật lý.
+        </p>
+      </div>
+
+      <div className="section-block">
+        <div className="section-head">
+          <h3 id="events-heading" className="section-title">
+            Sự kiện từ thiết bị (<code className="mono">device.test</code>)
+            {events && <span className="section-count">({events.length})</span>}
+          </h3>
+          <label className="event-filter">
+            <input
+              type="checkbox"
+              checked={onlySelected && !!device}
+              disabled={!device}
+              onChange={(event) => setOnlySelected(event.target.checked)}
+            />
+            {device
+              ? `Chỉ xem kit ${device.id}`
+              : "Chọn kit để lọc sự kiện"}
+          </label>
+        </div>
+        {!events ? (
+          <div
+            className="skeleton-stack"
+            role="status"
+            aria-busy="true"
+            aria-label="Đang tải sự kiện"
+          >
+            <div className="skeleton" />
+          </div>
+        ) : events.length === 0 ? (
+          <p className="hint">Chưa có sự kiện thử nào được ghi nhận.</p>
+        ) : (
+          <div
+            className="table-wrap table-wrap-scroll"
+            tabIndex={0}
+            role="region"
+            aria-labelledby="events-heading"
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Mã sự kiện / loại</th>
+                  <th scope="col">Kit / phiên khởi động</th>
+                  <th scope="col">Thời gian nhận</th>
+                  <th scope="col">Dữ liệu</th>
+                </tr>
+              </thead>
+              <tbody>
+                {events.map((event) => (
+                  <tr key={`${event.device_id}:${event.event_id}`}>
+                    <td>
+                      <span className="mono">{event.event_id}</span>
+                      <span className="sub-text mono">{event.event_type}</span>
+                    </td>
+                    <td>
+                      <strong className="mono">{event.device_id}</strong>
+                      <span className="sub-text mono">{event.boot_id}</span>
+                    </td>
+                    <td className="mono tabular">
+                      {showTime(event.received_at)}
+                    </td>
+                    <td>
+                      <code className="payload-code">
+                        {JSON.stringify(event.payload)}
+                      </code>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -506,6 +693,10 @@ function Dashboard({
   session: Session;
   endSession: () => void;
 }) {
+  const pairInputId = useId();
+  const lcdInputId = useId();
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
   const [data, setData] = useState<Snapshot>({ devices: [], commands: [] });
   const [eventFeed, setEventFeed] = useState<{
     path: string;
@@ -519,6 +710,7 @@ function Dashboard({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState("");
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>("control");
   const [code, setCode] = useState("");
   const [content, setContent] = useState("");
 
@@ -528,6 +720,11 @@ function Dashboard({
       ? `admin/devices/${device.id}/events`
       : "admin/device-events";
   const events = eventFeed?.path === eventPath ? eventFeed.events : undefined;
+
+  const otaAvailable =
+    !!device && device.transport === "mqtt" && !!data.ota_enabled;
+  const effectiveTab: WorkspaceTab =
+    activeTab === "ota" && !otaAvailable ? "control" : activeTab;
 
   // Auto-select first device for immediate workspace readiness
   useEffect(() => {
@@ -604,34 +801,89 @@ function Dashboard({
     (c) => c.status === "flushed",
   ).length;
 
+  const tabs: {
+    id: WorkspaceTab;
+    label: string;
+    icon: ReactNode;
+    alert?: "danger" | "warn";
+  }[] = [
+    {
+      id: "control",
+      label: "Điều khiển & LCD",
+      icon: <SendIcon width={15} height={15} />,
+    },
+    {
+      id: "face",
+      label: "Face AI",
+      icon: <FaceIcon width={15} height={15} />,
+      alert: device?.face_state?.rollback_detected
+        ? "danger"
+        : device?.face_state?.sync_required
+          ? "warn"
+          : undefined,
+    },
+    ...(otaAvailable
+      ? [
+          {
+            id: "ota" as const,
+            label: "Cập nhật OTA",
+            icon: <UploadIcon width={15} height={15} />,
+          },
+        ]
+      : []),
+    {
+      id: "logs",
+      label: `Nhật ký (${data.commands.length})`,
+      icon: <ActivityIcon width={15} height={15} />,
+    },
+  ];
+
+  function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight") nextIndex = (index + 1) % tabs.length;
+    else if (event.key === "ArrowLeft")
+      nextIndex = (index - 1 + tabs.length) % tabs.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = tabs.length - 1;
+
+    if (nextIndex !== null) {
+      event.preventDefault();
+      const target = tabs[nextIndex];
+      if (target) {
+        setActiveTab(target.id);
+        tabRefs.current[target.id]?.focus();
+      }
+    }
+  }
+
   return (
     <>
+      <a href="#main-content" className="skip-link">
+        Chuyển tới nội dung chính
+      </a>
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand-row">
-            <span className="brand-mark">
-              <CpuIcon width={18} height={18} />
+            <span className="brand-icon">
+              <CpuIcon width={20} height={20} />
             </span>
-            <h1 className="brand-title">
-              Kit Console
-              <span className="brand-tag">ESP32-S3</span>
-            </h1>
+            <h1 className="brand-title">Kit Console</h1>
+            <span className="brand-sub">ESP32-S3</span>
           </div>
-          <div className="topbar-actions">
+          <div className="topbar-meta">
             <span
-              className={`sync-pill ${pollError ? "degraded" : ""}`}
+              className={`sync-status${pollError ? " degraded" : ""}`}
               role="status"
               aria-atomic="true"
             >
-              <span className="sync-dot" aria-hidden="true" />
               {pollError
-                ? "Mất đồng bộ"
+                ? "Mất đồng bộ máy chủ"
                 : fresh
-                  ? "Đồng bộ trực tiếp"
+                  ? "Đã đồng bộ"
                   : "Đang kết nối…"}
             </span>
-            <span className="account-chip">
-              Tài khoản <strong>{session.user.username}</strong>
+            <span className="account-text">
+              <strong>{session.user.username}</strong>
             </span>
             <button
               type="button"
@@ -646,7 +898,7 @@ function Dashboard({
         </div>
       </header>
 
-      <main className="container">
+      <main id="main-content" className="container">
         {error && (
           <div role="alert" className="alert alert-error">
             <span className="alert-content">
@@ -672,39 +924,34 @@ function Dashboard({
           </div>
         )}
 
-        <section className="kpi-grid" aria-label="Tổng quan trạng thái">
-          <div className="kpi-card">
-            <span className="kpi-label">Thiết bị sở hữu</span>
-            <span className="kpi-value">{data.devices.length}</span>
-            <span className="kpi-sub">Đã gán cho tài khoản</span>
-          </div>
-          <div className="kpi-card">
-            <span className="kpi-label">Đang trực tuyến</span>
-            <span className="kpi-value accent">{onlineCount}</span>
-            <span className="kpi-sub">Heartbeat còn tươi</span>
-          </div>
-          <div className="kpi-card">
-            <span className="kpi-label">Lệnh gần đây</span>
-            <span className="kpi-value">{data.commands.length}</span>
-            <span className="kpi-sub">{flushedCount} đã flush LCD</span>
-          </div>
-          <div className="kpi-card">
-            <span className="kpi-label">Sự kiện device.test</span>
-            <span className="kpi-value">{events ? events.length : "—"}</span>
-            <span className="kpi-sub">
-              {onlySelected && device ? `Lọc theo ${device.id}` : "Toàn bộ kit"}
+        <div className="summary-strip" aria-label="Tổng quan nhanh">
+          <span className="summary-item">
+            <span className="summary-label">Thiết bị trực tuyến</span>
+            <span className="summary-value accent">
+              {onlineCount} / {data.devices.length}
             </span>
-          </div>
-        </section>
+          </span>
+          <span className="summary-item">
+            <span className="summary-label">Lệnh LCD</span>
+            <span className="summary-value">
+              {data.commands.length} ({flushedCount} đã flush)
+            </span>
+          </span>
+          <span className="summary-item">
+            <span className="summary-label">Sự kiện device.test</span>
+            <span className="summary-value">
+              {events ? events.length : "—"}
+            </span>
+          </span>
+        </div>
 
         <div className="workspace">
-          <section className="panel" aria-labelledby="devices-heading">
-            <div className="panel-header">
-              <h2 id="devices-heading" className="panel-title">
-                <CpuIcon />
+          <aside className="surface" aria-labelledby="devices-heading">
+            <div className="rail-header">
+              <h2 id="devices-heading" className="rail-title">
                 Thiết bị
               </h2>
-              <span className="count-pill">{data.devices.length}</span>
+              <span className="rail-count">{data.devices.length} kit</span>
             </div>
 
             {!fresh && !data.devices.length ? (
@@ -729,68 +976,51 @@ function Dashboard({
                   const statusLabel = kit.paired
                     ? presenceLabels[kit.presence]
                     : "Chờ ghép nối";
+                  const isActive = selected === kit.id;
                   return (
                     <button
                       type="button"
-                      className={
-                        selected === kit.id
-                          ? "device-card active"
-                          : "device-card"
-                      }
+                      className={isActive ? "device-row active" : "device-row"}
                       key={kit.id}
-                      aria-pressed={selected === kit.id}
+                      aria-current={isActive ? "true" : undefined}
                       onClick={() => {
                         setSelected(kit.id);
                         setCode("");
                         setNotice("");
                       }}
                     >
-                      <div className="device-card-top">
+                      <div className="device-row-top">
                         <span className="device-id">{kit.id}</span>
                         <span className={`badge badge-${statusClass}`}>
                           <span className="badge-dot" aria-hidden="true" />
                           {statusLabel}
                         </span>
                       </div>
-                      <div className="device-meta">
-                        <div className="device-meta-item">
-                          <span>Giao thức</span>
-                          <strong>
-                            {kit.transport === "mqtt" ? "MQTT/TLS" : "WebSocket"}
-                          </strong>
-                        </div>
-                        <div className="device-meta-item">
-                          <span>Địa chỉ IP</span>
-                          <strong>{kit.ip || "chưa có"}</strong>
-                        </div>
-                        <div className="device-meta-item">
-                          <span>Firmware</span>
-                          <strong>{kit.app_version || kit.firmware || "chưa có"}</strong>
-                        </div>
-                        <div className="device-meta-item">
-                          <span>Boot ID</span>
-                          <strong>{kit.boot_id || "—"}</strong>
-                        </div>
-                        <div className="device-meta-item device-meta-full">
-                          <span>Liên lạc cuối</span>
-                          <strong>
-                            {kit.last_seen ? showTime(kit.last_seen) : "chưa có"}
-                          </strong>
-                        </div>
+                      <div className="device-row-meta mono">
+                        {kit.transport === "mqtt" ? "MQTT/TLS" : "WebSocket"} ·{" "}
+                        {kit.ip || "chưa có IP"} ·{" "}
+                        {kit.app_version || kit.firmware || "chưa rõ FW"}
+                      </div>
+                      <div className="device-row-meta">
+                        Liên lạc cuối:{" "}
+                        {kit.last_seen ? showTime(kit.last_seen) : "chưa có"}
                       </div>
                     </button>
                   );
                 })}
               </div>
             )}
-          </section>
+          </aside>
 
-          <div className="control-stack">
+          <section
+            className="surface"
+            aria-labelledby={device ? "control-heading" : undefined}
+          >
             {device ? (
               <>
-                <section className="panel" aria-labelledby="control-heading">
-                  <div className="panel-header">
-                    <h2 id="control-heading" className="panel-title mono">
+                <div className="workspace-header">
+                  <div className="workspace-title-row">
+                    <h2 id="control-heading" className="workspace-title mono">
                       {device.id}
                     </h2>
                     <span
@@ -805,329 +1035,270 @@ function Dashboard({
                     </span>
                   </div>
 
-                  <div className="device-chips">
-                    <span className="mono-chip">
-                      {device.transport === "mqtt" ? "MQTT/TLS" : "WebSocket"}
-                    </span>
-                    <span className="mono-chip">
-                      IP {device.ip || "chưa có"}
-                    </span>
-                    <span className="mono-chip">
-                      FW {device.app_version || device.firmware || "chưa có"}
-                    </span>
+                  <dl className="meta-strip">
+                    <div className="meta-pair">
+                      <dt>Giao thức</dt>
+                      <dd className="mono">
+                        {device.transport === "mqtt" ? "MQTT/TLS" : "WebSocket"}
+                      </dd>
+                    </div>
+                    <div className="meta-pair">
+                      <dt>Địa chỉ IP</dt>
+                      <dd className="mono">{device.ip || "chưa có"}</dd>
+                    </div>
+                    <div className="meta-pair">
+                      <dt>Firmware</dt>
+                      <dd className="mono">
+                        {device.app_version || device.firmware || "chưa rõ"}
+                      </dd>
+                    </div>
                     {device.running_partition && (
-                      <span className="mono-chip">
-                        Ô boot {device.running_partition}
-                      </span>
+                      <div className="meta-pair">
+                        <dt>Phân vùng</dt>
+                        <dd className="mono">{device.running_partition}</dd>
+                      </div>
                     )}
                     {device.ota_state && (
-                      <span className="mono-chip">OTA: {device.ota_state}</span>
+                      <div className="meta-pair">
+                        <dt>OTA</dt>
+                        <dd className="mono">{device.ota_state}</dd>
+                      </div>
                     )}
-                    <span
-                      className={`badge ${
-                        device.face_supported ? "badge-info" : "badge-neutral"
-                      }`}
-                    >
-                      {device.face_supported
-                        ? "Face AI v1.1"
-                        : "Chưa bật Face AI"}
-                    </span>
-                  </div>
+                    <div className="meta-pair">
+                      <dt>Face AI</dt>
+                      <dd>
+                        {device.face_supported ? "Hỗ trợ v1.1" : "Chưa bật"}
+                      </dd>
+                    </div>
+                    {device.boot_id && (
+                      <div className="meta-pair">
+                        <dt>Boot ID</dt>
+                        <dd className="mono">{device.boot_id}</dd>
+                      </div>
+                    )}
+                  </dl>
+                </div>
 
-                  {!device.paired ? (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (!busy)
-                          void perform(
-                            "admin/pair",
-                            { device_id: device.id, code },
-                            `Đã ghép nối thành công với ${device.id}.`,
-                          );
+                <div
+                  className="tab-bar"
+                  role="tablist"
+                  aria-label="Khu vực thao tác thiết bị"
+                >
+                  {tabs.map((tab, index) => (
+                    <button
+                      key={tab.id}
+                      ref={(el) => {
+                        tabRefs.current[tab.id] = el;
                       }}
+                      id={`tab-${tab.id}`}
+                      type="button"
+                      role="tab"
+                      className="tab-btn"
+                      aria-selected={effectiveTab === tab.id}
+                      aria-controls={`panel-${tab.id}`}
+                      tabIndex={effectiveTab === tab.id ? 0 : -1}
+                      onClick={() => setActiveTab(tab.id)}
+                      onKeyDown={(e) => onTabKeyDown(e, index)}
                     >
-                      <label className="field">
-                        <span className="field-label">
-                          Mã ghép nối 8 chữ số trên LCD
-                        </span>
-                        <input
-                          className="otp-input"
-                          value={code}
-                          onChange={(e) => setCode(e.target.value)}
-                          pattern="[0-9]{8}"
-                          maxLength={8}
-                          placeholder="00000000"
-                          required
-                          inputMode="numeric"
+                      {tab.icon}
+                      <span>{tab.label}</span>
+                      {tab.alert && (
+                        <span
+                          className={`tab-alert-mark${tab.alert === "warn" ? " warn" : ""}`}
+                          aria-label="Có cảnh báo cần xử lý"
                         />
-                      </label>
-                      <button className="btn btn-primary" disabled={busy}>
-                        Ghép nối kit
-                      </button>
-                    </form>
-                  ) : (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (!canSend) return;
-                        const request_id = Array.from(
-                          crypto.getRandomValues(new Uint8Array(16)),
-                          (byte) => byte.toString(16).padStart(2, "0"),
-                        ).join("");
-                        void perform(
-                          `admin/devices/${device.id}/display`,
-                          { request_id, text: content },
-                          `Đã gửi lệnh hiển thị LCD tới ${device.id}.`,
-                        );
-                      }}
-                    >
-                      <label className="field">
-                        <span className="field-label">
-                          Nội dung hiển thị lên LCD
-                        </span>
-                        <textarea
-                          value={content}
-                          onChange={(e) => setContent(e.target.value)}
-                          aria-describedby="byte-count"
-                          placeholder="Nhập văn bản tiếng Việt tối đa 128 byte UTF-8…"
-                          required
-                        />
-                      </label>
-                      <div
-                        id="byte-count"
-                        className={`byte-meter-row ${byteLength > 128 ? "over" : ""}`}
-                      >
-                        <div className="progress-track" aria-hidden="true">
-                          <div
-                            className={`progress-fill ${
-                              byteLength > 128
-                                ? "over"
-                                : byteLength > 100
-                                  ? "warn"
-                                  : ""
-                            }`}
-                            style={{ width: `${byteRatio}%` }}
-                          />
-                        </div>
-                        <span>{byteLength}/128 byte UTF-8</span>
-                      </div>
-                      <div className="form-actions">
-                        <button
-                          className="btn btn-primary"
-                          disabled={!canSend}
+                      )}
+                    </button>
+                  ))}
+                </div>
+
+                <div
+                  id={`panel-${effectiveTab}`}
+                  role="tabpanel"
+                  aria-labelledby={`tab-${effectiveTab}`}
+                  className="tab-panel"
+                >
+                  {effectiveTab === "control" && (
+                    <>
+                      {!device.paired ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!busy)
+                              void perform(
+                                "admin/pair",
+                                { device_id: device.id, code },
+                                `Đã ghép nối thành công với ${device.id}.`,
+                              );
+                          }}
                         >
-                          <SendIcon width={15} height={15} />
-                          Gửi lên LCD
+                          <div className="field">
+                            <label
+                              className="field-label"
+                              htmlFor={pairInputId}
+                            >
+                              Mã ghép nối 8 chữ số trên LCD
+                            </label>
+                            <input
+                              id={pairInputId}
+                              className="otp-input"
+                              value={code}
+                              onChange={(e) => setCode(e.target.value)}
+                              pattern="[0-9]{8}"
+                              maxLength={8}
+                              placeholder="00000000"
+                              required
+                              inputMode="numeric"
+                            />
+                          </div>
+                          <button
+                            className="btn btn-primary"
+                            disabled={busy}
+                          >
+                            Ghép nối kit
+                          </button>
+                        </form>
+                      ) : (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!canSend) return;
+                            const request_id = Array.from(
+                              crypto.getRandomValues(new Uint8Array(16)),
+                              (byte) => byte.toString(16).padStart(2, "0"),
+                            ).join("");
+                            void perform(
+                              `admin/devices/${device.id}/display`,
+                              { request_id, text: content },
+                              `Đã gửi lệnh hiển thị LCD tới ${device.id}.`,
+                            );
+                          }}
+                        >
+                          <div className="field">
+                            <label className="field-label" htmlFor={lcdInputId}>
+                              Nội dung hiển thị lên LCD
+                            </label>
+                            <textarea
+                              id={lcdInputId}
+                              value={content}
+                              onChange={(e) => setContent(e.target.value)}
+                              aria-describedby="byte-count"
+                              placeholder="Nhập văn bản tiếng Việt tối đa 128 byte UTF-8…"
+                              required
+                            />
+                          </div>
+                          <div
+                            id="byte-count"
+                            className={`byte-meter-row ${byteLength > 128 ? "over" : ""}`}
+                          >
+                            <div className="progress-track" aria-hidden="true">
+                              <div
+                                className={`progress-fill ${
+                                  byteLength > 128
+                                    ? "over"
+                                    : byteLength > 100
+                                      ? "warn"
+                                      : ""
+                                }`}
+                                style={{ width: `${byteRatio}%` }}
+                              />
+                            </div>
+                            <span>{byteLength}/128 byte UTF-8</span>
+                          </div>
+                          <div className="form-actions">
+                            <button
+                              className="btn btn-primary"
+                              disabled={!canSend}
+                            >
+                              <SendIcon width={15} height={15} />
+                              Gửi lên LCD
+                            </button>
+                            {device.presence !== "online" && (
+                              <span className="sub-text">
+                                Kit cần trạng thái trực tuyến để nhận lệnh mới.
+                              </span>
+                            )}
+                          </div>
+                        </form>
+                      )}
+
+                      <div className="danger-strip">
+                        <div className="danger-strip-text">
+                          <h3>Đặt lại ghép nối thiết bị</h3>
+                          <p>
+                            Thu hồi token và yêu cầu ghép nối lại qua portal
+                            trên kit.
+                          </p>
+                        </div>
+                        <button
+                          className="btn btn-danger-ghost btn-sm"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            if (
+                              confirm(
+                                "Xóa đăng ký kit? Sau đó mở portal trên kit và chọn ghép nối lại.",
+                              )
+                            )
+                              void perform(
+                                `admin/devices/${device.id}/reset`,
+                                {},
+                                `Đã xóa đăng ký cho ${device.id}.`,
+                              );
+                          }}
+                        >
+                          Xóa đăng ký / ghép nối lại
                         </button>
-                        {device.presence !== "online" && (
-                          <span className="sub-text">
-                            Kit cần trạng thái trực tuyến để nhận lệnh mới.
-                          </span>
-                        )}
                       </div>
-                    </form>
+                    </>
                   )}
 
-                  <div className="danger-zone">
-                    <p>
-                      Thu hồi token và đặt lại ghép nối cho thiết bị này.
-                    </p>
-                    <button
-                      className="btn btn-danger-ghost btn-sm"
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        if (
-                          confirm(
-                            "Xóa đăng ký kit? Sau đó mở portal trên kit và chọn ghép nối lại.",
-                          )
-                        )
-                          void perform(
-                            `admin/devices/${device.id}/reset`,
-                            {},
-                            `Đã xóa đăng ký cho ${device.id}.`,
-                          );
-                      }}
-                    >
-                      Xóa đăng ký / ghép nối lại
-                    </button>
-                  </div>
-                </section>
+                  {effectiveTab === "face" && (
+                    <FacePanel
+                      key={device.id}
+                      device={device}
+                      fresh={fresh}
+                      csrf={session.csrf_token}
+                      endSession={endSession}
+                    />
+                  )}
 
-                {device.transport === "mqtt" && data.ota_enabled && (
-                  <OtaPanel
-                    key={device.id}
-                    device={device}
-                    session={session}
-                    endSession={endSession}
-                    fresh={fresh}
-                  />
-                )}
+                  {effectiveTab === "ota" && otaAvailable && (
+                    <OtaPanel
+                      key={device.id}
+                      device={device}
+                      session={session}
+                      endSession={endSession}
+                      fresh={fresh}
+                    />
+                  )}
+
+                  {effectiveTab === "logs" && (
+                    <LogsPanel
+                      commands={data.commands}
+                      events={events}
+                      device={device}
+                      onlySelected={onlySelected}
+                      setOnlySelected={setOnlySelected}
+                    />
+                  )}
+                </div>
               </>
             ) : (
-              <section className="panel">
+              <div className="tab-panel">
                 <div className="empty-state">
                   <CpuIcon />
                   <p>Chọn một thiết bị ở danh sách bên trái để điều khiển.</p>
                 </div>
-              </section>
-            )}
-          </div>
-        </div>
-
-        {device && (
-          <FacePanel
-            key={device.id}
-            device={device}
-            fresh={fresh}
-            csrf={session.csrf_token}
-            endSession={endSession}
-          />
-        )}
-
-        <div className="logs-section">
-          <section className="panel" aria-labelledby="commands-heading">
-            <div className="panel-header">
-              <h2 id="commands-heading" className="panel-title">
-                <SendIcon />
-                Lịch sử lệnh LCD
-              </h2>
-              <span className="count-pill">{data.commands.length}</span>
-            </div>
-            {!data.commands.length ? (
-              <div className="empty-state">
-                <SendIcon />
-                <p>Chưa có lệnh LCD nào được gửi.</p>
-              </div>
-            ) : (
-              <div
-                className="table-wrap table-wrap-scroll"
-                tabIndex={0}
-                role="region"
-                aria-labelledby="commands-heading"
-              >
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Kit / mã lệnh</th>
-                      <th>Nội dung</th>
-                      <th>Thời gian</th>
-                      <th>Trạng thái</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.commands.map((command) => (
-                      <tr key={command.command_id}>
-                        <td>
-                          <strong className="mono">{command.device_id}</strong>
-                          <span className="sub-text mono">
-                            CMD {command.command_id}
-                          </span>
-                          <span className="sub-text mono">
-                            REQ {command.request_id}
-                          </span>
-                        </td>
-                        <td>{command.text}</td>
-                        <td>
-                          <span className="mono">
-                            {showTime(command.created_at)}
-                          </span>
-                          <span className="sub-text">
-                            Cập nhật {showTime(command.updated_at)}
-                          </span>
-                        </td>
-                        <td>
-                          <CommandStatusBadge status={command.status} />
-                          {command.error_code && (
-                            <span className="sub-text">
-                              Mã lỗi{" "}
-                              <code className="mono">{command.error_code}</code>
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            <p className="hint">
-              Khi kit báo đã flush, hãy quan sát LCD thật để xác nhận nội dung
-              hiển thị vật lý.
-            </p>
-          </section>
-
-          <section className="panel" aria-labelledby="events-heading">
-            <div className="panel-header">
-              <h2 id="events-heading" className="panel-title">
-                <ActivityIcon />
-                Sự kiện từ thiết bị (<code className="mono">device.test</code>)
-              </h2>
-              <label className="event-filter">
-                <input
-                  type="checkbox"
-                  checked={onlySelected && !!device}
-                  disabled={!device}
-                  onChange={(event) => setOnlySelected(event.target.checked)}
-                />
-                {device
-                  ? `Chỉ xem kit ${device.id}`
-                  : "Chọn kit để lọc sự kiện"}
-              </label>
-            </div>
-            {!events ? (
-              <div
-                className="skeleton-stack"
-                role="status"
-                aria-busy="true"
-                aria-label="Đang tải sự kiện"
-              >
-                <div className="skeleton" />
-              </div>
-            ) : events.length === 0 ? (
-              <div className="empty-state">
-                <ActivityIcon />
-                <p>Chưa có sự kiện thử nào được ghi nhận.</p>
-              </div>
-            ) : (
-              <div
-                className="table-wrap table-wrap-scroll"
-                tabIndex={0}
-                role="region"
-                aria-labelledby="events-heading"
-              >
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Mã sự kiện / loại</th>
-                      <th>Kit / phiên khởi động</th>
-                      <th>Thời gian nhận</th>
-                      <th>Dữ liệu</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {events.map((event) => (
-                      <tr key={`${event.device_id}:${event.event_id}`}>
-                        <td>
-                          <span className="mono">{event.event_id}</span>
-                          <span className="sub-text mono">
-                            {event.event_type}
-                          </span>
-                        </td>
-                        <td>
-                          <strong className="mono">{event.device_id}</strong>
-                          <span className="sub-text mono">{event.boot_id}</span>
-                        </td>
-                        <td className="mono">{showTime(event.received_at)}</td>
-                        <td>
-                          <code className="payload-code">
-                            {JSON.stringify(event.payload)}
-                          </code>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                {(data.commands.length > 0 || (events && events.length > 0)) && (
+                  <LogsPanel
+                    commands={data.commands}
+                    events={events}
+                    device={undefined}
+                    onlySelected={false}
+                    setOnlySelected={setOnlySelected}
+                  />
+                )}
               </div>
             )}
           </section>
@@ -1179,13 +1350,11 @@ function Console() {
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand-row">
-            <span className="brand-mark">
-              <CpuIcon width={18} height={18} />
+            <span className="brand-icon">
+              <CpuIcon width={20} height={20} />
             </span>
-            <h1 className="brand-title">
-              Kit Console
-              <span className="brand-tag">ESP32-S3</span>
-            </h1>
+            <h1 className="brand-title">Kit Console</h1>
+            <span className="brand-sub">ESP32-S3</span>
           </div>
         </div>
       </header>
@@ -1212,7 +1381,7 @@ function Console() {
         {session === undefined ? (
           <div className="login-wrap">
             <div
-              className="login-card skeleton-stack"
+              className="login-surface skeleton-stack"
               role="status"
               aria-busy="true"
               aria-label="Đang kiểm tra phiên đăng nhập"
