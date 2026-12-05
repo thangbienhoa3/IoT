@@ -4,15 +4,20 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
 import sys
 
-from firmware_registry import FirmwareRegistry, ROOT, read_json, relative_path
+try:
+    from firmware_registry import FirmwareRegistry, ROOT, read_json, relative_path
+except ModuleNotFoundError:
+    from scripts.firmware_registry import FirmwareRegistry, ROOT, read_json, relative_path
 
 
 PROFILES = {"face_recognition": ("b2", "b3", "b4"), "kit_console": ("mqtt", "face")}
+PUBLIC_COMMANDS = ("build", "verify", "info", "path")
 
 
 def face_store_partition_table(*, legacy=False):
@@ -58,6 +63,16 @@ def verifier_args(logical_id, profile):
     return args
 
 
+def needs_reconfigure(project, build_dir, defaults):
+    header = build_dir / "config" / "sdkconfig.h"
+    if not header.is_file():
+        return False
+    header_mtime = header.stat().st_mtime
+    watched = [Path(item) for item in defaults]
+    watched.extend(project.glob("main/Kconfig*"))
+    return any(path.is_file() and path.stat().st_mtime > header_mtime for path in watched)
+
+
 def build(registry, logical_id, profile):
     project = registry.firmware_path(logical_id)
     output = registry.output_path(logical_id)
@@ -76,6 +91,7 @@ def build(registry, logical_id, profile):
         defaults.append(str(project / "sdkconfig.mqtt.defaults"))
     if profile:
         defaults.append(str(project / f"sdkconfig.{profile}.defaults"))
+    reconfigure = "1" if needs_reconfigure(project, build_dir, defaults) else ""
     output.mkdir(parents=True, exist_ok=True)
     log_name = (f"firmware-build{suffix}.log" if logical_id == "kit_console"
                 else f"build-{profile or 'current'}.log")
@@ -89,33 +105,106 @@ project="$3"
 build_dir="$4"
 sdkconfig="$5"
 defaults="$6"
-shift 6
+reconfigure="$7"
+shift 7
 idf=("$IDF_PATH/tools/idf.py" -G Ninja -C "$project" -B "$build_dir")
+actions=(build)
+if [[ -n "$reconfigure" ]]; then
+    actions=(reconfigure build)
+fi
 python "${idf[@]}" -D "SDKCONFIG=$sdkconfig" -D "SDKCONFIG_DEFAULTS=$defaults" \
-    -D CMAKE_EXPORT_COMPILE_COMMANDS=ON -D CMAKE_POLICY_VERSION_MINIMUM=3.5 build 2>&1 | tee "$log"
+    -D CMAKE_EXPORT_COMPILE_COMMANDS=ON -D CMAKE_POLICY_VERSION_MINIMUM=3.5 "${actions[@]}" 2>&1 | tee "$log"
 if [[ -n "$size_log" ]]; then
     python "${idf[@]}" size 2>&1 | tee "$size_log"
 fi
 python "$@"
 ''', "firmware-build", str(ROOT / "scripts/idf-env.sh"), str(output / log_name),
          str(output / f"firmware-size{suffix}.log") if logical_id == "kit_console" else "",
-         str(project), str(build_dir), str(sdkconfig), ";".join(defaults),
+         str(project), str(build_dir), str(sdkconfig), ";".join(defaults), reconfigure,
          *verifier_args(logical_id, profile)],
         check=True,
     )
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    for command in ("info", "path", "build", "verify"):
-        subparser = commands.add_parser(command)
-        subparser.add_argument("logical_id")
+def build_parser():
+    prog = os.environ.pop("IOT_CLI_PROG", None)
+    cli = prog or "python3 scripts/firmware.py"
+    profile_hint = (
+        "Profile hợp lệ: kit_console (mqtt, face); face_recognition (b2, b3, b4). "
+        "Đặt IOT_OUTPUT_ROOT để dùng thư mục đầu ra riêng."
+    )
+    parser = argparse.ArgumentParser(
+        prog=prog,
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Ví dụ:\n"
+            f"  {cli} build kit_console --profile face\n"
+            f"  {cli} verify kit_console --profile face\n"
+            f"  {cli} build face_recognition --profile b4\n"
+            f"  {cli} info kit_console\n"
+            f"  {cli} path kit_console --output"
+        ),
+    )
+    commands = parser.add_subparsers(
+        dest="command",
+        required=True,
+        metavar="{" + ",".join(PUBLIC_COMMANDS) + "}",
+    )
+    command_specs = {
+        "build": (
+            "Build bằng ESP-IDF/CMake/Ninja, ghi log và tự kiểm tra artifact",
+            f"{profile_hint}\n\nVí dụ:\n"
+            f"  {cli} build kit_console\n"
+            f"  {cli} build kit_console --profile face\n"
+            f"  {cli} build face_recognition --profile b4",
+        ),
+        "verify": (
+            "Kiểm tra artifact đã có của đúng firmware và profile",
+            f"{profile_hint}\n"
+            "Dùng cùng Logical ID, --profile và IOT_OUTPUT_ROOT như lúc build.\n\nVí dụ:\n"
+            f"  {cli} verify kit_console --profile face\n"
+            f"  {cli} verify face_recognition --profile b4",
+        ),
+        "info": (
+            "In JSON cấu hình firmware, thư mục đầu ra và SDK",
+            f"Ví dụ:\n  {cli} info kit_console\n  {cli} info face_recognition",
+        ),
+        "path": (
+            "In đường dẫn tuyệt đối thư mục mã nguồn hoặc đầu ra (--output)",
+            f"Ví dụ:\n  {cli} path kit_console\n  {cli} path kit_console --output",
+        ),
+    }
+    for command in PUBLIC_COMMANDS:
+        summary, epilog = command_specs[command]
+        subparser = commands.add_parser(
+            command,
+            help=summary,
+            description=summary,
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+            epilog=epilog,
+        )
+        subparser.add_argument(
+            "logical_id",
+            help="Logical ID khai báo trong config/firmware.json (ví dụ: kit_console, face_recognition)",
+        )
         if command == "path":
-            subparser.add_argument("--output", action="store_true")
+            subparser.add_argument(
+                "--output",
+                action="store_true",
+                help="Trả thư mục đầu ra thay vì thư mục mã nguồn",
+            )
         if command in ("build", "verify"):
-            subparser.add_argument("--profile")
-    commands.add_parser("sdk-env", help="Xuất thiết lập cho idf-env.sh")
+            subparser.add_argument(
+                "--profile",
+                help="Cấu hình build/verify (kit_console: mqtt, face; face_recognition: b2, b3, b4)",
+            )
+    commands.add_parser("sdk-env", description="Xuất thiết lập cho idf-env.sh")
+    return parser
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
     registry = FirmwareRegistry()
     if args.command == "sdk-env":

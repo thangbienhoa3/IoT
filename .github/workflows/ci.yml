@@ -5,6 +5,10 @@ on: [pull_request, push, workflow_dispatch]
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   stage1-source-verification:
     runs-on: ubuntu-24.04
@@ -37,15 +41,16 @@ jobs:
             xargs -0 -r clang-format-18 --dry-run --Werror --
       - name: Phân tích C/C++
         run: |
-          kit="$(python3 scripts/firmware.py path kit_console)"
+          kit="$(./iot path kit_console)"
           cppcheck --enable=warning,performance,portability --error-exitcode=1 \
             --suppress=missingIncludeSystem -i"$kit/main/kit_font_vi.c" "$PWD"/firmware/*/main/
       - name: Kiểm tra Python
         run: '"$RUNNER_TEMP/ci-lint/bin/ruff" check scripts/'
       - name: Kiểm tra Bash
-        run: shellcheck --severity=warning scripts/*.sh tests/host/run.sh
-      - name: Kiểm tra pinout và registry firmware
+        run: shellcheck --severity=warning iot scripts/*.sh tests/host/run.sh
+      - name: Kiểm tra repository, pinout và registry firmware
         run: |
+          python3 scripts/check_repository.py
           python3 scripts/check_pinout.py
           python3 -m unittest discover -s scripts -p test_pinout.py
           python3 -m unittest scripts/test_firmware_registry.py
@@ -68,14 +73,19 @@ jobs:
           else
             test "$?" -eq 1
           fi
-      - name: Build Kit Console
+      - name: Build Kit Console và chạy unit test không cần DB
         working-directory: tools/kit-console
         run: |
           npm ci
           npm run build
+          npx --no-install tsx --test test/face-protocol.test.ts
+      - name: Kiểm tra logic Portal (Node)
+        run: node "$(./iot path kit_console)/test/portal_test.mjs"
       - name: Cài thư viện mật mã và CRC cho host test
         run: |
           sudo apt-get update
           sudo apt-get install -y libssl-dev zlib1g-dev pkg-config
       - name: Chạy C++17 host test với ASan và UBSan
-        run: bash tests/host/run.sh
+        run: |
+          bash scripts/kit-console.sh test-core
+          bash tests/host/run.sh
