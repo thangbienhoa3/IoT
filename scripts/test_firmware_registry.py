@@ -3,12 +3,15 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
+from scripts import firmware
 from scripts.firmware import needs_reconfigure
 from scripts.firmware_registry import FirmwareRegistry, ROOT, read_build_artifact
 
@@ -224,6 +227,62 @@ class FirmwareRegistryTests(unittest.TestCase):
         os.utime(kconfig, (1000, 1000))
         os.utime(defaults, (3000, 3000))
         self.assertTrue(needs_reconfigure(self.project, self.build_dir, [str(defaults)]))
+
+    def test_build_regenerates_sdkconfig_when_defaults_or_kconfig_change(self):
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        sdk = self.root / "sdk"
+        (sdk / "tools").mkdir(parents=True)
+        (scripts / "idf-env.sh").write_text(
+            f"export IDF_PATH={shlex.quote(str(sdk))}\npython() {{ {shlex.quote(sys.executable)} \"$@\"; }}\n"
+        )
+        (scripts / "verify-face-ai.py").touch()
+        (sdk / "tools/idf.py").write_text(
+            "from pathlib import Path\n"
+            "import sys\n"
+            "args = sys.argv[1:]\n"
+            "sdkconfig = Path(next(arg.split('=', 1)[1] for arg in args if arg.startswith('SDKCONFIG=')))\n"
+            "print('reconfigure:', 'reconfigure' in args, 'sdkconfig tồn tại:', sdkconfig.exists())\n"
+            "defaults = next(arg.split('=', 1)[1] for arg in args if arg.startswith('SDKCONFIG_DEFAULTS='))\n"
+            "if not sdkconfig.exists():\n"
+            "    sdkconfig.write_bytes(Path(defaults).read_bytes())\n"
+        )
+        defaults = self.project / "sdkconfig.defaults"
+        defaults.write_text("CONFIG_FOO=y\n")
+        os.utime(defaults, (1000, 1000))
+        kconfig = self.project / "main" / "Kconfig.projbuild"
+        kconfig.parent.mkdir()
+        kconfig.write_text("config FOO\n    bool\n")
+        with patch.object(firmware, "ROOT", self.root), patch.dict(os.environ, {"IOT_OUTPUT_ROOT": str(self.root / "out")}):
+            output = self.registry.output_path(self.logical_id)
+            stamp = output / "sdkconfig.defaults.sha256"
+            sdkconfig = output / "sdkconfig"
+            log = output / "build-current.log"
+            output.mkdir(parents=True)
+            sdkconfig.write_text("CONFIG_STALE=y\n")
+
+            firmware.build(self.registry, self.logical_id, None)
+            original_hash = stamp.read_text()
+            self.assertRegex(original_hash, r"^[0-9a-f]{64}\n$")
+            self.assertIn("reconfigure: True sdkconfig tồn tại: False", log.read_text())
+            self.assertEqual(sdkconfig.read_text(), "CONFIG_FOO=y\n")
+
+            firmware.build(self.registry, self.logical_id, None)
+            self.assertEqual(stamp.read_text(), original_hash)
+            self.assertIn("reconfigure: False sdkconfig tồn tại: True", log.read_text())
+
+            defaults.write_text("CONFIG_FOO=n\n")
+            os.utime(defaults, (1000, 1000))
+            firmware.build(self.registry, self.logical_id, None)
+            self.assertIn("reconfigure: True sdkconfig tồn tại: False", log.read_text())
+            self.assertEqual(sdkconfig.read_text(), "CONFIG_FOO=n\n")
+            changed_hash = stamp.read_text()
+            self.assertNotEqual(changed_hash, original_hash)
+
+            kconfig.unlink()
+            firmware.build(self.registry, self.logical_id, None)
+            self.assertIn("reconfigure: True sdkconfig tồn tại: False", log.read_text())
+            self.assertNotEqual(stamp.read_text(), changed_hash)
 
     def test_missing_binary_from_metadata(self):
         self.metadata.write_text('{"app_bin": "missing.bin"}')

@@ -18,6 +18,7 @@
 #include "config.hpp"
 #include "driver/gpio.h"
 #include "esp_app_desc.h"
+#include "esp_attr.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
@@ -45,6 +46,14 @@
 #include <mutex>
 #include <string>
 namespace {
+#ifdef CONFIG_KIT_FACE_AI
+DRAM_ATTR std::atomic<unsigned> oom_count{0};
+
+void IRAM_ATTR count_failed_allocation(size_t, uint32_t, const char *) {
+    oom_count.fetch_add(1, std::memory_order_relaxed);
+}
+#endif
+
 #if defined(CONFIG_KIT_FACE_AI) && CONFIG_KIT_FACE_STATUS_LED_GPIO >= 0
 constexpr auto face_led_gpio = static_cast<gpio_num_t>(CONFIG_KIT_FACE_STATUS_LED_GPIO);
 #ifdef CONFIG_KIT_FACE_STATUS_LED_ACTIVE_HIGH
@@ -773,11 +782,19 @@ void update_snapshot() {
     if (now_ms() >= next_memory_log) {
         ESP_LOGI("kit_memory",
                  "Bộ nhớ (byte): min_internal=%u largest_internal=%u free_psram=%u "
+#ifdef CONFIG_KIT_FACE_AI
+                 "largest_dma=%u oom_cnt=%u "
+#endif
                  "stack_free=%u mqtt_stack_free=%u; results_chờ=%u enqueue_lỗi=%u",
                  static_cast<unsigned>(minimum), static_cast<unsigned>(largest),
-                 static_cast<unsigned>(psram), static_cast<unsigned>(stack),
-                 delivery.mqtt_stack_free, static_cast<unsigned>(delivery.pending),
-                 delivery.counters.enqueue_failed);
+                 static_cast<unsigned>(psram),
+#ifdef CONFIG_KIT_FACE_AI
+                 static_cast<unsigned>(
+                     heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)),
+                 oom_count.load(std::memory_order_relaxed),
+#endif
+                 static_cast<unsigned>(stack), delivery.mqtt_stack_free,
+                 static_cast<unsigned>(delivery.pending), delivery.counters.enqueue_failed);
         next_memory_log = now_ms() + 30000;
     }
 #endif
@@ -907,6 +924,9 @@ void process(const Event &e) {
 }
 } // namespace
 extern "C" void app_main() {
+#ifdef CONFIG_KIT_FACE_AI
+    ESP_ERROR_CHECK(heap_caps_register_failed_alloc_callback(count_failed_allocation));
+#endif
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
     ota_updater::init();
 #endif

@@ -63,14 +63,21 @@ def verifier_args(logical_id, profile):
     return args
 
 
-def needs_reconfigure(project, build_dir, defaults):
+def config_inputs(project, defaults):
+    return [Path(path) for path in defaults] + sorted(
+        path for path in project.glob("main/Kconfig*") if path.is_file()
+    )
+
+
+def needs_reconfigure(project, build_dir, defaults, stamp=None):
     header = build_dir / "config" / "sdkconfig.h"
     if not header.is_file():
         return False
-    header_mtime = header.stat().st_mtime
-    watched = [Path(item) for item in defaults]
-    watched.extend(project.glob("main/Kconfig*"))
-    return any(path.is_file() and path.stat().st_mtime > header_mtime for path in watched)
+    configured_at = header.stat().st_mtime_ns
+    if stamp is not None and stamp.is_file():
+        configured_at = max(configured_at, stamp.stat().st_mtime_ns)
+    return any(path.is_file() and path.stat().st_mtime_ns > configured_at
+               for path in config_inputs(project, defaults))
 
 
 def build(registry, logical_id, profile):
@@ -79,7 +86,8 @@ def build(registry, logical_id, profile):
     suffix = f"-{profile}" if profile else ""
     build_dir = output / f"build{suffix}"
     cache = build_dir / "CMakeCache.txt"
-    if cache.is_file():
+    has_cache = cache.is_file()
+    if has_cache:
         source_prefix = "CMAKE_HOME_DIRECTORY:INTERNAL="
         for line in cache.read_text().splitlines():
             if line.startswith(source_prefix) and Path(line[len(source_prefix):]).resolve() != project.resolve():
@@ -91,8 +99,16 @@ def build(registry, logical_id, profile):
         defaults.append(str(project / "sdkconfig.mqtt.defaults"))
     if profile:
         defaults.append(str(project / f"sdkconfig.{profile}.defaults"))
-    reconfigure = "1" if needs_reconfigure(project, build_dir, defaults) else ""
     output.mkdir(parents=True, exist_ok=True)
+    stamp = sdkconfig.with_suffix(".defaults.sha256")
+    inputs = [(path.relative_to(project).as_posix(),
+               hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None)
+              for path in config_inputs(project, defaults)]
+    fingerprint = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+    previous = stamp.read_text().strip() if stamp.is_file() else None
+    refresh = previous != fingerprint or needs_reconfigure(project, build_dir, defaults, stamp)
+    has_sdkconfig = sdkconfig.is_file()
+    reconfigure = (refresh and (has_sdkconfig or has_cache)) or (has_cache and not has_sdkconfig)
     log_name = (f"firmware-build{suffix}.log" if logical_id == "kit_console"
                 else f"build-{profile or 'current'}.log")
     subprocess.run(
@@ -106,21 +122,24 @@ build_dir="$4"
 sdkconfig="$5"
 defaults="$6"
 reconfigure="$7"
-shift 7
+fingerprint="$8"
+shift 8
 idf=("$IDF_PATH/tools/idf.py" -G Ninja -C "$project" -B "$build_dir")
 actions=(build)
 if [[ -n "$reconfigure" ]]; then
+    rm -f -- "$sdkconfig.defaults.sha256" "$sdkconfig"
     actions=(reconfigure build)
 fi
 python "${idf[@]}" -D "SDKCONFIG=$sdkconfig" -D "SDKCONFIG_DEFAULTS=$defaults" \
     -D CMAKE_EXPORT_COMPILE_COMMANDS=ON -D CMAKE_POLICY_VERSION_MINIMUM=3.5 "${actions[@]}" 2>&1 | tee "$log"
+printf '%s\n' "$fingerprint" > "$sdkconfig.defaults.sha256"
 if [[ -n "$size_log" ]]; then
     python "${idf[@]}" size 2>&1 | tee "$size_log"
 fi
 python "$@"
 ''', "firmware-build", str(ROOT / "scripts/idf-env.sh"), str(output / log_name),
          str(output / f"firmware-size{suffix}.log") if logical_id == "kit_console" else "",
-         str(project), str(build_dir), str(sdkconfig), ";".join(defaults), reconfigure,
+         str(project), str(build_dir), str(sdkconfig), ";".join(defaults), "1" if reconfigure else "", fingerprint,
          *verifier_args(logical_id, profile)],
         check=True,
     )
