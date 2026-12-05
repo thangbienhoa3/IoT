@@ -7,10 +7,12 @@
 | Nhu cầu | Điểm bắt đầu |
 | --- | --- |
 | Hiểu mục tiêu, kiến trúc | [Tổng quan](explanation/tong-quan.md), [nhận diện và truy cập](explanation/nhan-dien-va-truy-cap.md), [kết nối và vận hành](explanation/ket-noi-va-van-hanh.md) |
-| Tra yêu cầu và hợp đồng hiện hành | [Đặc tả dự án](reference/dac-ta.md), [database MariaDB](reference/database.md), [giao thức MQTT v1](reference/kit-console-mqtt-protocol.md) |
+| Tra yêu cầu và hợp đồng hiện hành | [Đặc tả dự án](reference/dac-ta.md), [database MariaDB](reference/database.md), [giao thức MQTT v1](reference/kit-console-mqtt-protocol.md), [quản lý bộ nhớ & phòng trừ tràn RAM ESP32-S3](reference/dac-ta-quan-ly-bo-nho-esp32s3.md) |
 | Chạy, build và kiểm thử | [Hướng dẫn theo tác vụ](how-to/README.md), [hướng dẫn build ESP-IDF](how-to/build-va-ci.md) |
 | Triển khai MQTT, cloud và nhận diện khuôn mặt | [Kế hoạch chính](plans/ke-hoach-mqtt-cloud-va-nhan-dien.md): kiến trúc, topic/ACK, phân công và cổng nghiệm thu |
 | Theo dõi tuần 1 MQTT và LCD | [Kế hoạch 7 ngày](plans/ke-hoach-mqtt-cloud-7-ngay.md): D1 → D7 và ma trận nghiệm thu |
+| Nhiệm vụ tuần tiếp theo (Mở khóa & đăng ký đa góc) | [Kế hoạch mở khóa và đăng ký đa góc](plans/ke-hoach-mo-khoa-va-dang-ky-da-goc.md): lệnh `door.unlock` và tối ưu nhận diện đa góc có hướng dẫn |
+| Kho khuôn mặt trung tâm & đồng bộ nhiều cửa (PA3 Hybrid) | [Kế hoạch kho khuôn mặt trung tâm Hybrid](plans/ke-hoach-kho-khuon-mat-trung-tam-hybrid.md): Server làm Source of Truth, tự động đồng bộ cache `FaceStore` qua EMQX (AES-256-GCM) |
 | Tra nhật ký tiến độ và pinout LCD/loa | [Sổ tiến độ](plans/ke-hoach-ket-noi-server-rieng.md) |
 | Xem bằng chứng kiểm thử và benchmark | [Báo cáo kiểm thử](tests/README.md), [nghiên cứu và benchmark](benchmarks/README.md) |
 

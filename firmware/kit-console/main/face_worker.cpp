@@ -7,6 +7,7 @@
 #include "face_binary.hpp"
 #include "face_camera.hpp"
 #include "face_event_outbox.hpp"
+#include "face_labels.hpp"
 #include "face_sec_nvs.hpp"
 #include "face_storage_esp32.hpp"
 #include "freertos/FreeRTOS.h"
@@ -38,6 +39,8 @@ constexpr uint64_t watch_gap_ms = std::max(5000, CONFIG_KIT_FACE_EVENT_COOLDOWN_
 constexpr uint64_t notice_ms = 3000;
 constexpr uint32_t stack_bytes = 16 * 1024;
 constexpr unsigned ack_limit = 8;
+constexpr char label_namespace[] = "face_labels";
+constexpr char label_key[] = "table";
 extern const uint8_t mfn_package[] asm("_binary_human_face_feat_espdl_start");
 extern const uint8_t mfn_end[] asm("_binary_human_face_feat_espdl_end");
 
@@ -164,11 +167,15 @@ class Worker {
     void notice(Icon icon, const char *text, uint64_t now, bool enroll, unsigned progress = 0);
     bool stamp_hmac();
     FaceDisplayStamp stamp() const;
+    void load_labels();
+    void save_labels();
 
     FaceStorageEsp32 storage_;
     FaceSecurityNvs security_;
     FaceOutboxUsage usage_{};
     std::optional<FaceStore> store_;
+    FaceLabels labels_;
+    FaceLabels::Blob label_blob_{};
     std::optional<FaceEventOutbox> outbox_;
     FaceCatalogDelivery catalog_;
     FaceEventIds event_ids_;
@@ -237,6 +244,39 @@ void Worker::notice(Icon icon, const char *text, uint64_t now, bool enroll, unsi
 
 bool Worker::stamp_hmac() {
     return !store_->has_authenticated_metadata() || security_.require_hmac();
+}
+
+void erase_labels(nvs_handle_t handle) {
+    if (nvs_erase_key(handle, label_key) == ESP_OK)
+        nvs_commit(handle);
+}
+
+void Worker::load_labels() {
+    nvs_handle_t handle;
+    if (nvs_open(label_namespace, NVS_READWRITE, &handle) != ESP_OK)
+        return;
+    auto size = label_blob_.size();
+    const auto read = nvs_get_blob(handle, label_key, label_blob_.data(), &size);
+    if (read != ESP_ERR_NVS_NOT_FOUND &&
+        (read != ESP_OK ||
+         !labels_.decode(label_blob_, size, store_->status(), store_->templates())))
+        erase_labels(handle);
+    nvs_close(handle);
+}
+
+void Worker::save_labels() {
+    nvs_handle_t handle;
+    if (nvs_open(label_namespace, NVS_READWRITE, &handle) != ESP_OK) {
+        labels_.clear();
+        return;
+    }
+    const auto size = labels_.encode(label_blob_, store_->status(), store_->templates());
+    if (!size || nvs_set_blob(handle, label_key, label_blob_.data(), size) != ESP_OK ||
+        nvs_commit(handle) != ESP_OK) {
+        labels_.clear();
+        erase_labels(handle);
+    }
+    nvs_close(handle);
 }
 
 void Worker::finish(const FaceCommand &cmd, FaceCommandState state, FaceError error) {
@@ -415,6 +455,15 @@ void Worker::save(const FaceCommand &cmd, FaceOutboxClock clock, const Embedding
     auto error = save_error(saved, enrollment);
     if (!hmac_floor_ok_ && error == FaceError::kNone)
         error = FaceError::kCommitUnknown;
+    if (saved == StoreSaveStatus::kOk) {
+        if (embedding && error == FaceError::kNone)
+            labels_.set(cmd.user_id, cmd.display_name);
+        else if (cmd.kind == FaceCommandKind::kWipe)
+            labels_.clear();
+        else if (!embedding)
+            labels_.retain(store_->templates());
+        save_labels();
+    }
     outcome(cmd, clock_at(now_ms()), error, id, removed);
     const auto state = store_->status();
     catalog_.invalidate_if_changed(state.store_epoch, state.generation);
@@ -465,6 +514,11 @@ bool Worker::extract(const cam::Frame &frame, std::size_t index) {
         tensor->get_dtype() != dl::DATA_TYPE_FLOAT)
         return false;
     std::copy_n(tensor->get_element_ptr<float>(), raw_.size(), raw_.begin());
+    static bool first_embedding_logged = false;
+    if (!first_embedding_logged) {
+        first_embedding_logged = true;
+        ESP_LOGI(tag, "mfn_ready");
+    }
     return true;
 }
 
@@ -600,9 +654,9 @@ void Worker::watch(uint64_t now) {
     if ((matched || ambiguous) && match.has_second_user)
         event.margin = std::clamp(match.margin, 0.0f, 2.0f);
     append(event, clock);
-    char text[128]{};
+    char text[sizeof(notice_.text)]{};
     if (matched)
-        std::snprintf(text, sizeof(text), "Đã nhận diện\nID: %s", match.user_id.c_str());
+        format_face_match(text, sizeof(text), match.user_id, labels_.find(match.user_id));
     notice(matched ? Icon::kSuccess : Icon::kError,
            matched     ? text
            : ambiguous ? "Không rõ danh tính"
@@ -701,6 +755,8 @@ void Worker::step() {
         store_.emplace(storage_, mac);
         store_->load();
         hmac_floor_ok_ = stamp_hmac();
+        if (store_->status().match_allowed())
+            load_labels();
         outbox_.emplace(storage_, mac, usage_);
         outbox_ok_ = outbox_->load(clock) == FaceOutboxStatus::kOk;
     }

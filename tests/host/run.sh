@@ -4,7 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 kit="$(python3 "$root/scripts/firmware.py" path kit_console)"
 out="$(mktemp -d "${TMPDIR:-/tmp}/iot-host.XXXXXXXX")"
-trap 'rm -f "$out/ota-image-test" "$out/face-service-test" "$out/face-store-test" "$out/mqtt-face-test" "$out/face-runtime-state-test"; rmdir "$out"' EXIT
+trap 'rm -f "$out/ota-image-test" "$out/face-service-test" "$out/face-store-test" "$out/mqtt-face-test" "$out/face-runtime-state-test" "$out/face-labels-test"; rmdir "$out"' EXIT
 
 flags=(
   -std=c++17 -Wall -Wextra -Werror "-fsanitize=address,undefined"
@@ -31,3 +31,6 @@ fi
 "${CXX:-c++}" "${flags[@]}" -fno-exceptions "$kit/test/face_runtime_state_test.cpp" \
   -o "$out/face-runtime-state-test"
 "$out/face-runtime-state-test"
+"${CXX:-c++}" "${flags[@]}" -fno-exceptions "$kit/test/face_labels_test.cpp" \
+  "$kit/core/face_labels.cpp" -o "$out/face-labels-test"
+"$out/face-labels-test"

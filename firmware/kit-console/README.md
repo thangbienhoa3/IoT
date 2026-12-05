@@ -26,13 +26,30 @@ python3 scripts/firmware.py build kit_console --profile face
 
 Bản mặc định dùng WebSocket. Profile `mqtt` thêm `sdkconfig.mqtt.defaults`. Profile `face` thêm tiếp `sdkconfig.face.defaults`, lấy ESP-DL ghim từ `.local/face-smoke-session/esp-dl` và dùng lại các component đã tải trong `firmware/face-ai/managed_components/` của Face AI. Nếu thiếu thư mục component, chuẩn bị SDK và chạy lệnh build `face_recognition` trong [hướng dẫn Face AI](../face-ai/README.md) để Component Manager tải đúng các phiên bản.
 
-Hai profile tách riêng build, sdkconfig, log và báo cáo verify bằng hậu tố `-mqtt` hoặc `-face`. Nếu đã build Face trước B5.2, dùng `IOT_OUTPUT_ROOT="$PWD/.local/b52"` cho lần build đầu để sdkconfig mới nhận cấu hình ghim LwIP và MQTT vào Core 0. Bản Face dùng lockfile riêng trong `build-face/`. Ví dụ, kiểm tra lại ảnh đã build bằng `python3 scripts/firmware.py verify kit_console --profile face` và đọc `verification-face.json` cùng `firmware-size-face.log` dưới thư mục output.
+Hai profile tách riêng build, sdkconfig, log và báo cáo verify bằng hậu tố `-mqtt` hoặc `-face`. Script build lưu SHA-256 của tập defaults và `main/Kconfig*` theo profile. Script tái tạo sdkconfig tại cùng thư mục output khi đầu vào đổi hoặc khi cấu hình cũ chưa có dấu SHA-256. Đưa các tùy chọn cần giữ qua lần tái tạo vào defaults. Bản Face dùng lockfile riêng trong `build-face/`.
+
+Lệnh `python3 scripts/firmware.py verify kit_console --profile face` kiểm tra Kconfig đã sinh và yêu cầu tổng IRAM trong SRAM (`used_iram + diram_text`, gồm vector) ≤ 86.016 B, DIRAM trống ≥ 195.000 B và Flash `ota_0` trống ≥ 450.000 B. `verification-face.json` ghi IRAM riêng, các ngưỡng và danh sách vi phạm cùng kết quả kiểm tra ảnh, phân vùng và model.
 
 Task `kit_face` chạy ở Core 1. Sau khi bật Wi-Fi, Kit lấy hoặc tạo khóa HMAC trong namespace NVS `face_sec`. Nếu kho đã chuyển sang HMAC mà thiếu khóa, Kit khóa kho mẫu và vẫn kết nối MQTT. Kết quả ghi mẫu và các sự kiện Watch/thử được lưu trong KFEO. Trang đối soát `face.catalog` chỉ nằm trong RAM. Kit đóng camera trước khi OTA kiểm tra bộ nhớ. Khi đổi đích MQTT, log đang chờ chỉ được gửi về đích cũ để tránh lộ thông tin nhận diện. Hãy chờ các sự kiện ở đích cũ được xác nhận trước khi đổi đích.
 
 Profile `face` dùng LED đơn trên IO2 để báo trạng thái. Đèn nháy chậm khi căn mặt, nháy nhanh khi giữ yên, sáng 150 ms sau lần quét Watch có khuôn mặt hợp lệ và 400 ms khi báo thành công. Đèn tắt khi nhàn rỗi, trong OTA và khi xác minh bản cập nhật. Đặt `CONFIG_KIT_FACE_STATUS_LED_GPIO=-1` để tắt tính năng, hoặc tắt `CONFIG_KIT_FACE_STATUS_LED_ACTIVE_HIGH` nếu dùng LED kích mức thấp. Vòng lặp chính cập nhật LED cùng màn hình, theo nhịp xử lý hiện có.
 
 Khi màn hình báo khoảng cách phù hợp, nhả BOOT sau 50–800 ms để bắt đầu giữ yên 3 giây. Giữ BOOT từ 3 giây vẫn mở portal Wi-Fi. Màn hình ưu tiên OTA, ghi mẫu, tin nhắn từ Web rồi đến nhận diện. Hành vi, ngân sách heap động và hiển thị cần nghiệm thu trên bo ở B5.5. [Hợp đồng MQTT v1.1](../../docs/reference/kit-console-mqtt-protocol.md#b5--lệnh-và-sự-kiện-nhận-diện-khuôn-mặt)
+
+### Kiểm tra bộ nhớ trên bo thật
+
+Sau khi nạp app theo quy trình đã được phép, bắt đầu thu UART trước lần trích xuất embedding đầu tiên từ lúc boot. Giữ camera, Face AI, Wi-Fi và MQTT/TLS hoạt động trong phiên đo. Dùng Python của môi trường ESP-IDF để ghi log. Kích hoạt nhận diện sớm hoặc tăng thời lượng thu để còn đủ 10 phút sau khi MFN tải xong.
+
+```bash
+source scripts/idf-env.sh
+python "$(python3 scripts/firmware.py path kit_console)/test/capture-uart.py" \
+  --port "$KIT_SERIAL_PORT" --seconds 750 --no-reset
+python3 scripts/verify-kit-memory-uart.py /duong/dan/tu-script-thu/uart.jsonl
+```
+
+Verifier nhận `uart.jsonl` hoặc log văn bản. Cửa sổ lấy từ mẫu đầu tiên cách `mfn_ready` ít nhất 30 giây đến mẫu cuối, dài ít nhất 600 giây và cách nhau tối đa 35 giây mỗi mẫu. Trong cửa sổ này, mức thấp nhất của `min_internal`, `largest_internal` và `largest_dma` phải đạt lần lượt 80, 50 và 36 KiB, `free_psram` phải từ 2,50 MiB và bằng nhau ở hai đầu cửa sổ. `oom_cnt` tích lũy từ lúc app khởi động và mọi mẫu thu được đều phải bằng 0.
+
+Giữ log thô trong `.local/`. Đo riêng các lượt đóng/mở Portal, nối lại Wi-Fi/MQTT và OTA vì các thao tác này đổi trạng thái cấp phát. Mẫu mỗi 30 giây có thể bỏ sót đỉnh phân mảnh ngắn, và drift đầu/cuối bằng 0 có thể che mất dao động giữa phiên. G4 vẫn cần đo dài và kiểm tra stack từng task.
 
 ## D3.1 — Bản thử MQTT/TLS
 

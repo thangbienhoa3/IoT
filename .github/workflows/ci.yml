@@ -54,6 +54,7 @@ jobs:
           python3 scripts/check_pinout.py
           python3 -m unittest discover -s scripts -p test_pinout.py
           python3 -m unittest scripts/test_firmware_registry.py
+          python3 -m unittest discover -s scripts -p test_kit_memory.py
 
   stage2-web-and-host-sanitizers:
     runs-on: ubuntu-24.04
