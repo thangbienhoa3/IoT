@@ -16,6 +16,7 @@
 #include <cstring>
 #endif
 #ifdef CONFIG_KIT_FACE_AI
+#include "face_labels.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <string>
@@ -265,6 +266,21 @@ bool render(const char *text, Icon icon = Icon::kText, unsigned progress = 0) {
         return true;
     shown_icon = icon;
     shown_text = text;
+    char fitted[sizeof(face_worker::Notice::text)];
+    if (icon == Icon::kSuccess) {
+        const auto letter_space = lv_obj_get_style_text_letter_space(label, LV_PART_MAIN);
+        const auto line_space = lv_obj_get_style_text_line_space(label, LV_PART_MAIN);
+        const auto max_height = 3 * lv_font_get_line_height(&kit_font_vi) + 2 * line_space;
+        const std::string_view source(text);
+        auto capacity = std::min(sizeof(fitted), source.size() + 1);
+        lv_point_t size;
+        do {
+            kit::copy_face_text(fitted, capacity--, source);
+            lv_text_get_size(&size, fitted, &kit_font_vi, letter_space, line_space,
+                             CONFIG_KIT_LCD_WIDTH - 24, LV_TEXT_FLAG_NONE);
+        } while (size.y > max_height && capacity);
+        text = fitted;
+    }
     lv_label_set_text(label, text);
     lv_obj_set_style_text_align(label,
                                 icon == Icon::kText ? LV_TEXT_ALIGN_AUTO : LV_TEXT_ALIGN_CENTER, 0);
