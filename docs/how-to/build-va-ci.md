@@ -17,21 +17,32 @@ Face AI còn cần ESP-DL tại `.local/face-smoke-session/esp-dl`, commit `512e
 
 ## Build và kiểm tra
 
+Launcher `./iot` ở gốc repository là điểm vào chuẩn cho build và kiểm tra firmware trên file, chuyển nguyên đối số và mã thoát sang `scripts/firmware.py` (`0` thành công, `2` lỗi cú pháp hoặc `--profile` không hợp lệ, khác `0` cho lỗi tra cứu/build/kiểm tra). Xem cú pháp và ví dụ bằng `./iot --help` hoặc `./iot <lệnh> --help`.
+
+| Logical ID | Giá trị `--profile` hợp lệ | Thư mục đầu ra mặc định |
+|---|---|---|
+| `kit_console` | `mqtt`, `face` | `.local/kit-console` |
+| `face_recognition` | `b2`, `b3`, `b4` | `.local/face-smoke-session` |
+
 ```sh
 bash scripts/kit-console.sh test-core
-node "$(python3 scripts/firmware.py path kit_console)/test/portal_test.mjs"
-python3 scripts/firmware.py build kit_console
-python3 scripts/firmware.py build face_recognition
-python3 scripts/firmware.py build face_recognition --profile b2
+node "$(./iot path kit_console)/test/portal_test.mjs"
+./iot build kit_console
+./iot build kit_console --profile face
+./iot build face_recognition
+./iot build face_recognition --profile b4
 ```
 
-Các lệnh build gọi `idf.py -G Ninja`, xuất compilation database và tự verify artifact. Có thể kiểm tra lại mà không build:
+Các lệnh build gọi `idf.py -G Ninja`, xuất compilation database và tự verify artifact. Có thể tra cấu hình hoặc kiểm tra lại mà không build:
 
 ```sh
-python3 scripts/firmware.py verify kit_console
-python3 scripts/firmware.py verify face_recognition
-python3 scripts/firmware.py verify face_recognition --profile b2
+./iot info kit_console
+./iot path kit_console --output
+./iot verify kit_console --profile face
+./iot verify face_recognition --profile b4
 ```
+
+(Có thể gọi trực tiếp `python3 scripts/firmware.py ...` với cùng đối số; lệnh nội bộ `sdk-env` vẫn phục vụ `scripts/idf-env.sh`.)
 
 Verifier đọc `app_bin`, tên project, phiên bản và target trong `build/project_description.json` hoặc `build-b2/project_description.json`. Thiếu metadata hoặc file app thì verify thất bại. Layout build của Face AI ghi `0x10000` trong `flasher_args.json`. Địa chỉ nạp app trên bo do script bảo vệ cố định tại `0x20000`. Cấm dùng offset từ metadata build để nạp.
 
@@ -60,8 +71,8 @@ Runner MariaDB mặc định dùng Homebrew MariaDB 10.6. Trên Linux đã cài 
 
 [Workflow CI](../../.github/workflows/ci.yml) chạy trên PR, push và khi được kích hoạt thủ công.
 
-- `stage1-source-verification` quét secret trong cây mã nguồn hiện tại bằng Gitleaks, chạy Cppcheck trên mã firmware `main/`, Ruff, ShellCheck (mức cảnh báo trở lên), kiểm tra pinout và registry. ClangFormat 18 chỉ kiểm tra toàn bộ nội dung các file C/C++ được thêm hoặc thay đổi trong PR, bỏ qua font sinh tự động và thư mục build/dependency. File cũ được sửa trong PR có thể cần định dạng lại.
-- `stage2-web-and-host-sanitizers` kiểm tra URL HTTP(S) dạng literal trong mã web, cài dependency theo lockfile và build Web Console. Chạy lại test OTA với `bash tests/host/run.sh` trên máy có trình biên dịch C++17 hỗ trợ ASan/UBSan.
+- `stage1-source-verification` quét secret trong cây mã nguồn hiện tại bằng Gitleaks, chạy Cppcheck trên mã firmware `main/`, Ruff, ShellCheck (mức cảnh báo trở lên cho `./iot`, `scripts/*.sh`, `tests/host/run.sh`), kiểm tra repository (`check_repository.py`), pinout và registry/CLI `./iot`. ClangFormat 18 chỉ kiểm tra toàn bộ nội dung các file C/C++ được thêm hoặc thay đổi trong PR, bỏ qua font sinh tự động và thư mục build/dependency. File cũ được sửa trong PR có thể cần định dạng lại.
+- `stage2-web-and-host-sanitizers` kiểm tra URL HTTP(S) dạng literal trong mã web, cài dependency theo lockfile, build Web Console, chạy unit test giao thức `face-protocol.test.ts` (không cần DB) và `portal_test.mjs`, sau đó chạy host test C++17 (`scripts/kit-console.sh test-core` và `tests/host/run.sh`) với UBSan/ASan.
 
 Hai job chạy độc lập. Gitleaks kiểm tra snapshot checkout, nên secret đã bị xóa khỏi snapshot cần được phát hiện bằng lượt quét lịch sử riêng. Cppcheck chạy thiếu cấu hình biên dịch ESP-IDF nên độ bao phủ thấp hơn build thật. Build firmware, MariaDB, tạo artifact và kiểm thử trên bo vẫn dùng các quy trình riêng.
 

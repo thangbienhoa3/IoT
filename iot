@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+IOT_CLI_PROG="./iot" exec python3 "$ROOT/scripts/firmware.py" "$@"
