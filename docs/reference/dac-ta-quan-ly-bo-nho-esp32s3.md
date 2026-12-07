@@ -356,13 +356,23 @@ Build Face sạch ở mục 2.2 đạt Kconfig và cả ba ngưỡng Cổng 1. S
 - [x] Đối chiếu bảng `idf.py size` trước/sau (tổng IRAM trong SRAM ≤ 86.016 B, DIRAM trống ≥ 195.000 B, `ota_0` trống ≥ 450.000 B).
 - [x] Lint/Format: `clang-format --dry-run --Werror` trên các tệp C++ đã sửa, `ruff` trên `scripts/verify-kit-memory-uart.py` & `scripts/test_kit_memory.py`, và `shellcheck` trên `tests/host/run.sh` đều PASS.
 
-### 6.3. Nghiệm thu trên bo ESP32-S3 thật *(chỉ chạy khi được phép nạp)*
-- [ ] Đọc chỉ-đọc `otadata (0xD000)` xác nhận `ota_0` active; nạp app-only `0x20000` qua `scripts/flash-kit-app-only.sh --confirm-app-only --require-mqtt`.
-- [ ] **Đo Steady-State ≥ 10 phút** (có kích hoạt nhận diện mặt thật để ép lazy-load `MFN_S8_V1`, lưu log tại `.local/` với `umask 077`):
-  - Xác nhận `min_internal ≥ 80 KiB`, `largest_internal ≥ 50 KiB`, `largest_dma ≥ 36 KiB`, `oom_cnt = 0`, stack HWM mọi task ≥ 25%.
-  - Xác nhận `free_psram` ổn định (drift = `0 B` sau khi MFN đã nạp) — giải tỏa hoàn toàn nghi vấn `-53.168 B`.
-- [ ] **Đo Stress biên:** mở/đóng Portal AP (`BOOT` 3 s), ngắt/nối lại Wi-Fi & MQTT TLS, chạy 1 lượt **OTA qua Wi-Fi** xác nhận không còn `OTA_LOW_MEMORY`.
-- [ ] Cập nhật số liệu thực đo vào mục 7 bên dưới và [Sổ tiến độ](../plans/ke-hoach-ket-noi-server-rieng.md).
+### 6.3. Nghiệm thu trên bo ESP32-S3 thật *(đã chạy ngày 07/12/2026)*
+- [x] Đọc chỉ-đọc `otadata (0xD000)` xác nhận `ota_0` active; nạp app-only `0x20000` qua `scripts/flash-kit-app-only.sh --confirm-app-only --require-mqtt` (SHA-256 vùng bảo vệ `0x00000–0x1FFFF` trùng khớp 100%).
+- [x] **Đo Steady-State ≥ 10 phút** (`21` mẫu / `600,4 s`, `mfn_ready` tại `2.857 ms`, log lưu `.local/kit-console/uart-b0-0-steady-20261207.log` với `umask 077`):
+  - **Đạt:** `min_internal = 88.879 B` (`≥ 80 KiB`), `free_internal ≈ 118,1 KiB`, `oom_cnt = 0`, `min_stack_free = 6.412 B`, `min_mqtt_stack_free = 3.024 B`, `min_stack_face = 8.572 B` (đều `≥ 1.536 B`).
+  - **Đạt về rò rỉ PSRAM:** `free_psram = 3.141.068 → 3.141.088 B` (`+20 B`, phẳng suốt 8,5 phút cuối — giải tỏa hoàn toàn nghi vấn `-53.168 B`), nhưng `verify-kit-memory-uart.py` báo FAIL do đang kiểm tra chặt `drift != 0`.
+  - **Chưa đạt (Tech Debt `TD-B0-1`):** `largest_internal = 31.744 B` (`< 51.200 B`) và `largest_dma = 31.744 B` (`< 36.864 B`) do phân mảnh RAM nội.
+- [x] **Đo Stress biên Portal & LCD:** boot `STA` không mở AP, giữ `BOOT` 3 s mở Portal + quét Wi-Fi (`oom_cnt = 0`), ngắt Wi-Fi 60 s tự mở AP và tự nối lại — **PASS**.
+- [ ] **OTA qua Wi-Fi (`TD-B0-1` — tạm gác thành Tech Debt):** đã chạy thử `0.1.0-ota → 0.1.1-b00` (`CONFIG_KIT_OTA_ALLOW_ACTIVATION=y`); sau `CAM_DEINIT_OK` có `free_internal = 154.323 B`, `free_psram = 3.498.056 B`, `oom_cnt = 0`, nhưng `largest_internal = largest_dma = 31.744 B` khiến `evaluate_memory_pressure()` trả `WARN` và từ chối an toàn với `OTA_LOW_MEMORY` (camera tự phục hồi `CAM_INIT_OK`).
+- [x] Cập nhật số liệu thực đo và nợ kỹ thuật vào mục 6.4 bên dưới và [Sổ tiến độ](../plans/ke-hoach-ket-noi-server-rieng.md).
+
+### 6.4. Nợ kỹ thuật (Tech Debt) tạm gác sau B0.0
+1. **`TD-B0-1` — Phân mảnh RAM nội (`largest_internal = largest_dma = 31.744 B`) chặn OTA Face:**
+   - **Hiện tượng:** Lúc boot sớm (`~1,2 s`) `largest_internal` đạt `79.872–94.208 B`, nhưng sau khi khởi tạo xong các task/buffer (`~31 s`) bị kẹt ở đúng `31.744 B (0x7C00)` ngay cả sau khi `cam_ov3660` giải phóng `~35,6 KiB` lúc `pause_for_ota()`.
+   - **Tác động:** Chặn OTA qua Wi-Fi (`OTA_LOW_MEMORY` do `31.744 < 32.768` / `< 36.864` ở mức `WARN`) và chưa qua được 2 ngưỡng `largest_*` trong `scripts/verify-kit-memory-uart.py`. Không ảnh hưởng vận hành thường ngày (LCD, MQTT, Portal, nhận diện mặt hoạt động ổn định, `oom_cnt = 0`).
+   - **Hướng xử lý khi mở lại:** Chẩn đoán bằng `heap_caps_print_heap_info(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)` ở từng mốc boot để xác định khối cấp phát chia đôi heap; triển khai sắp xếp thứ tự init và/hoặc **Bước 2** (bật/tắt `httpd` và `portal_dns` động theo Portal), sau đó nghiệm thu lại 10 phút UART và 2 lượt OTA `ota_0 → ota_1 → ota_0`.
+2. **`TD-B0-2` — Điều kiện `psram_drift_bytes != 0` trong `scripts/verify-kit-memory-uart.py`:**
+   - Hiện bác bỏ cả drift dương (`+20 B`, tức giải phóng thêm bộ nhớ, không rò rỉ). Rà và nới hợp lý cùng đợt xử lý `TD-B0-1`.
 
 ---
 
