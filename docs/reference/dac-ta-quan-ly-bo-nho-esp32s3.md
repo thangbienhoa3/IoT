@@ -300,7 +300,7 @@ CONFIG_LV_FONT_MONTSERRAT_16=n
      - Bắt buộc xác minh các cờ Kconfig tối ưu bộ nhớ thực sự có hiệu lực trong `sdkconfig` đã build (`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y`, tắt `ESP_WIFI_IRAM_OPT` & `ESP_WIFI_RX_IRAM_OPT`, `LWIP_TCPIP_TASK_AFFINITY_CPU0=y`, `MQTT_TASK_CORE_SELECTION_ENABLED=y`, `SPIRAM_MALLOC_ALWAYSINTERNAL <= 4096`, `SPIRAM_MALLOC_RESERVE_INTERNAL=32768`).
      - Chạy `python -m esp_idf_size --format=json` trên linker map. Tổng IRAM trong SRAM bằng `used_iram + diram_text`, giới hạn `86.016 B`. Giữ ngưỡng trống `195.000 B` cho DIRAM và `450.000 B` cho Flash `ota_0`. Dùng kích thước ảnh app thực cho Flash.
      - Ghi các số đo `iram_*`, `diram_*`, `sram_iram_used_bytes`, `memory_limits`, `memory_budget_status` và `memory_violations` vào `verification-face.json`. Nếu vượt ngưỡng, vẫn xác minh ảnh, phân vùng, cách ly firmware và model trước khi ghi manifest và báo lỗi.
-2. [Workflow Kit Face - Bộ nhớ](../../.github/workflows/kit-face-memory.yml) lưu cache component ngay sau khi chuẩn bị dependency, build bằng ESP-IDF 5.4.3, rồi xuất bảng số đo và artifact JSON.
+2. Job `firmware-face` trong [workflow CI](../../.github/workflows/ci.yml) lưu cache component ngay sau khi chuẩn bị dependency, build bằng ESP-IDF 5.4.3, rồi xuất bảng số đo và artifact JSON.
 3. [Cổng UART local](../../firmware/kit-console/README.md#kiểm-tra-bộ-nhớ-trên-bo-thật) kiểm tra phiên steady-state có mốc chạy MFN, các ngưỡng heap/DMA, lỗi cấp phát và drift PSRAM. Chạy lại trên từng bản firmware cần nghiệm thu.
 
 ### Kết quả build tĩnh B0.0 (07/12/2026)

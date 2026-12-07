@@ -16,10 +16,10 @@ Repository hiện đã có nền tảng script và CI tương đối đầy đ�
 | `config/firmware.json` | Registry Logical ID (`kit_console`, `face_recognition`) và thông số SDK | Mọi script và CLI mới phải tra cứu qua `scripts/firmware_registry.py`, không gắn cứng đường dẫn hay tên `.bin`. |
 | `scripts/verify-kit-console.py` | Kiểm tra cấu hình và ngân sách bộ nhớ tĩnh (`MEMORY_LIMITS`) | Ngưỡng tĩnh đang nằm trực tiếp trong mã nguồn Python. |
 | `scripts/verify-kit-memory-uart.py` | Kiểm tra log UART runtime (`LIMITS`, `MIN_DURATION_MS`) | Ngưỡng runtime đang nằm tách biệt với ngưỡng tĩnh. |
-| `scripts/check_repository.py`, `scripts/check_pinout.py` | Kiểm tra tham chiếu repo, hằng số bảo vệ flash và pinout LCD/loa | Đang chạy rời rạc trong CI Stage 1. |
-| `scripts/kit-console.sh test-core`, `tests/host/run.sh`, `tools/kit-console` | Kiểm thử C++17 ASan/UBSan, unit test Web Console và Portal | Đang chạy rời rạc trong CI Stage 2. |
+| `scripts/check_repository.py`, `scripts/check_pinout.py` | Kiểm tra tham chiếu repo, hằng số bảo vệ flash và pinout LCD/loa | Đang chạy rời rạc trong job CI `lint`. |
+| `scripts/kit-console.sh test-core`, `tests/host/run.sh`, `tools/kit-console` | Kiểm thử C++17 ASan/UBSan, unit test Web Console và Portal | Đang chạy rời rạc trong job CI `test`. |
 | `scripts/flash-kit-app-only.sh` | Script bảo vệ nạp `ota_0` (`0x20000`), kiểm tra SHA-256 vùng `0x00000–0x1FFFF` | Giữ nguyên làm lớp bảo vệ duy nhất khi nạp firmware. |
-| `.github/workflows/ci.yml`, `.github/workflows/kit-face-memory.yml` | CI Stage 1, Stage 2 và kiểm tra bộ nhớ build Face | Nên tái sử dụng `./iot` ở Pha 2 để local và CI dùng chung một chuẩn. |
+| `.github/workflows/ci.yml` | Job CI `lint`, `test` và job `firmware-face` trong `ci.yml` (kiểm tra bộ nhớ build Face) | Nên tái sử dụng `./iot` ở Pha 2 để local và CI dùng chung một chuẩn. |
 
 ### Quyết định kỹ thuật cốt lõi
 
@@ -151,7 +151,7 @@ IoT/
    - `python3 -m unittest discover -s scripts -p test_kit_memory.py`
 
 ### Pha 2 — Đồng bộ GitHub Actions & Tài liệu
-1. Cập nhật `.github/workflows/ci.yml` gọi `./iot lint --strict` và `./iot test` để local và CI dùng chung một nguồn sự thật (giữ nguyên bước Docker `gitleaks` và workflow `kit-face-memory.yml`).
+1. Cập nhật `.github/workflows/ci.yml` gọi `./iot lint --strict` và `./iot test` để local và CI dùng chung một nguồn sự thật (giữ nguyên bước Docker `gitleaks` và job `firmware-face`).
 2. Thêm `docs/how-to/cli-reference.md` hướng dẫn đầy đủ cách dùng `./iot` và định dạng JSON report.
 3. Cập nhật `AGENTS.md` và `docs/how-to/build-va-ci.md` để AI Agent và lập trình viên ưu tiên dùng `./iot`.
 
