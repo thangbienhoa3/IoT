@@ -104,8 +104,11 @@ class BuildMemoryTests(unittest.TestCase):
 class UartMemoryTests(unittest.TestCase):
     def setUp(self):
         def sample(ms):
+            # Đúng thứ tự trường của dòng kit_memory profile Face trong app.cpp.
             return (f"I ({ms}) kit_memory: Bộ nhớ (byte): min_internal=81920 "
-                    "largest_internal=51200 free_psram=2621440 largest_dma=36864 oom_cnt=0")
+                    "largest_internal=51200 free_psram=2621440 largest_dma=36864 oom_cnt=0 "
+                    "free_internal=98304 min_psram=2500000 stack_face=1536 pressure=NORMAL "
+                    "stack_free=1536 mqtt_stack_free=1536; results_chờ=0 enqueue_lỗi=0")
 
         self.warmup = ["I (1000) kit_face: mfn_ready", sample(30000).replace("free_psram=2621440", "free_psram=2700000")]
         self.samples = [sample(ms) for ms in range(60000, 660001, 30000)]
@@ -125,6 +128,24 @@ class UartMemoryTests(unittest.TestCase):
         self.assertEqual(report["psram_drift_bytes"], -1)
         self.assertEqual(len(failures), 3)
 
+    def test_full_face_line_reports_stack_minima(self):
+        noise = ["W (1500) kit_memory: Áp lực bộ nhớ CRIT: hoãn tự mở Portal, giữ BOOT để mở"]
+        self.samples[4] = self.samples[4].replace("stack_face=1536", "stack_face=6000")
+        report, failures = self.measure(self.warmup + noise + self.samples)
+        self.assertEqual(failures, [])
+        self.assertEqual(report["samples"], len(self.samples))
+        for field in ("stack_free", "mqtt_stack_free", "stack_face"):
+            self.assertEqual(report[f"min_{field}"], 1536)
+
+    def test_low_stack_fails(self):
+        for field, value in (("stack_face", 0), ("stack_free", 1535), ("mqtt_stack_free", 1535)):
+            with self.subTest(field=field):
+                samples = list(self.samples)
+                samples[5] = samples[5].replace(f" {field}=1536", f" {field}={value}")
+                report, failures = self.measure(self.warmup + samples)
+                self.assertEqual(report[f"min_{field}"], value)
+                self.assertEqual(failures, [f"{field}={value} B < 1536 B"])
+
     def test_rejects_incomplete_evidence_and_faults(self):
         good = self.warmup + self.samples
         for lines, reason in (
@@ -133,8 +154,10 @@ class UartMemoryTests(unittest.TestCase):
             (self.warmup + self.samples[:2] + self.samples[3:], "Khoảng trống"),
             (good + ["ESP-ROM:esp32s3"], "khởi động lại"),
             (good + ["Guru Meditation Error: Core 0 panic'ed"], "lỗi runtime"),
+            (good + ["E (631000) kit_memory: CẢNH BÁO OOM: oom_cnt=1 last_size=4096 last_caps=0x1000"], "OOM"),
             ([self.warmup[0], self.warmup[1].replace("oom_cnt=0", "oom_cnt=1")] + self.samples, "oom_cnt=1"),
             (self.warmup + [self.samples[0].split(" largest_dma=")[0]] + self.samples[1:], "largest_dma"),
+            (self.warmup + [self.samples[0].replace(" stack_face=1536", "")] + self.samples[1:], "stack_face"),
         ):
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
                 self.measure(lines)

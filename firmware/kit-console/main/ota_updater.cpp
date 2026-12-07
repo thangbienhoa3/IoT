@@ -12,6 +12,10 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "mbedtls/sha256.h"
+#include "memory_guard.hpp"
+#ifdef CONFIG_KIT_FACE_AI
+#include "memory_monitor.hpp"
+#endif
 #include "sdkconfig.h"
 #include <algorithm>
 #include <atomic>
@@ -30,7 +34,6 @@ static const char ota_image_descriptor[]
 static_assert(sizeof(ota_image_descriptor) == sizeof(kit::ota::ota_descriptor));
 #endif
 constexpr size_t stack_bytes = 12288;
-constexpr unsigned internal_heap_floor = 64000;
 constexpr size_t read_chunk = 4096;
 constexpr uint64_t health_ms = 60000;
 constexpr uint64_t download_ms = 180000;
@@ -107,7 +110,14 @@ const char *stage(const kit::mqtt::OtaCommand &cmd, unsigned &progress) {
     if (!expected_slot(running) || !expected_slot(target) || target->address == running->address ||
         !expected_metadata())
         return "OTA_FLASH_ERROR";
-    auto buffer = std::unique_ptr<char[]>(new (std::nothrow) char[read_chunk]);
+    // esp_ota_write dùng đường ghi nhanh khi bộ đệm ở RAM nội (PSRAM làm phương án dự phòng);
+    // sau pause_for_ota cổng đã bảo đảm free_internal >= 64 KiB, stack kit_ota vẫn ở RAM nội.
+    struct HeapFree {
+        void operator()(char *p) const { heap_caps_free(p); }
+    };
+    std::unique_ptr<char, HeapFree> buffer(static_cast<char *>(
+        heap_caps_malloc_prefer(read_chunk, 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT,
+                                MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
     if (!buffer)
         return "OTA_LOW_MEMORY";
     esp_http_client_config_t config{};
@@ -293,6 +303,18 @@ void boot_health(bool lcd_ready, bool wifi_has_ip, bool mqtt_online, bool face_f
     (void)now_ms;
 #endif
 }
+#ifdef CONFIG_KIT_FACE_AI
+static const char *low_memory(const kit::MemorySample &s) {
+    ESP_LOGW(tag,
+             "OTA_LOW_MEMORY: pressure=%s free_internal=%u largest_internal=%u largest_dma=%u "
+             "free_psram=%u oom_cnt=%u",
+             kit::pressure_name(kit::evaluate_memory_pressure(s)),
+             static_cast<unsigned>(s.free_internal), static_cast<unsigned>(s.largest_internal),
+             static_cast<unsigned>(s.largest_dma), static_cast<unsigned>(s.free_psram),
+             s.oom_count);
+    return "OTA_LOW_MEMORY";
+}
+#endif
 const char *preflight(const kit::mqtt::OtaCommand &command) {
     if (busy() || pending_verify)
         return "OTA_BUSY";
@@ -300,16 +322,34 @@ const char *preflight(const kit::mqtt::OtaCommand &command) {
         return "OTA_DISABLED";
     if (command.version == version())
         return "OTA_VERSION_INVALID";
+#ifdef CONFIG_KIT_FACE_AI
+    // Gọi trước pause_for_ota(): không tắt camera/LCD khi OOM hoặc PSRAM thiếu (tắt camera không
+    // cải thiện được).
+    const auto sample = memory_monitor::sample();
+    if (!kit::ota_prepause_ready(sample))
+        return low_memory(sample);
+#endif
     return nullptr;
 }
 
 const char *start(kit::mqtt::OtaCommand command) {
     if (const auto error = preflight(command))
         return error;
-    if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < internal_heap_floor ||
-        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) <
-            stack_bytes + 2048)
+#ifdef CONFIG_KIT_FACE_AI
+    // Camera đã trả DMA trong pause_for_ota(): chỉ chạy OTA khi áp lực NORMAL.
+    const auto sample = memory_monitor::sample();
+    if (!kit::ota_postpause_ready(sample, stack_bytes))
+        return low_memory(sample);
+#else
+    const auto free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    const auto largest_internal =
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!kit::ota_memory_ready(free_internal, largest_internal, stack_bytes)) {
+        ESP_LOGW(tag, "OTA_LOW_MEMORY: free_internal=%u largest_internal=%u",
+                 static_cast<unsigned>(free_internal), static_cast<unsigned>(largest_internal));
         return "OTA_LOW_MEMORY";
+    }
+#endif
     auto *job = new (std::nothrow) kit::mqtt::OtaCommand(std::move(command));
     if (!job)
         return "OTA_LOW_MEMORY";

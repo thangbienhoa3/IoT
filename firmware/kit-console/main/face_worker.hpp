@@ -21,6 +21,7 @@ struct Snapshot {
     Notice notice{};
     bool firmware_ready = false, enrolling = false;
     uint64_t led_activity_until = 0;
+    unsigned stack_free = 0; // HWM stack task kit_face (byte).
 };
 
 struct Reply {

@@ -9,7 +9,10 @@ import re
 
 LIMITS = {"min_internal": 80 * 1024, "largest_internal": 50 * 1024,
           "largest_dma": 36 * 1024, "free_psram": 2560 * 1024}
-FIELDS = (*LIMITS, "oom_cnt")
+# Đặc tả mục 3.1: stack HWM mỗi task tối thiểu 1.536 B (main, MQTT, kit_face).
+STACK_LIMIT = 1536
+STACK_FIELDS = ("stack_free", "mqtt_stack_free", "stack_face")
+FIELDS = (*LIMITS, "oom_cnt", *STACK_FIELDS)
 LOG = re.compile(r"^[IWE] \(\s*(\d+)\) (kit_face|kit_memory): (.*)$")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 CRASH = re.compile(r"Guru Meditation|abort\(\) was called|assert failed|watchdog.*triggered"
@@ -47,6 +50,8 @@ def measure(lines, *, jsonl=False):
             if warmup_at is not None:
                 raise ValueError("Nhiều mốc mfn_ready trong cùng log UART")
             warmup_at = timestamp
+        if tag == "kit_memory" and message.startswith("CẢNH BÁO OOM"):
+            raise ValueError(f"Firmware báo OOM ở dòng {number}")
         if tag != "kit_memory" or not message.startswith("Bộ nhớ (byte):"):
             continue
         if previous_sample is not None and timestamp <= previous_sample:
@@ -71,12 +76,14 @@ def measure(lines, *, jsonl=False):
     duration = samples[-1][0] - samples[0][0] if samples else 0
     if duration < MIN_DURATION_MS:
         raise ValueError(f"Chỉ có {duration / 1000:g} giây mẫu ổn định, cần ít nhất 600 giây")
-    minima = {field: min(values[field] for _, values in samples) for field in LIMITS}
+    minima = {field: min(values[field] for _, values in samples) for field in (*LIMITS, *STACK_FIELDS)}
     drift = samples[-1][1]["free_psram"] - samples[0][1]["free_psram"]
-    report = {"samples": len(samples), "duration_ms": duration, **minima, "oom_cnt": 0,
-              "psram_drift_bytes": drift}
+    report = {"samples": len(samples), "duration_ms": duration,
+              **{field: minima[field] for field in LIMITS}, "oom_cnt": 0, "psram_drift_bytes": drift,
+              **{f"min_{field}": minima[field] for field in STACK_FIELDS}}
+    limits = {**LIMITS, **dict.fromkeys(STACK_FIELDS, STACK_LIMIT)}
     failures = [f"{field}={minima[field]} B < {limit} B"
-                for field, limit in LIMITS.items() if minima[field] < limit]
+                for field, limit in limits.items() if minima[field] < limit]
     if drift != 0:
         failures.append(f"PSRAM drift={drift:+d} B, yêu cầu 0 B")
     return report, failures
