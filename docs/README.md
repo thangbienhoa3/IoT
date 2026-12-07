@@ -13,6 +13,7 @@
 | Theo dõi tuần 1 MQTT và LCD | [Kế hoạch 7 ngày](plans/ke-hoach-mqtt-cloud-7-ngay.md): D1 → D7 và ma trận nghiệm thu |
 | Nhiệm vụ tuần tiếp theo (Mở khóa & đăng ký đa góc) | [Kế hoạch mở khóa và đăng ký đa góc](plans/ke-hoach-mo-khoa-va-dang-ky-da-goc.md): lệnh `door.unlock` và tối ưu nhận diện đa góc có hướng dẫn |
 | Kho khuôn mặt trung tâm & đồng bộ nhiều cửa (PA3 Hybrid) | [Kế hoạch kho khuôn mặt trung tâm Hybrid](plans/ke-hoach-kho-khuon-mat-trung-tam-hybrid.md): Server làm Source of Truth, tự động đồng bộ cache `FaceStore` qua EMQX (AES-256-GCM) |
+| Chuẩn hóa CLI `./iot` và Quality Gates | [Kế hoạch CLI `./iot`](plans/ke-hoach-cli-iot.md): mở rộng `./iot` theo 3 pha, `config/quality-gates.json` và Host/Hardware CI Gates |
 | Tra nhật ký tiến độ và pinout LCD/loa | [Sổ tiến độ](plans/ke-hoach-ket-noi-server-rieng.md) |
 | Xem bằng chứng kiểm thử và benchmark | [Báo cáo kiểm thử](tests/README.md), [nghiên cứu và benchmark](benchmarks/README.md) |
 
