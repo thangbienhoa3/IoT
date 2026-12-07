@@ -9,7 +9,7 @@ if(CONFIG_KIT_FACE_AI)
                   "../core/face_event_outbox.cpp" "../core/face_labels.cpp"
                   "face_storage_esp32.cpp" "face_sec_nvs.cpp")
     set_source_files_properties(${face_core} "../core/mqtt_protocol.cpp" PROPERTIES COMPILE_OPTIONS "-std=c++17;-fno-exceptions")
-    list(APPEND kit_sources "face_camera.cpp" "face_worker.cpp" "${face_b2}/camera_ov3660.cpp"
+    list(APPEND kit_sources "face_camera.cpp" "face_worker.cpp" "memory_monitor.cpp" "${face_b2}/camera_ov3660.cpp"
          ${face_core})
     list(APPEND kit_includes "${face_b2}")
 endif()

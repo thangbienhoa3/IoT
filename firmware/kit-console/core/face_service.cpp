@@ -30,11 +30,12 @@ std::size_t user_count(const std::vector<FaceTemplate> &records, std::string_vie
 }
 
 float cosine(const Embedding &query, const Embedding &vec) {
-    double dot = 0.0;
+    // float dùng FPU 32-bit của ESP32-S3; embedding đã chuẩn hóa nên sai số cộng dồn nhỏ.
+    float dot = 0.0f;
     for (std::size_t i = 0; i < query.size(); ++i) {
-        dot += static_cast<double>(query[i]) * vec[i];
+        dot += query[i] * vec[i];
     }
-    return static_cast<float>(std::clamp(dot, -1.0, 1.0));
+    return std::clamp(dot, -1.0f, 1.0f);
 }
 } // namespace
 

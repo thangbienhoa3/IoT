@@ -49,6 +49,8 @@ python3 scripts/verify-kit-memory-uart.py /duong/dan/tu-script-thu/uart.jsonl
 
 Verifier nhận `uart.jsonl` hoặc log văn bản. Cửa sổ lấy từ mẫu đầu tiên cách `mfn_ready` ít nhất 30 giây đến mẫu cuối, dài ít nhất 600 giây và cách nhau tối đa 35 giây mỗi mẫu. Trong cửa sổ này, mức thấp nhất của `min_internal`, `largest_internal` và `largest_dma` phải đạt lần lượt 80, 50 và 36 KiB, `free_psram` phải từ 2,50 MiB và bằng nhau ở hai đầu cửa sổ. `oom_cnt` tích lũy từ lúc app khởi động và mọi mẫu thu được đều phải bằng 0.
 
+Dòng `kit_memory` của profile Face còn ghi `free_internal`, `min_psram`, `stack_face` (HWM task `kit_face`) và `pressure=NORMAL|WARN|CRIT` theo ngưỡng trong `core/memory_guard.hpp`. Verifier còn yêu cầu `stack_free`, `mqtt_stack_free` và `stack_face` trong cửa sổ đo đều từ 1.536 B và ghi `min_*` của chúng vào báo cáo. Khi có cấp phát lỗi, Kit ghi ngay `CẢNH BÁO OOM: oom_cnt=… last_size=… last_caps=0x…`. Ở mức `CRIT`, Kit không tự mở Portal; giữ `BOOT` để mở cứu hộ. Khi Portal đóng, Kit không dựng snapshot JSON trạng thái.
+
 Giữ log thô trong `.local/`. Đo riêng các lượt đóng/mở Portal, nối lại Wi-Fi/MQTT và OTA vì các thao tác này đổi trạng thái cấp phát. Mẫu mỗi 30 giây có thể bỏ sót đỉnh phân mảnh ngắn, và drift đầu/cuối bằng 0 có thể che mất dao động giữa phiên. G4 vẫn cần đo dài và kiểm tra stack từng task.
 
 ## D3.1 — Bản thử MQTT/TLS
@@ -109,7 +111,7 @@ Build/host test không thay thế bằng chứng thiết bị thật. Các chứ
 
 ### Hotspot và mật khẩu
 
-Hotspot giữ mở đến khi reboot, không tự đóng sau khi kit nhận IP router. Mật khẩu được tạo riêng một lần và lưu NVS. Trong portal `http://192.168.4.1`, có thể lưu mật khẩu mới (8–63 ký tự ASCII); mật khẩu chỉ áp dụng sau lần khởi động tiếp theo do người dùng thực hiện. Phiên hiện tại giữ mật khẩu cũ, không tự reboot. LCD hiển thị mật khẩu hiện hành khi mở portal bằng BOOT.
+Hotspot chỉ tự mở khi Kit chưa có Wi-Fi đã lưu hoặc mất mạng từ 60 giây; khi đã có Wi-Fi, Kit không mở hotspot lúc boot và người dùng giữ BOOT 3 giây để mở. Đã mở thì hotspot giữ đến khi reboot, không tự đóng sau khi kit nhận IP router. Mật khẩu được tạo riêng một lần và lưu NVS. Trong portal `http://192.168.4.1`, có thể lưu mật khẩu mới (8–63 ký tự ASCII); mật khẩu chỉ áp dụng sau lần khởi động tiếp theo do người dùng thực hiện. Phiên hiện tại giữ mật khẩu cũ, không tự reboot. LCD hiển thị mật khẩu hiện hành khi mở portal bằng BOOT.
 
 Không stop toàn Wi-Fi khi thay cấu hình STA; tuy nhiên APSTA dùng chung radio nên thay kênh router/quét mạng vẫn cần kiểm thử trên bo. Không bảo đảm macOS không tự đổi mạng. Xem [báo cáo debug](../../docs/tests/debug-hotspot-macbook-2026-11-14.md) cho trạng thái nghiệm thu và giới hạn.
 

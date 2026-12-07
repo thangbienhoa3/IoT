@@ -4,6 +4,7 @@
 #ifdef CONFIG_KIT_FACE_AI
 #include "display.hpp"
 #include "face_worker.hpp"
+#include "memory_monitor.hpp"
 #if CONFIG_KIT_FACE_STATUS_LED_GPIO >= 0
 #include "camera_ov3660.hpp"
 #endif
@@ -43,15 +44,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 namespace {
 #ifdef CONFIG_KIT_FACE_AI
-DRAM_ATTR std::atomic<unsigned> oom_count{0};
-
-void IRAM_ATTR count_failed_allocation(size_t, uint32_t, const char *) {
-    oom_count.fetch_add(1, std::memory_order_relaxed);
-}
+kit::MemoryPressure memory_pressure = kit::MemoryPressure::kNormal;
 #endif
 
 #if defined(CONFIG_KIT_FACE_AI) && CONFIG_KIT_FACE_STATUS_LED_GPIO >= 0
@@ -124,6 +122,7 @@ std::atomic<unsigned> dropped_events{0};
 QueueHandle_t events;
 std::atomic<uint32_t> wifi_generation{0};
 std::atomic<bool> portal_open{false};
+uint64_t next_snapshot = 0; // Snapshot cJSON chỉ dựng khi Portal mở.
 kit::WifiMachine wifi;
 Config saved, candidate;
 bool trial = false, ap_on = false, scan_pending = false;
@@ -166,14 +165,39 @@ std::string json_string(cJSON *root) {
     cJSON_Delete(root);
     return s;
 }
-void post(int kind, const char *data = "", int reason = 0) {
-    Event e = {};
+struct HeapFree {
+    void operator()(void *p) const { heap_caps_free(p); }
+};
+// Ưu tiên PSRAM, fallback RAM nội mà không kích hoạt OOM callback giả khi PSRAM thiếu.
+void *psram_first(size_t bytes) {
+    return heap_caps_malloc_prefer(bytes, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
+                                   MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+// Event (1.048 B) không nằm trên stack sys_evt/httpd: mượn một slot cấp sẵn lúc boot.
+constexpr unsigned event_slots = 4;
+Event *event_pool;
+std::atomic<unsigned> event_slots_used{0};
+bool queue_event(int kind, uint32_t generation, const char *data = "", int reason = 0) {
+    unsigned used = event_slots_used.load();
+    unsigned slot;
+    do {
+        if (used == (1U << event_slots) - 1)
+            return false;
+        slot = __builtin_ctz(~used);
+    } while (!event_slots_used.compare_exchange_weak(used, used | 1U << slot));
+    auto &e = event_pool[slot];
+    std::memset(&e, 0, sizeof(e));
     e.kind = kind;
-    e.generation = wifi_generation.load();
+    e.generation = generation;
     e.reason = reason;
     e.received = now_ms();
     snprintf(e.data, sizeof(e.data), "%s", data);
-    if (xQueueSend(events, &e, 0) != pdTRUE)
+    const bool sent = xQueueSend(events, &e, 0) == pdTRUE;
+    event_slots_used.fetch_and(~(1U << slot));
+    return sent;
+}
+void post(int kind, const char *data = "", int reason = 0) {
+    if (!queue_event(kind, wifi_generation.load(), data, reason))
         ++dropped_events;
 }
 #ifndef CONFIG_KIT_TRANSPORT_MQTT
@@ -319,6 +343,27 @@ void portal(bool enabled) {
     }
     ap_on = enabled;
     portal_open.store(enabled);
+    next_snapshot = 0;
+}
+// Áp trạng thái Portal của WifiMachine. CRIT: không tự mở AP (thêm tải Wi-Fi/httpd); nút BOOT
+// gọi portal(true) trực tiếp nên vẫn mở cứu hộ được.
+void sync_portal(uint64_t now) {
+#ifdef CONFIG_KIT_FACE_AI
+    if (wifi.portal && !ap_on) {
+        memory_pressure = kit::evaluate_memory_pressure(memory_monitor::sample());
+        if (memory_pressure == kit::MemoryPressure::kCritical) {
+            static uint64_t next_warning = 0;
+            if (now >= next_warning) {
+                ESP_LOGW("kit_memory", "Áp lực bộ nhớ CRIT: hoãn tự mở Portal, giữ BOOT để mở");
+                next_warning = now + 30000;
+            }
+            return;
+        }
+    }
+#else
+    (void)now;
+#endif
+    portal(wifi.portal);
 }
 bool portal_access(httpd_req_t *req) {
     if (!portal_open.load())
@@ -378,7 +423,10 @@ esp_err_t provision_handler(httpd_req_t *req) {
         return respond(req, "{\"error\":\"PORTAL_REQUIRED\"}", "403 Forbidden");
     if (req->content_len <= 0 || req->content_len > 1024)
         return respond(req, "{\"error\":\"INVALID_LENGTH\"}", "400 Bad Request");
-    char body[1025];
+    std::unique_ptr<char, HeapFree> buffer(static_cast<char *>(psram_first(1025)));
+    if (!buffer)
+        return respond(req, "{\"error\":\"BUSY\"}", "503 Service Unavailable");
+    char *body = buffer.get();
     int used = 0;
     while (used < req->content_len) {
         int n = httpd_req_recv(req, body + used, req->content_len - used);
@@ -395,11 +443,7 @@ esp_err_t provision_handler(httpd_req_t *req) {
     cJSON_Delete(root);
     if (!valid)
         return respond(req, "{\"error\":\"INVALID_CONFIG\"}", "400 Bad Request");
-    Event e = {};
-    e.kind = configure;
-    e.received = now_ms();
-    snprintf(e.data, sizeof(e.data), "%s", body);
-    if (xQueueSend(events, &e, 0) != pdTRUE)
+    if (!queue_event(configure, 0, body))
         return respond(req, "{\"error\":\"BUSY\"}", "503 Service Unavailable");
     return respond(req, "{\"attempt_id\":\"queued\"}", "202 Accepted");
 }
@@ -425,9 +469,7 @@ esp_err_t test_event_handler(httpd_req_t *req) {
     const auto now = now_ms();
     if (!test_request_cooldown.ready(now))
         return respond(req, "{\"error\":\"TEST_EVENT_COOLDOWN\"}", "429 Too Many Requests");
-    Event e{};
-    e.kind = test_device_event;
-    if (xQueueSend(events, &e, 0) != pdTRUE)
+    if (!queue_event(test_device_event, 0))
         return respond(req, "{\"error\":\"BUSY\"}", "503 Service Unavailable");
     test_request_cooldown.accepted(now);
     return respond(req,
@@ -508,9 +550,7 @@ esp_err_t auth_action(httpd_req_t *req, int kind) {
         return respond(req, "{\"error\":\"PORTAL_REQUIRED\"}", "403 Forbidden");
     if (mqtt_mode)
         return respond(req, "{\"error\":\"WEBSOCKET_DISABLED\"}", "409 Conflict");
-    Event e = {};
-    e.kind = kind;
-    if (xQueueSend(events, &e, 0) != pdTRUE)
+    if (!queue_event(kind, 0))
         return respond(req, "{\"error\":\"BUSY\"}", "503 Service Unavailable");
     return respond(req, "{\"status\":\"queued\"}", "202 Accepted");
 }
@@ -560,13 +600,7 @@ void http_start() {
 void ws_event(void *context, esp_event_base_t, int32_t id, void *value) {
     const auto epoch = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(context));
     auto enqueue = [&](int kind, const char *data = "", int reason = 0) {
-        Event event = {};
-        event.kind = kind;
-        event.generation = epoch;
-        event.reason = reason;
-        event.received = now_ms();
-        snprintf(event.data, sizeof(event.data), "%s", data);
-        if (xQueueSend(events, &event, 0) != pdTRUE)
+        if (!queue_event(kind, epoch, data, reason))
             ++dropped_events;
     };
     static kit::FrameAssembler frame;
@@ -757,9 +791,31 @@ void update_snapshot() {
     cJSON_AddNumberToObject(root, "stack_free", stack);
     cJSON_AddNumberToObject(root, "free_internal", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(root, "min_internal", minimum);
+    cJSON_AddItemToObject(root, "networks", cJSON_Parse(networks.c_str()));
+    auto value = json_string(root);
+    std::lock_guard<std::mutex> lock(snapshot_mutex);
+    snapshot = value;
+}
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
-    static uint64_t next_memory_log = 0;
-    static unsigned reported_losses = 0;
+// Gọi mỗi vòng lặp chính; không cấp phát heap. Lấy mẫu 1 s, log kit_memory 30 s, OOM log ngay.
+void log_memory_health(uint64_t now) {
+    static uint64_t next_sample = 0, next_memory_log = 0;
+    static unsigned reported_losses = 0, reported_event_losses = 0;
+#ifdef CONFIG_KIT_FACE_AI
+    static unsigned reported_oom = 0;
+    const unsigned oom = memory_monitor::oom_count();
+    if (oom != reported_oom) {
+        ESP_LOGE("kit_memory", "CẢNH BÁO OOM: oom_cnt=%u last_size=%u last_caps=0x%x", oom,
+                 static_cast<unsigned>(memory_monitor::oom_last_size()),
+                 static_cast<unsigned>(memory_monitor::oom_last_caps()));
+        reported_oom = oom;
+        next_sample = 0;
+    }
+#endif
+    if (now < next_sample)
+        return;
+    next_sample = now + 1000;
+    const auto delivery = mqtt_transport::diagnostics();
     const unsigned losses = delivery.counters.expired + delivery.counters.exhausted +
                             delivery.counters.overflow + delivery.counters.discarded;
     if (losses != reported_losses) {
@@ -769,7 +825,6 @@ void update_snapshot() {
                  delivery.counters.discarded);
         reported_losses = losses;
     }
-    static unsigned reported_event_losses = 0;
     const unsigned event_losses = delivery.events.expired + delivery.events.exhausted +
                                   delivery.events.overflow + delivery.events.discarded;
     if (event_losses != reported_event_losses) {
@@ -779,30 +834,38 @@ void update_snapshot() {
                  delivery.events.discarded);
         reported_event_losses = event_losses;
     }
-    if (now_ms() >= next_memory_log) {
-        ESP_LOGI("kit_memory",
-                 "Bộ nhớ (byte): min_internal=%u largest_internal=%u free_psram=%u "
 #ifdef CONFIG_KIT_FACE_AI
-                 "largest_dma=%u oom_cnt=%u "
+    const auto sample = memory_monitor::sample();
+    memory_pressure = kit::evaluate_memory_pressure(sample);
+    const auto minimum = sample.min_internal, largest = sample.largest_internal;
+    const auto psram = sample.free_psram;
+#else
+    const auto minimum = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    const auto largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    const auto psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
 #endif
-                 "stack_free=%u mqtt_stack_free=%u; results_chờ=%u enqueue_lỗi=%u",
-                 static_cast<unsigned>(minimum), static_cast<unsigned>(largest),
-                 static_cast<unsigned>(psram),
+    if (now < next_memory_log)
+        return;
+    next_memory_log = now + 30000;
+    const auto stack = uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t);
+    // Giữ nguyên tên/định dạng trường cũ: scripts/verify-kit-memory-uart.py đọc trực tiếp dòng này.
+    ESP_LOGI("kit_memory",
+             "Bộ nhớ (byte): min_internal=%u largest_internal=%u free_psram=%u "
 #ifdef CONFIG_KIT_FACE_AI
-                 static_cast<unsigned>(
-                     heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)),
-                 oom_count.load(std::memory_order_relaxed),
+             "largest_dma=%u oom_cnt=%u free_internal=%u min_psram=%u stack_face=%u pressure=%s "
 #endif
-                 static_cast<unsigned>(stack), delivery.mqtt_stack_free,
-                 static_cast<unsigned>(delivery.pending), delivery.counters.enqueue_failed);
-        next_memory_log = now_ms() + 30000;
-    }
+             "stack_free=%u mqtt_stack_free=%u; results_chờ=%u enqueue_lỗi=%u",
+             static_cast<unsigned>(minimum), static_cast<unsigned>(largest),
+             static_cast<unsigned>(psram),
+#ifdef CONFIG_KIT_FACE_AI
+             static_cast<unsigned>(sample.largest_dma), sample.oom_count,
+             static_cast<unsigned>(sample.free_internal), static_cast<unsigned>(sample.min_psram),
+             face_worker::snapshot().stack_free, kit::pressure_name(memory_pressure),
 #endif
-    cJSON_AddItemToObject(root, "networks", cJSON_Parse(networks.c_str()));
-    auto value = json_string(root);
-    std::lock_guard<std::mutex> lock(snapshot_mutex);
-    snapshot = value;
+             static_cast<unsigned>(stack), delivery.mqtt_stack_free,
+             static_cast<unsigned>(delivery.pending), delivery.counters.enqueue_failed);
 }
+#endif
 void process(const Event &e) {
     if ((e.kind == associated || e.kind == lost_ip) && e.generation != wifi_generation.load())
         return;
@@ -824,6 +887,8 @@ void process(const Event &e) {
         break;
     case got_ip:
         if (wifi.got_ip(e.generation, now_ms())) {
+            if (!ap_on)
+                wifi.portal = false;
             ip = e.data;
             if (trial) {
                 // Network/address changes must preserve the device credential.
@@ -925,7 +990,7 @@ void process(const Event &e) {
 } // namespace
 extern "C" void app_main() {
 #ifdef CONFIG_KIT_FACE_AI
-    ESP_ERROR_CHECK(heap_caps_register_failed_alloc_callback(count_failed_allocation));
+    memory_monitor::init();
 #endif
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
     ota_updater::init();
@@ -937,7 +1002,8 @@ extern "C" void app_main() {
     if (!storage)
         abort();
     events = xQueueCreateStatic(12, sizeof(Event), storage, &queue_control);
-    if (!events)
+    event_pool = static_cast<Event *>(psram_first(event_slots * sizeof(Event)));
+    if (!events || !event_pool)
         abort();
     uint8_t mac[6];
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
@@ -1006,7 +1072,11 @@ extern "C" void app_main() {
     wifi_generation.store(wifi.generation);
     if (saved.ssid[0])
         connect_station(saved);
-    portal(wifi.portal);
+#ifdef CONFIG_KIT_FACE_AI
+    // Đánh giá áp lực trước lần tự mở Portal đầu tiên để nhánh CRIT bảo vệ cả lúc boot.
+    memory_pressure = kit::evaluate_memory_pressure(memory_monitor::sample());
+#endif
+    sync_portal(now_ms());
     if (!ap_on)
         display_text(idle_screen_text());
     http_start();
@@ -1051,7 +1121,7 @@ extern "C" void app_main() {
             wifi_generation.store(wifi.generation);
             connect_station(trial ? candidate : saved);
         }
-        portal(wifi.portal);
+        sync_portal(now);
 #ifdef CONFIG_KIT_FACE_AI
         const auto press =
             boot_button.update(!gpio_get_level(static_cast<gpio_num_t>(board::boot)), now);
@@ -1081,16 +1151,23 @@ extern "C" void app_main() {
             wifi_scan_config_t sc = {};
             if (esp_wifi_scan_start(&sc, true) == ESP_OK) {
                 uint16_t count = 20;
-                wifi_ap_record_t aps[20];
-                ESP_ERROR_CHECK(esp_wifi_scan_get_ap_records(&count, aps));
+                std::unique_ptr<wifi_ap_record_t, HeapFree> aps(
+                    static_cast<wifi_ap_record_t *>(psram_first(count * sizeof(wifi_ap_record_t))));
+                if (aps) {
+                    ESP_ERROR_CHECK(esp_wifi_scan_get_ap_records(&count, aps.get()));
+                } else {
+                    count = 0;
+                    esp_wifi_clear_ap_list();
+                }
                 auto list = cJSON_CreateArray();
                 for (unsigned i = 0; i < count; i++) {
                     auto r = cJSON_CreateObject();
                     char ssid[33] = {};
-                    memcpy(ssid, aps[i].ssid, 32);
+                    const auto &ap = aps.get()[i];
+                    memcpy(ssid, ap.ssid, 32);
                     cJSON_AddStringToObject(r, "ssid", ssid);
-                    cJSON_AddNumberToObject(r, "rssi", aps[i].rssi);
-                    cJSON_AddNumberToObject(r, "auth", aps[i].authmode);
+                    cJSON_AddNumberToObject(r, "rssi", ap.rssi);
+                    cJSON_AddNumberToObject(r, "auth", ap.authmode);
                     cJSON_AddItemToArray(list, r);
                 }
                 networks = json_string(list);
@@ -1171,14 +1248,13 @@ extern "C" void app_main() {
             }
         }
 #endif
-#ifdef CONFIG_KIT_FACE_AI
-        static uint64_t next_snapshot = 0;
-        if (now >= next_snapshot) {
-            next_snapshot = now + 50;
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+        log_memory_health(now_ms());
+#endif
+        // Không dựng snapshot cJSON khi Portal đóng: tránh churn malloc/free trên heap nội.
+        if (portal_open.load() && now >= next_snapshot) {
+            next_snapshot = now + 300;
             update_snapshot();
         }
-#else
-        update_snapshot();
-#endif
     }
 }

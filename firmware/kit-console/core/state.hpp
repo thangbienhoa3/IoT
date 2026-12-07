@@ -12,7 +12,8 @@ struct WifiMachine {
     uint64_t deadline = 0;
     uint64_t outage_started = 0;
     unsigned failures = 0;
-    bool portal = true;
+    // Cách B: chỉ mở AP khi chưa có Wi-Fi, mất mạng >= 60 s hoặc người dùng giữ BOOT.
+    bool portal = false;
     void start(uint64_t now, bool has_config) {
         ++generation;
         failures = 0;
@@ -46,7 +47,7 @@ struct WifiMachine {
     // Returns true exactly when the adapter must issue a new connect call.
     bool tick(uint64_t now) {
         if (state == WifiState::lan_ready) {
-            // Portal stays open until reboot; router state must not evict its users.
+            // Portal đã mở (BOOT/outage) giữ đến reboot; router không được đẩy người dùng ra.
             return false;
         }
         if (now - outage_started >= 60000)

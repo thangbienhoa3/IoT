@@ -193,8 +193,10 @@ class Worker {
     std::string route_, device_;
     uint64_t next_frame_ = 0, next_watch_ = 0, next_camera_ = 0, next_flush_ = 0;
     uint64_t capture_until_ = 0, hold_since_ = 0, next_embedding_ = 0, session_ = 0, notice_at_ = 0;
+    uint64_t next_stack_hwm_ = 0;
+    unsigned stack_free_ = 0;
     bool holding_ = false, model_ready_ = false, camera_ok_ = false, route_ok_ = false;
-    bool outbox_ok_ = false, hmac_floor_ok_ = true;
+    bool outbox_ok_ = false, hmac_floor_ok_ = true, mfn_ready_ = false;
 };
 
 Worker *worker = nullptr;
@@ -210,6 +212,12 @@ void Worker::refresh(uint64_t now) {
     const auto health = model_ready_ ? (hmac_floor_ok_ ? state.health : StoreHealth::kIoError)
                                      : StoreHealth::kModelMismatch;
     const auto pending = outbox_ ? outbox_->pending(clock_at(now)) : 0;
+    // Đo HWM quét toàn bộ stack 16 KiB: chỉ cập nhật tối đa 1 lần/giây thay vì mỗi vòng 40 ms.
+    if (stack_free_ == 0 || now >= next_stack_hwm_) {
+        stack_free_ =
+            static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
+        next_stack_hwm_ = now + 1000;
+    }
     std::lock_guard lock(shared.mutex);
     shared.heartbeat = now;
     shared.event_ready = route_ok_ && outbox_ok_ && !shared.route_changed;
@@ -222,7 +230,8 @@ void Worker::refresh(uint64_t now) {
                    notice_,
                    model_ready_,
                    enrolled_.has_value(),
-                   led_activity_until_};
+                   led_activity_until_,
+                   stack_free_};
 }
 
 void Worker::notice(Icon icon, const char *text, uint64_t now, bool enroll, unsigned progress) {
@@ -514,9 +523,8 @@ bool Worker::extract(const cam::Frame &frame, std::size_t index) {
         tensor->get_dtype() != dl::DATA_TYPE_FLOAT)
         return false;
     std::copy_n(tensor->get_element_ptr<float>(), raw_.size(), raw_.begin());
-    static bool first_embedding_logged = false;
-    if (!first_embedding_logged) {
-        first_embedding_logged = true;
+    if (!mfn_ready_) {
+        mfn_ready_ = true;
         ESP_LOGI(tag, "mfn_ready");
     }
     return true;
@@ -615,8 +623,16 @@ void Worker::watch(uint64_t now) {
     const auto selection = store_->select_for_match(boxes_);
     if (selection.status != SelectStatus::kOk ||
         std::count_if(boxes_.begin(), boxes_.end(),
-                      [](const FaceBox &b) { return b.score >= 0.45f; }) >= 2 ||
-        !extract(frame, selection.selected_index))
+                      [](const FaceBox &b) { return b.score >= 0.45f; }) >= 2)
+        return;
+    // Trong cooldown sự kiện không cần embedding: bỏ MFN_S8_V1 nhưng vẫn báo đèn.
+    // Lần extract() đầu luôn chạy để phát mốc mfn_ready cho cổng UART.
+    now = now_ms();
+    if (mfn_ready_ && now < next_watch_) {
+        led_activity_until_ = std::max(led_activity_until_, now + 150);
+        return;
+    }
+    if (!extract(frame, selection.selected_index))
         return;
     frame.release();
     if (pausing())
