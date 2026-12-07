@@ -549,7 +549,7 @@ Bước tiếp theo: triển khai D6 (`https://iot.vuquangthang.xyz` qua Mắt B
 
 ## 46. Cổng bộ nhớ Kit Console Face (05/12/2026)
 
-- Verifier kiểm tra Kconfig đã sinh và ngưỡng IRAM/DIRAM/Flash. Workflow [Kit Face - Bộ nhớ](../../.github/workflows/kit-face-memory.yml) dùng ESP-IDF 5.4.3, cache component và ccache, ghi bảng vào Step Summary và đính kèm JSON khi đã đo được kích thước.
+- Verifier kiểm tra Kconfig đã sinh và ngưỡng IRAM/DIRAM/Flash. Job `firmware-face` trong [workflow CI](../../.github/workflows/ci.yml) dùng ESP-IDF 5.4.3, cache component và ccache, ghi bảng vào Step Summary và đính kèm JSON khi đã đo được kích thước.
 - Profile Face chuyển vùng ưu tiên cấp phát sang PSRAM theo đặc tả, giữ dự phòng nội 32 KiB, tắt tối ưu IRAM của Wi-Fi và chỉ build driver OV3660. MQTT tiếp tục dùng TLS trực tiếp. Cấu hình tích hợp chỉ build TLS client và bỏ transport WebSocket của ESP-MQTT.
 - Build sạch đạt Kconfig. IRAM riêng còn **1 B**, DIRAM còn **205.597 B**, Flash `ota_0` còn **455.904 B**. Cổng chặn do ngưỡng IRAM riêng **8.192 B**. Phần `.iram0.text` đã giảm 16.736 B nhưng vẫn tràn sang vùng IRAM/DIRAM dùng chung.
 - Firmware Face thêm `largest_dma`, `oom_cnt` và mốc `mfn_ready` cho [cổng UART local](../../firmware/kit-console/README.md#kiểm-tra-bộ-nhớ-trên-bo-thật). Parser đã kiểm thử bằng log giả. Bước tiếp theo là đối chiếu chỉ tiêu IRAM riêng với tổng mã thực thi trong SRAM và chạy nghiệm thu B5.5, gồm steady-state, tải biên, stack và OTA trên bo thật khi được phép.

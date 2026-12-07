@@ -1,6 +1,10 @@
 name: CI
 
-on: [pull_request, push, workflow_dispatch]
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -10,7 +14,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  stage1-source-verification:
+  lint:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4.2.2
@@ -56,7 +60,7 @@ jobs:
           python3 -m unittest scripts/test_firmware_registry.py
           python3 -m unittest discover -s scripts -p test_kit_memory.py
 
-  stage2-web-and-host-sanitizers:
+  test:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4.2.2
@@ -90,3 +94,156 @@ jobs:
         run: |
           bash scripts/kit-console.sh test-core
           bash tests/host/run.sh
+
+  firmware-face:
+    runs-on: ubuntu-24.04
+    container: espressif/idf:v5.4.3
+    defaults:
+      run:
+        shell: bash
+    env:
+      IDF_CCACHE_ENABLE: '1'
+      CCACHE_MAXSIZE: 300M
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Xác định đường dẫn build
+        id: paths
+        run: |
+          git config --global --add safe.directory "$PWD"
+          {
+            printf 'face=%s\n' "$(python3 scripts/firmware.py path face_recognition)"
+            printf 'kit=%s\n' "$(python3 scripts/firmware.py path kit_console)"
+          } >> "$GITHUB_OUTPUT"
+          {
+            printf 'IOT_OUTPUT_ROOT=%s/.local/ci-face\n' "$PWD"
+            printf 'CCACHE_DIR=%s/.local/ccache\n' "$PWD"
+          } >> "$GITHUB_ENV"
+
+      - name: Khôi phục cache component
+        id: components
+        uses: actions/cache/restore@v4.2.4
+        with:
+          path: |
+            ${{ steps.paths.outputs.face }}/managed_components
+            ${{ steps.paths.outputs.kit }}/managed_components
+          key: kit-face-components-v5.4.3-${{ runner.arch }}-${{ hashFiles('firmware/**/idf_component.yml', 'firmware/**/dependencies.lock', 'docs/benchmarks/esp-face-source.json') }}
+
+      - name: Khôi phục cache biên dịch
+        id: ccache
+        uses: actions/cache/restore@v4.2.4
+        with:
+          path: .local/ccache
+          key: kit-face-ccache-v5.4.3-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: kit-face-ccache-v5.4.3-${{ runner.arch }}-
+
+      - name: Chuẩn bị ESP-DL và component đã ghim
+        id: dependencies
+        env:
+          FACE_PROJECT: ${{ steps.paths.outputs.face }}
+          KIT_PROJECT: ${{ steps.paths.outputs.kit }}
+          COMPONENT_CACHE_HIT: ${{ steps.components.outputs.cache-hit }}
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          from scripts.firmware_registry import FirmwareRegistry, read_json
+
+          registry = FirmwareRegistry()
+          manifest = read_json(registry.root / "docs/benchmarks/esp-face-source.json")
+          esp_dl = registry.default_sdk_root / "esp-dl"
+          esp_dl.mkdir(parents=True, exist_ok=True)
+          for args in (
+              ("init",),
+              ("fetch", "--depth=1", manifest["source"], manifest["commit"]),
+              ("checkout", "--detach", "FETCH_HEAD"),
+          ):
+              subprocess.run(["git", *args], cwd=esp_dl, check=True)
+          PY
+          source scripts/idf-env.sh
+          # Kit Face dùng lại camera/FFT/JPEG do Component Manager tải cho harness.
+          python "$IDF_PATH/tools/idf.py" -C "$FACE_PROJECT" -B "$IOT_OUTPUT_ROOT/face-dependencies" \
+            -D "SDKCONFIG=$IOT_OUTPUT_ROOT/sdkconfig-deps" -D CMAKE_POLICY_VERSION_MINIMUM=3.5 reconfigure
+          if [[ "$COMPONENT_CACHE_HIT" != 'true' ]]; then
+            # Kit Console khai báo cùng dependency tải từ registry cho cả ba profile.
+            python "$IDF_PATH/tools/idf.py" -C "$KIT_PROJECT" -B "$IOT_OUTPUT_ROOT/kit-dependencies" \
+              -D "SDKCONFIG=$IOT_OUTPUT_ROOT/sdkconfig-kit-deps" -D CMAKE_POLICY_VERSION_MINIMUM=3.5 reconfigure
+          fi
+
+      - name: Lưu cache component
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && steps.components.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4.2.4
+        with:
+          path: |
+            ${{ steps.paths.outputs.face }}/managed_components
+            ${{ steps.paths.outputs.kit }}/managed_components
+          key: ${{ steps.components.outputs.cache-primary-key }}
+
+      - name: Build và kiểm tra ngân sách bộ nhớ Face
+        run: python3 scripts/firmware.py build kit_console --profile face
+
+      - name: Ghi bảng thống kê IRAM, DIRAM và Flash
+        id: summary
+        if: ${{ !cancelled() }}
+        run: |
+          report="$(python3 scripts/firmware.py path kit_console --output)/verification-face.json"
+          {
+            echo '### Ngân sách bộ nhớ Kit Console Face'
+            if [[ -f "$report" ]]; then
+              python3 - "$report" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as report_file:
+              report = json.load(report_file)
+          print("| Chỉ tiêu | Số đo (B) | Ngưỡng (B) | Kết quả |")
+          print("| --- | ---: | ---: | --- |")
+          for label, field in (
+              ("Tổng IRAM trong SRAM (gồm vector)", "sram_iram_used_bytes"),
+              ("DIRAM trống", "diram_free_bytes"),
+              ("Flash ota_0 trống", "app_free_bytes"),
+          ):
+              value = report[field]
+              bounds = report["memory_limits"][field]
+              if "max" in bounds:
+                  limit, status = f"≤ {bounds['max']}", "PASS" if value <= bounds["max"] else "FAIL"
+              else:
+                  limit, status = f"≥ {bounds['min']}", "PASS" if value >= bounds["min"] else "FAIL"
+              print(f"| {label} | {value} | {limit} | {status} |")
+          print(f"\nIRAM riêng còn {report['iram_free_bytes']} B. Số này được ghi để tham khảo.")
+          PY
+              printf 'report=%s\n' "$report" >> "$GITHUB_OUTPUT"
+            else
+              echo 'Chưa có số liệu. Xem log chuẩn bị dependency, build và verify.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Đính kèm báo cáo xác minh
+        if: ${{ !cancelled() && steps.summary.outputs.report != '' }}
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: verification-face
+          path: ${{ steps.summary.outputs.report }}
+          if-no-files-found: error
+
+      - name: Lưu cache biên dịch
+        if: ${{ !cancelled() && steps.summary.outputs.report != '' && steps.ccache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4.2.4
+        with:
+          path: .local/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+  ci-ok:
+    if: always()
+    needs: [lint, test, firmware-face]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Xác nhận mọi job đều đạt
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Kết quả: $RESULTS"
+          for r in $RESULTS; do
+            [[ "$r" == success ]] || { echo "Có job không đạt: $r" >&2; exit 1; }
+          done
