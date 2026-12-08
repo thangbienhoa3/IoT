@@ -1,6 +1,6 @@
 # Firmware Kit Console
 
-Firmware ESP32-S3 độc lập dựa trên pinout và cơ chế tham khảo từ kit XiaoZhi. Tự quản lý Wi-Fi và portal. Bản mặc định đăng ký/ghép nối qua WebSocket LAN. Bản thử D3.1 dùng MQTT/TLS. Profile Face B5.2 chạy camera và model để nhận diện cục bộ, ghi mẫu theo lệnh MQTT và gửi sự kiện về Backend. Điều khiển khóa thật thuộc mốc sau. Giữ chân loa nhưng chưa khởi tạo I2S/phát âm báo.
+Firmware ESP32-S3 độc lập dựa trên pinout và cơ chế tham khảo từ kit XiaoZhi. Tự quản lý Wi-Fi và portal. Bản mặc định đăng ký/ghép nối qua WebSocket LAN. Bản thử D3.1 dùng MQTT/TLS. Profile Face B5.2 chạy camera và model để nhận diện cục bộ, ghi mẫu theo lệnh MQTT và gửi sự kiện về Backend. Profile MQTT và Face hỗ trợ `door.unlock` ở mức phần mềm. Chân khóa mặc định bị vô hiệu. Giữ chân loa nhưng chưa khởi tạo I2S/phát âm báo.
 
 [Bản thảo bàn giao lịch sử ngày 12/11/2026](../../docs/archive/dac-ta-ban-giao-kit-console.md) giải thích từng hàm, luồng gọi, state machine, dữ liệu, API và giới hạn kiểm chứng tại mốc phân tích. Đối chiếu hash khi tra firmware; phần backend trong bản thảo không phải hướng dẫn vận hành hiện hành. Quy ước tài liệu của dự án ở [mục lục docs](../../docs/README.md).
 
@@ -148,3 +148,9 @@ Task FreeRTOS kiểm tra HTTPS qua certificate bundle, không theo redirect. Ki�
 Log khởi động nêu ô đang chạy, phiên bản, mã trả về và trạng thái từ `esp_ota_get_state_partition`. Khi vào `PENDING_VERIFY`, app chỉ đánh dấu `VALID` sau khi LCD khởi tạo, Wi-Fi có IP và MQTT/TLS báo online; nếu quá 60 giây, yêu cầu rollback. Đây là rollback khi app mới lỗi. Xác minh hash ảnh là kiểm tra toàn vẹn, không cung cấp chữ ký phát hành hay anti-rollback eFuse.
 
 Khi được phép nghiệm thu riêng trên phần cứng, ghi nhận log `PENDING_VERIFY → VALID` và presence từ boot ID mới, đúng ô/phiên bản. Trên bo thử, cho một lượt boot mới mất MQTT để xác minh về ô cũ, rồi đối chiếu cấu hình/pinout và hành vi sau mất điện. Không dùng tệp bootloader, bảng phân vùng, hay lệnh nạp tổng hợp do build in ra.
+
+## Ngõ ra khóa cửa từ xa
+
+Trong profile `mqtt` hoặc `face`, `CONFIG_KIT_DOOR_LOCK_GPIO=-1` (mặc định) vô hiệu ngõ ra. Chọn chân đã xác minh trên sơ đồ bo và đặt `CONFIG_KIT_DOOR_LOCK_ACTIVE_HIGH` theo cực tính mạch fail-secure. Kit đưa chân về mức khóa trước khi bật chế độ output, giới hạn xung mở ở 5 giây, khóa lại bằng timer một lần và dùng vòng lặp chính làm dự phòng sau thêm 200 ms. OTA ép khóa và chặn lệnh mới trong khi cập nhật hoặc chờ xác minh.
+
+Portal và UART báo `door_state`, `door_triggers` và `door_late_lock`. Các trạng thái này mô tả ngõ ra điều khiển. Phần mềm đã được kiểm thử bằng fixture và build; cần đo bậc A với LED trước khi nối relay. [Kế hoạch và các bậc nghiệm thu](../../docs/plans/ke-hoach-door-unlock.md#6-kiểm-thử)

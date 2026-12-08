@@ -52,6 +52,8 @@ Khôi phục biên an toàn cho RAM nội (`min_internal > 80 KiB`, `largest_int
 
 ## 3. Nhiệm vụ 1 — Nghiên cứu và triển khai phần lệnh mở khóa cửa
 
+> **Kế hoạch triển khai chi tiết (08/12/2026):** [ke-hoach-door-unlock.md](ke-hoach-door-unlock.md).
+
 ### Mục tiêu
 Thiết kế và từng bước triển khai cơ chế điều khiển khóa cửa an toàn, có kiểm chứng đầu cuối, trước hết từ lệnh điều khiển hợp lệ (`door.unlock`) và làm nền cho luồng mở cửa theo khuôn mặt + quyền truy cập.
 

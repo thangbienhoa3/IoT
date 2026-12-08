@@ -273,3 +273,13 @@ Mỗi record KFEO dài đúng 256 byte, little-endian và căn lề 16 byte. Ghi
 Backend dùng `event_dedup` trong MariaDB với khóa `(device_id, event_id)` cho tất cả loại sự kiện, lưu `event_type`, `payload_sha256`, `received_at`. Ghi dedup và cập nhật nghiệp vụ trong cùng transaction, rồi phát `event-acks` sau COMMIT. Bản trùng nội dung nhận lại ACK. Cùng ID mà nội dung khác ghi `MQTT_EVENT_CONFLICT` và bỏ ACK. PUBACK chỉ xác nhận tầng MQTT. Kit chỉ bỏ mục pending khi nhận ACK ứng dụng hợp lệ theo schema D4.2.
 
 Backend lưu `(last_known_epoch, last_known_generation)` bền theo Kit. Khi epoch lùi, hoặc generation lùi trong cùng epoch, báo `STORE_ROLLBACK_DETECTED` và khóa lệnh sửa kho đến khi quản trị viên xác minh. HMAC xác thực nội dung kho, nên cần mốc Backend để phát hiện khôi phục bản cũ có tag hợp lệ. Sau khi chuyển lên HMAC `tag_alg=1`, kho không quay lại CRC `tag_alg=0`. CRC chỉ dùng để nhận diện kho B4 cũ khi xem xét chuyển đổi kho rỗng đã xác minh hoặc khóa với `legacy_migration_required`.
+
+## Mở khóa từ xa — `door.unlock`
+
+Dùng topic `commands` và `results`, QoS 1, retain tắt, giới hạn 1.024 byte. Lệnh dùng envelope B5, với `type: "door.unlock"` và toàn bộ payload là `{"duration_ms":3000}`. Thời lượng là số nguyên từ 500 đến 5.000 ms. Kit yêu cầu đồng hồ đã đồng bộ, đúng phiên khởi động, TTL dương tối đa 10 giây và `issued_at <= now + 2 s`. Kit kiểm tra lại `now < command_expires_at` ngay trước khi bật ngõ ra. Khóa JSON lạ hoặc trùng bị từ chối.
+
+Presence online có thể mang `"door":{"proto_v":1,"enabled":true,"state":"locked"}`. Trạng thái còn lại là `unlocked`. Backend yêu cầu heartbeat trực tiếp, còn tươi, đúng phiên và khóa được bật. Firmware lưu ID trước khi kích, gửi lại kết quả đã lưu khi nhận bản sao, giữ mục hoạt động ít nhất đến hạn lệnh cộng 2 giây và trả `busy` khi cache đầy.
+
+Kết quả dùng envelope B5 với `type: "door.unlock"`. `triggered` xác nhận đã bật ngõ ra và `completed` xác nhận ngõ ra đã trở lại mức khóa. Cả hai mang `error_code: null`. Không có cảm biến xác nhận trạng thái vật lý của cửa. `failed` mang một trong các mã `invalid_command`, `wrong_boot_id`, `clock_unsynced`, `expired`, `duplicate_conflict`, `unsupported_type`, `busy`, `DOOR_DISABLED`, `DOOR_BUSY`, `DOOR_COOLDOWN`, `OTA_BUSY`, `OTA_PENDING_VERIFY`. Sau khi khóa lại, Kit nghỉ 2 giây trước lần kích kế tiếp. Bắt đầu OTA ép ngõ ra về mức khóa.
+
+Backend publish một lần sau COMMIT, đối chiếu ID lệnh và boot ID của kết quả, và chuyển lệnh chưa xác nhận sang `unconfirmed` sau hạn lệnh cộng 10 giây. Kết quả đến muộn có thể cập nhật lịch sử. Fixture giữ nguyên JSON trên dây để kiểm thử C++ và TypeScript. [Fixture MQTT Door v1](../../tests/fixtures/mqtt-door-v1.json)

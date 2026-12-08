@@ -13,7 +13,8 @@ Schema MariaDB mới nằm ở [001_initial.sql](../../database/mariadb/001_init
 | `access_permissions` | UUID, user/device FK, active/revoked, valid_from/valid_until tùy chọn, timestamps. UNIQUE(user_id,device_id), khoảng hiệu lực [from,until). |
 | `access_events` | UUID do kit giữ khi gửi lại, device FK, user FK nullable, method face/pin/face_and_pin, result granted/denied, occurred_at nullable, received_at. Runtime chỉ thêm/đọc. Granted không chứng minh cửa mở vật lý. |
 | `device_commands` | UUID, device/user FK, loại lệnh, trạng thái, target_version, timestamps/expiry/error; request_id/display_text chỉ cho lệnh kiểm thử. Không có bảng LCD riêng. |
-| `schema_migrations` | Phiên bản MariaDB, hiện 1. Chỉ migrator ghi, runtime đọc. |
+| `door_commands` | UUID lệnh, kit, tài khoản quản trị, boot đích, thời lượng, kết quả và mốc thời gian. Nhật ký mở khóa từ xa. |
+| `schema_migrations` | Phiên bản MariaDB, hiện 7. Chỉ migrator ghi, runtime đọc. |
 
 UUID là CHAR(36); mặc định UUID() cho user/quyền/lệnh, ID sự kiện do kit cung cấp. ID kit/request dùng ASCII collation ascii_bin, phân biệt hoa thường; ID chỉ gồm chữ/số/_/- dài 1–64, không dùng ID làm xác thực. Các FK dùng ON DELETE RESTRICT, không cascade. UNIQUE/constraints bảo vệ dữ liệu dù lỗi ứng dụng.
 
@@ -31,11 +32,17 @@ Trạng thái bảng: pending/sent/received/acknowledged/failed/expired; receive
 
 API kit giữ tên kết quả v1: display_flushed→acknowledged; timeout→expired; disconnected/interrupted→failed với error tương ứng. Server chỉ phát/xử lý/recover display_text, không tự phát lại hoặc sửa lệnh nhận diện. Không tự xóa lịch sử. Thu hồi ghép nối đặt token NULL/paired=0, giữ thiết bị, quyền, sự kiện và lệnh; disabled chặn xác thực/đăng ký/lệnh mới trên server. Kit ngoại tuyến vẫn cần cơ chế thu hồi quyền riêng.
 
-Backend nhận diện/MQTT và worker quyền chưa triển khai. Hợp đồng tiếp theo vẫn là: transaction khóa hàng thiết bị FOR UPDATE khi đổi quyền, tăng desired version và tạo lệnh sync cùng transaction; snapshot quyền nhất quán; ACK hợp lệ chỉ tăng acknowledged version, không vượt desired. Không coi CHECK hoặc ALTER schema là đã thực hiện đồng bộ. Firmware nhận diện/chống giả mạo/điều khiển cửa chưa tích hợp.
+Worker đồng bộ quyền chưa triển khai. Hợp đồng của worker: transaction khóa hàng thiết bị FOR UPDATE khi đổi quyền, tăng desired version và tạo lệnh sync cùng transaction; snapshot quyền nhất quán; ACK hợp lệ chỉ tăng acknowledged version, không vượt desired. Không coi CHECK hoặc ALTER schema là đã thực hiện đồng bộ. Mở cửa theo nhận diện/PIN và chống giả mạo vẫn thuộc các mốc riêng.
+
+## Nhật ký mở khóa từ xa
+
+[Migration 007](../../database/mariadb/007_door.sql) thêm `door_commands` và bản ghi phiên bản. Bảng ràng buộc `duration_ms` trong 500–5.000 ms, khóa ngoại kit/tài khoản và lưu các mốc theo UTC. Nhật ký `access_events` tiếp tục chứa các sự kiện quyền truy cập tại kit.
+
+Backend ghi lệnh và `dispatched_at` trong một transaction. Publish MQTT một lần sau COMMIT. PUBACK đưa lệnh `pending` sang `sent`; kết quả đúng ID và boot đích xác nhận `triggered`, `completed` hoặc `failed`. Lệnh chưa có kết luận sau `result_expires_at` chuyển `unconfirmed`; kết quả hợp lệ đến muộn có thể bổ sung bằng chứng. Runtime được SELECT và ghi các cột đã liệt kê trong [grant-runtime.ts](../../tools/kit-console/src/grant-runtime.ts).
 
 ## Khởi tạo và phân quyền
 
-Theo [README server](../../tools/kit-console/README.md), tạo database trống và cấu hình ngoài repository rồi chạy `npm run db:migrate --prefix tools/kit-console`. Migrator chỉ chạy file MariaDB, từ chối đích có bất kỳ bảng nào. **MariaDB DDL tự commit**, không bảo đảm rollback migration khi lỗi giữa chừng; không dùng lại đích đã tạo dở mà chưa đối soát và có phương án xử lý. Không có script DROP/TRUNCATE/reset tự động. Chỉ ghi version sau khi tạo đủ bảng.
+Theo [README server](../../tools/kit-console/README.md), tạo database trống và cấu hình ngoài repository rồi chạy `npm run db:migrate --prefix tools/kit-console`. Chế độ khởi tạo từ chối đích có bảng sẵn. Với schema 1–6, dừng backend và dùng `KIT_MIGRATION_UPGRADE=1` theo hướng dẫn vận hành, rồi cấp lại quyền runtime. **MariaDB DDL tự commit**, không bảo đảm rollback migration khi lỗi giữa chừng; không dùng lại đích đã tạo dở mà chưa đối soát và có phương án xử lý. Không có script DROP/TRUNCATE/reset tự động. Chỉ ghi version sau khi tạo đủ bảng.
 
 Tách migrator khỏi runtime. Helper [grant-runtime.ts](../../tools/kit-console/src/grant-runtime.ts) cấp runtime SELECT và INSERT/UPDATE theo cột; không DELETE/TRUNCATE/DDL, không sửa ID/created_at/payload lệnh hoặc lịch sử sự kiện. Reader chỉ đọc cột devices công khai, không token_hash/code_hash. Không đưa credentials vào SQL/Git. DirectAdmin có thể hạn chế GRANT theo cột; phải kiểm tra quyền thực tế khi triển khai, không tự dùng ALL PRIVILEGES cho server.
 
