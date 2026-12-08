@@ -1519,3 +1519,29 @@ tbody tr:hover {
     transition-duration: 0.01ms !important;
   }
 }
+
+.door-panel {
+  margin-top: 24px;
+  padding: 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.door-dialog {
+  width: min(28rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  padding: 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.door-dialog::backdrop {
+  background: rgb(15 23 42 / 55%);
+}
+
+.door-dialog input[type="range"] {
+  padding-inline: 0;
+  accent-color: var(--accent);
+}

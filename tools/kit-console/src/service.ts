@@ -1,5 +1,6 @@
 import { MqttBackend } from "./mqtt-backend.ts";
 import type { MqttConfig } from "./mqtt-config.ts";
+import { DoorService } from "./door.ts";
 import { FaceService } from "./face.ts";
 import { randomInt } from "node:crypto";
 import { Store, type Command } from "./store.ts";
@@ -34,6 +35,7 @@ export class KitService {
     this.face = new FaceService(store, now, (deviceId, event) =>
       this.event(deviceId, event),
     );
+    this.door = new DoorService(store, now);
     if (mqttConfig) {
       this.mqtt = new MqttBackend(
         store,
@@ -44,11 +46,13 @@ export class KitService {
         monotonic,
       );
       this.mqtt.face = this.face;
+      this.mqtt.door = this.door;
       this.mqtt.start();
     }
   }
   readonly mqtt?: MqttBackend;
   readonly face: FaceService;
+  readonly door: DoorService;
   // One process owns this database (Store holds a session advisory lock).
   // Serialize complete operations, including WS frames/timers, across SQL awaits.
   run<T>(operation: () => Promise<T>): Promise<T> {
@@ -374,6 +378,7 @@ export class KitService {
           presence === "online" && live?.face?.proto_v === 1
         ),
         face: live?.face ?? null,
+        door: live?.door ?? null,
         face_state: faceState,
         presence,
         online: presence === "online",

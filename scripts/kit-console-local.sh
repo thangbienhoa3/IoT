@@ -35,7 +35,7 @@ start_database() {
  fi
  local versions
  versions="$(admin door_local -Nse 'SELECT GROUP_CONCAT(version ORDER BY version) FROM schema_migrations')"
- if [[ "$versions" != '1' && "$versions" != '1,2' && "$versions" != '1,2,3' && "$versions" != '1,2,3,4' && "$versions" != '1,2,3,4,5' && "$versions" != '1,2,3,4,5,6' ]]; then echo 'MariaDB local chưa có schema phiên bản 1 đến 6 hợp lệ.' >&2; exit 1; fi
+ if [[ "$versions" != '1' && "$versions" != '1,2' && "$versions" != '1,2,3' && "$versions" != '1,2,3,4' && "$versions" != '1,2,3,4,5' && "$versions" != '1,2,3,4,5,6' && "$versions" != '1,2,3,4,5,6,7' ]]; then echo 'MariaDB local chưa có schema phiên bản 1 đến 7 hợp lệ.' >&2; exit 1; fi
 }
 case "${1:-start}" in
  database) start_database ;;

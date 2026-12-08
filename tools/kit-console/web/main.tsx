@@ -22,6 +22,8 @@ import {
   UploadIcon,
 } from "./icons.js";
 import { api, errorText, showTime } from "./api.js";
+import { DoorPanel } from "./door-panel.js";
+import type { DoorPresence } from "../src/mqtt-protocol.js";
 import { FacePanel, type FaceDevice } from "./face-panel.js";
 
 type Session = {
@@ -33,6 +35,7 @@ type Device = FaceDevice & {
   presence: "online" | "stale" | "offline";
   transport: "mqtt" | "ws";
   paired: number;
+  door?: DoorPresence | null;
   ip: string;
   firmware: string;
   last_seen: number;
@@ -1221,6 +1224,14 @@ function Dashboard({
                           </div>
                         </form>
                       )}
+
+                      <DoorPanel
+                        key={device.id}
+                        device={device}
+                        fresh={fresh}
+                        csrf={session.csrf_token}
+                        endSession={endSession}
+                      />
 
                       <div className="danger-strip">
                         <div className="danger-strip-text">

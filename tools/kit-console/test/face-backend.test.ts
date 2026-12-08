@@ -194,7 +194,7 @@ async function createFaceFixture(t: TestContext) {
   };
 }
 
-test("B5.3-DB-01 nâng cấp v5→v6 giữ dữ liệu cũ, chịu DDL bị ngắt giữa chừng và runtime không có quyền DELETE", async () => {
+test("B5.3-DB-01 nâng cấp v5→v7 giữ dữ liệu cũ, chịu DDL bị ngắt giữa chừng và runtime không có quyền DELETE", async () => {
   const database = await testDatabase(
     async (db) => {
       await seedAccount(db, "upgrade_admin");
@@ -245,7 +245,7 @@ test("B5.3-DB-01 nâng cấp v5→v6 giữ dữ liệu cũ, chịu DDL bị ng�
     const versions = (
       await owner.query("SELECT version FROM schema_migrations ORDER BY version")
     ).map((r: { version: number }) => r.version);
-    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7]);
     assert.deepEqual(
       await owner.query("SELECT * FROM device_events"),
       oldEvents,
@@ -256,7 +256,7 @@ test("B5.3-DB-01 nâng cấp v5→v6 giữ dữ liệu cũ, chịu DDL bị ng�
 
   const store = await Store.open(database);
   try {
-    assert.equal(store.schemaVersion, 6);
+    assert.equal(store.schemaVersion, 7);
     // Tài khoản runtime có thể INSERT + soft-delete bằng UPDATE trên face_templates.
     await store.query(
       `INSERT INTO face_templates(device_id,store_epoch,template_id,user_id,status)
@@ -308,6 +308,9 @@ test("B5.3-ACID-02 lỗi DB trước COMMIT không ACK; mất ACK retry idempote
       seq: 1,
     },
   };
+
+  // Presence đổi trong RAM trước khi transaction heartbeat kết thúc.
+  await f.server.service.run(async () => {});
 
   // 1. Tiêm lỗi DB tạm thời trước COMMIT → tuyệt đối KHÔNG gửi event-acks.
   const origTx = f.server.service.store.transaction.bind(f.server.service.store);

@@ -180,7 +180,7 @@ test("MA07 migration refuses nonempty database and preserves devices and command
   }
 });
 
-test("MA08 nâng v1→v6 giữ dữ liệu và constraints, từ chối khi runtime giữ lock", async () => {
+test("MA08 nâng v1→v7 giữ dữ liệu và constraints, từ chối khi runtime giữ lock", async () => {
   const database = await testDatabase(
     async (db) => {
       await db.query(
@@ -220,7 +220,7 @@ test("MA08 nâng v1→v6 giữ dữ liệu và constraints, từ chối khi runt
           "SELECT version FROM schema_migrations ORDER BY version",
         )
       ).map((v: { version: number }) => v.version),
-      [1, 2, 3, 4, 5, 6],
+      [1, 2, 3, 4, 5, 6, 7],
     );
     await assert.rejects(applyUpgrade(owner), /SCHEMA_VERSION_MISMATCH/);
     await assert.rejects(
@@ -233,7 +233,7 @@ test("MA08 nâng v1→v6 giữ dữ liệu và constraints, từ chối khi runt
   }
 });
 
-test("MA09 nâng v2→v6 giữ outbox/lịch sử, runtime chỉ SELECT/INSERT device_events", async () => {
+test("MA09 nâng v2→v7 giữ outbox/lịch sử, runtime chỉ SELECT/INSERT device_events", async () => {
   const database = await testDatabase(
     async (db) => {
       await db.query(
@@ -284,31 +284,102 @@ test("MA09 nâng v2→v6 giữ outbox/lịch sử, runtime chỉ SELECT/INSERT d
       String(databaseConfig(database).database),
       "kit_test_app",
     );
-    const v6 = await Store.open(database);
+    const v7 = await Store.open(database);
     try {
-      assert.equal(v6.schemaVersion, 6);
-      await v6.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
+      assert.equal(v7.schemaVersion, 7);
+      await v7.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
         VALUES('upgrade-event','evt-1','boot-1','device.test','{"source":"uart","seq":1}')`);
       await assert.rejects(
-        v6.query("UPDATE device_events SET payload='{}'"),
+        v7.query("UPDATE device_events SET payload='{}'"),
         /STORAGE_UNAVAILABLE/,
       );
       await assert.rejects(
-        v6.query("DELETE FROM device_events"),
+        v7.query("DELETE FROM device_events"),
         /STORAGE_UNAVAILABLE/,
       );
       await assert.rejects(
-        v6.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
+        v7.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
         VALUES('upgrade-event','evt-1','boot-1','device.test','{}')`),
         /STORAGE_UNAVAILABLE/,
       );
       await assert.rejects(
-        v6.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
+        v7.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
         VALUES('upgrade-event','evt-2','boot-1','access.granted','{}')`),
         /STORAGE_UNAVAILABLE/,
       );
     } finally {
-      await v6.close();
+      await v7.close();
+    }
+  } finally {
+    await owner.end();
+  }
+});
+
+test("MA10 migration 007 giữ dữ liệu v6, ràng buộc và phân quyền nhật ký cửa", async () => {
+  const account = "00000000-0000-4000-8000-000000000007";
+  const database = await testDatabase(
+    async (db) => {
+      await db.query(
+        "INSERT INTO devices(id,name) VALUES('door-schema','Kit')",
+      );
+      await db.query(
+        "INSERT INTO admin_accounts(id,username,password_hash) VALUES(?,'door-schema','synthetic')",
+        [account],
+      );
+    },
+    { schemaVersion: 6 },
+  );
+  const owner = await mariadb.createConnection({
+    ...databaseConfig(ownerUrl(database)),
+    multipleStatements: true,
+  });
+  try {
+    const before = await owner.query("SELECT * FROM devices");
+    const columns = await owner.query("SHOW COLUMNS FROM access_events");
+    await applyUpgrade(owner);
+    assert.deepEqual(await owner.query("SELECT * FROM devices"), before);
+    assert.deepEqual(
+      await owner.query("SHOW COLUMNS FROM access_events"),
+      columns,
+    );
+    await grantRuntime(
+      owner,
+      String(databaseConfig(database).database),
+      "kit_test_app",
+    );
+    const store = await Store.open(database);
+    try {
+      assert.equal(store.schemaVersion, 7);
+      const insert = `INSERT INTO door_commands
+        (id,device_id,account_id,target_boot_id,duration_ms,issued_at,command_expires_at,result_expires_at)
+        VALUES('door-schema',?,?,?,?,'2026-12-08 07:00:00','2026-12-08 07:00:10','2026-12-08 07:00:20')`;
+      for (const args of [
+        ["door-schema", account, "boot-1", 499],
+        ["door-schema", account, "boot-1", 5001],
+        ["missing", account, "boot-1", 500],
+        ["door-schema", "missing", "boot-1", 500],
+        ["door-schema", account, "boot 1", 500],
+        ["door-schema", account, "boot-1\n", 500],
+      ])
+        await assert.rejects(store.query(insert, args), /STORAGE_UNAVAILABLE/);
+      await store.query(insert, ["door-schema", account, "boot-1", 500]);
+      await store.query(
+        "UPDATE door_commands SET status='triggered' WHERE id='door-schema'",
+      );
+      await assert.rejects(
+        store.query("UPDATE door_commands SET duration_ms=600"),
+        /STORAGE_UNAVAILABLE/,
+      );
+      await assert.rejects(
+        store.query("DELETE FROM door_commands"),
+        /STORAGE_UNAVAILABLE/,
+      );
+      assert.deepEqual(
+        await store.query("SELECT status,duration_ms FROM door_commands"),
+        [{ status: "triggered", duration_ms: 500 }],
+      );
+    } finally {
+      await store.close();
     }
   } finally {
     await owner.end();

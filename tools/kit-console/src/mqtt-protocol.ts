@@ -158,7 +158,9 @@ function isSeq(value: unknown): value is number {
 }
 
 function isNullableFiniteNumber(value: unknown): value is number | null {
-  return value === null || (typeof value === "number" && Number.isFinite(value));
+  return (
+    value === null || (typeof value === "number" && Number.isFinite(value))
+  );
 }
 
 function hasDuplicateJsonKeys(source: string): boolean {
@@ -181,11 +183,16 @@ function hasDuplicateJsonKeys(source: string): boolean {
 export function parseStrictJsonObject(
   bytes: Buffer,
   maxBytes = 1024,
+  reviver?: (
+    key: string,
+    value: unknown,
+    context?: { source?: string },
+  ) => unknown,
 ): { value: Record<string, unknown>; duplicateKeys: boolean } {
   if (!bytes.length || bytes.length > maxBytes)
     throw new Error("MQTT_INVALID_MESSAGE");
   const source = decoder.decode(bytes);
-  const value = JSON.parse(source);
+  const value = JSON.parse(source, reviver);
   if (!isPlainObject(value)) throw new Error("MQTT_INVALID_MESSAGE");
   return { value, duplicateKeys: hasDuplicateJsonKeys(source) };
 }
@@ -281,6 +288,24 @@ export function parseFacePresence(value: unknown): FacePresence {
   };
 }
 
+export interface DoorPresence {
+  proto_v: 1;
+  enabled: boolean;
+  state: "locked" | "unlocked";
+}
+
+function parseDoorPresence(value: unknown): DoorPresence {
+  if (
+    !isPlainObject(value) ||
+    !hasExactKeys(value, ["proto_v", "enabled", "state"]) ||
+    value.proto_v !== 1 ||
+    typeof value.enabled !== "boolean" ||
+    (value.state !== "locked" && value.state !== "unlocked")
+  )
+    throw new Error("MQTT_INVALID_MESSAGE");
+  return { proto_v: 1, enabled: value.enabled, state: value.state };
+}
+
 export interface ParsedPresence {
   v: 1;
   device_id: string;
@@ -293,22 +318,27 @@ export interface ParsedPresence {
     ota_state: "disabled" | "valid" | "ready" | "pending_verify" | "busy";
   };
   face?: FacePresence;
+  door?: DoorPresence;
 }
 
 const basePresenceKeys = ["v", "device_id", "boot_id", "status", "timestamp"];
 const otaPresenceKeys = ["running_partition", "app_version", "ota_state"];
+const presenceVariants = [
+  basePresenceKeys,
+  [...basePresenceKeys, ...otaPresenceKeys],
+].flatMap((keys) => [
+  keys,
+  [...keys, "face"],
+  [...keys, "door"],
+  [...keys, "face", "door"],
+]);
 const versionPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$/u;
 
 export function parsePresenceMessage(
   bytes: Buffer,
   device: string,
 ): ParsedPresence {
-  const value = mqttObjectVariants(bytes, [
-    basePresenceKeys,
-    [...basePresenceKeys, ...otaPresenceKeys],
-    [...basePresenceKeys, "face"],
-    [...basePresenceKeys, ...otaPresenceKeys, "face"],
-  ]);
+  const value = mqttObjectVariants(bytes, presenceVariants);
   if (
     value.v !== 1 ||
     value.device_id !== device ||
@@ -348,6 +378,9 @@ export function parsePresenceMessage(
     timestamp: value.timestamp as string | null,
     ota,
     face,
+    door: Object.hasOwn(value, "door")
+      ? parseDoorPresence(value.door)
+      : undefined,
   };
 }
 
@@ -402,7 +435,7 @@ export type FaceCommandMessage = {
   command_expires_at: string;
 } & FaceCommandPayload;
 
-const faceCommandRootKeys = [
+const timedCommandKeys = [
   "v",
   "device_id",
   "command_id",
@@ -445,7 +478,7 @@ export function parseFaceCommand(
   } catch {
     return { ok: false, error: "drop" };
   }
-  if (duplicateKeys || !hasExactKeys(value, faceCommandRootKeys))
+  if (duplicateKeys || !hasExactKeys(value, timedCommandKeys))
     return { ok: false, error: "invalid_command" };
   if (value.v !== 1 || typeof value.type !== "string")
     return { ok: false, error: "invalid_command" };
@@ -623,6 +656,146 @@ export function serializeFaceCommand(
   });
   if (Buffer.byteLength(json) > 1024) throw new Error("MQTT_PAYLOAD_TOO_LARGE");
   return json;
+}
+
+export const doorResultErrors = new Set([
+  "invalid_command",
+  "wrong_boot_id",
+  "clock_unsynced",
+  "expired",
+  "duplicate_conflict",
+  "unsupported_type",
+  "busy",
+  "DOOR_DISABLED",
+  "DOOR_BUSY",
+  "DOOR_COOLDOWN",
+  "OTA_BUSY",
+  "OTA_PENDING_VERIFY",
+] as const);
+export type DoorError =
+  typeof doorResultErrors extends Set<infer Error> ? Error : never;
+
+export function validDoorDuration(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 500 &&
+    value <= 5000
+  );
+}
+
+type DoorWireCommand = {
+  commandId: string;
+  durationMs: number;
+  issuedMs: number;
+  expiresMs: number;
+};
+
+export function parseDoorCommand(
+  bytes: Buffer,
+  device: string,
+  boot: string,
+  nowMs: number,
+  synced = true,
+):
+  | ({ ok: true } & DoorWireCommand)
+  | ({ ok: false; error: "expired" } & DoorWireCommand)
+  | { ok: false; error: Exclude<DoorError, "expired">; commandId: string }
+  | { ok: false; error: "drop" } {
+  let parsed: ReturnType<typeof parseStrictJsonObject>;
+  const integerTokens = new Map<string, string | undefined>();
+  try {
+    parsed = parseStrictJsonObject(bytes, 1024, (key, value, context) => {
+      if (key === "v" || key === "duration_ms")
+        integerTokens.set(key, context?.source);
+      return value;
+    });
+  } catch {
+    return { ok: false, error: "drop" };
+  }
+  const { value, duplicateKeys } = parsed;
+  if (
+    value.device_id !== device ||
+    typeof value.type !== "string" ||
+    !value.type.startsWith("door.")
+  )
+    return { ok: false, error: "drop" };
+  let commandId: string;
+  try {
+    commandId = identifier(value.command_id);
+  } catch {
+    return { ok: false, error: "drop" };
+  }
+  const reject = (error: Exclude<DoorError, "expired">) => ({
+    ok: false as const,
+    error,
+    commandId,
+  });
+  const issuedMs = requiredStamp(value.issued_at);
+  const expiresMs = requiredStamp(value.command_expires_at);
+  const payload = value.payload;
+  if (
+    duplicateKeys ||
+    !hasExactKeys(value, timedCommandKeys) ||
+    integerTokens.get("v") !== "1" ||
+    !isPlainObject(payload) ||
+    issuedMs === null ||
+    expiresMs === null ||
+    expiresMs <= issuedMs ||
+    expiresMs - issuedMs > 10000
+  )
+    return reject("invalid_command");
+  try {
+    identifier(value.target_boot_id);
+  } catch {
+    return reject("invalid_command");
+  }
+  if (value.type !== "door.unlock") return reject("unsupported_type");
+  const durationMs = payload.duration_ms;
+  if (
+    !hasExactKeys(payload, ["duration_ms"]) ||
+    !validDoorDuration(durationMs) ||
+    integerTokens.get("duration_ms") !== String(durationMs)
+  )
+    return reject("invalid_command");
+  if (value.target_boot_id !== boot) return reject("wrong_boot_id");
+  if (!synced) return reject("clock_unsynced");
+  if (issuedMs > nowMs + 2000) return reject("invalid_command");
+  const command = { commandId, durationMs, issuedMs, expiresMs };
+  return nowMs >= expiresMs
+    ? { ...command, ok: false, error: "expired" }
+    : { ...command, ok: true };
+}
+
+export function parseDoorResult(bytes: Buffer, device: string) {
+  const value = mqttObject(bytes, [
+    "v",
+    "device_id",
+    "command_id",
+    "boot_id",
+    "type",
+    "status",
+    "error_code",
+    "timestamp",
+  ]);
+  const { status, error_code, timestamp } = value;
+  if (
+    value.v !== 1 ||
+    value.type !== "door.unlock" ||
+    value.device_id !== device ||
+    !validStamp(timestamp) ||
+    (status !== "triggered" && status !== "completed" && status !== "failed") ||
+    (status === "failed"
+      ? !doorResultErrors.has(error_code as DoorError)
+      : error_code !== null)
+  )
+    throw new Error("MQTT_INVALID_MESSAGE");
+  return {
+    commandId: identifier(value.command_id),
+    bootId: identifier(value.boot_id),
+    status,
+    error: error_code as DoorError | null,
+  };
 }
 
 export interface FaceResultMessage {

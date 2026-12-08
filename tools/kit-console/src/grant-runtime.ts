@@ -77,6 +77,11 @@ export async function grantRuntime(
     event_dedup: {
       insert: "device_id,event_id,event_type,payload_sha256,received_at",
     },
+    door_commands: {
+      insert:
+        "id,device_id,account_id,target_boot_id,duration_ms,status,issued_at,command_expires_at,result_expires_at",
+      update: "status,error_code,dispatched_at,triggered_at,finished_at",
+    },
     schema_migrations: {},
   };
   const versions = await client.query(
@@ -110,6 +115,11 @@ export async function grantRuntime(
         "event_dedup",
       ].includes(table) &&
       !versions.some((v: { version: number }) => v.version === 6)
+    )
+      continue;
+    if (
+      table === "door_commands" &&
+      !versions.some((v: { version: number }) => v.version === 7)
     )
       continue;
     const tableName = `${target}.${client.escapeId(table)}`;

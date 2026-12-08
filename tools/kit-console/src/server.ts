@@ -54,6 +54,14 @@ const errorMessages: Record<string, string> = {
   QUEUE_FULL: "Hàng đợi lệnh đã đầy. Hãy thử lại sau.",
   STORAGE_UNAVAILABLE: "Tạm thời không truy cập được cơ sở dữ liệu.",
   SERVER_STOPPED: "Máy chủ đang dừng.",
+  DOOR_SCHEMA_REQUIRED:
+    "Cơ sở dữ liệu cần nâng lên phiên bản 7 để ghi nhật ký mở khóa.",
+  DOOR_DISABLED: "Kit chưa bật ngõ ra khóa cửa.",
+  DOOR_BUSY: "Kit đang mở khóa hoặc có lệnh mở khóa chưa kết thúc.",
+  DOOR_RATE_LIMITED: "Đã đạt 6 lượt mở khóa trong một phút. Hãy thử lại sau.",
+  DOOR_DURATION_INVALID:
+    "Thời lượng phải là số nguyên từ 500 đến 5.000 mili giây.",
+  DOOR_CONFIRMATION_REQUIRED: "Cần nhập đúng MO-CUA để xác nhận mở khóa.",
   FACE_SCHEMA_REQUIRED:
     "Cơ sở dữ liệu chưa được nâng cấp lên phiên bản 6 cho Face AI.",
   FACE_UNSUPPORTED:
@@ -67,8 +75,7 @@ const errorMessages: Record<string, string> = {
     "Phát hiện nghi vấn khôi phục kho khuôn mặt cũ (replay). Cần quản trị viên xác minh mở khóa.",
   ROLLBACK_NOT_ACTIVE:
     "Không có cảnh báo rollback kho khuôn mặt nào đang chờ xác minh.",
-  OTA_PENDING_VERIFY:
-    "Kit đang chờ xác minh firmware OTA mới, tạm khóa lệnh sửa kho Face.",
+  OTA_PENDING_VERIFY: "Kit đang chờ xác minh firmware OTA mới.",
   USER_NOT_FOUND: "Không tìm thấy người dùng thuộc kit này.",
   INVALID_DISPLAY_NAME:
     "Tên hiển thị không hợp lệ hoặc vượt quá 64 byte UTF-8.",
@@ -210,6 +217,10 @@ export async function createServer(options: {
         ALREADY_REGISTERED: 409,
         MQTT_OFFLINE: 409,
         MQTT_KIT_UNCLAIMED: 409,
+        DOOR_SCHEMA_REQUIRED: 503,
+        DOOR_DISABLED: 409,
+        DOOR_BUSY: 409,
+        DOOR_RATE_LIMITED: 429,
         FACE_SCHEMA_REQUIRED: 503,
         FACE_UNSUPPORTED: 409,
         FACE_BUSY: 409,
@@ -407,6 +418,32 @@ export async function createServer(options: {
         );
         return reply.code(201).send(created);
       },
+    );
+    app.post<{ Params: { id: string } }>(
+      "/api/kits/:id/door/unlock",
+      async (req, reply) => {
+        const command = await service.run(() =>
+          service.door.unlock(
+            accountId(req),
+            req.params.id,
+            req.body,
+            service.mqtt,
+          ),
+        );
+        return reply.code(202).send(command);
+      },
+    );
+    app.get<{ Params: { id: string }; Querystring: { limit?: string } }>(
+      "/api/kits/:id/door/commands",
+      async (req) =>
+        service.run(() =>
+          service.door.history(
+            accountId(req),
+            req.params.id,
+            req.query.limit,
+            service.mqtt,
+          ),
+        ),
     );
     app.get<{ Params: { id: string } }>("/api/kits/:id/face", async (req) =>
       service.run(() =>

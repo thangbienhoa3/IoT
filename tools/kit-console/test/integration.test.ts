@@ -749,6 +749,7 @@ test("DOOR01 shared schema preserves UUID IDs, permissions, events and face comm
       "device_owners",
       "device_users",
       "devices",
+      "door_commands",
       "event_dedup",
       "face_commands",
       "face_events",
