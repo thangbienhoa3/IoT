@@ -110,14 +110,21 @@ const char *stage(const kit::mqtt::OtaCommand &cmd, unsigned &progress) {
     if (!expected_slot(running) || !expected_slot(target) || target->address == running->address ||
         !expected_metadata())
         return "OTA_FLASH_ERROR";
-    // esp_ota_write dùng đường ghi nhanh khi bộ đệm ở RAM nội (PSRAM làm phương án dự phòng);
-    // sau pause_for_ota cổng đã bảo đảm free_internal >= 64 KiB, stack kit_ota vẫn ở RAM nội.
     struct HeapFree {
         void operator()(char *p) const { heap_caps_free(p); }
     };
+#ifdef CONFIG_KIT_FACE_AI
+    // Profile Face ưu tiên PSRAM để giữ RAM nội cho Wi-Fi (đánh đổi tốc độ ghi flash);
+    // stack kit_ota vẫn ở RAM nội vì ghi flash tắt cache PSRAM.
+    std::unique_ptr<char, HeapFree> buffer(static_cast<char *>(
+        heap_caps_malloc_prefer(read_chunk, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
+                                MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
+#else
+    // esp_ota_write dùng đường ghi nhanh khi bộ đệm ở RAM nội (PSRAM làm phương án dự phòng).
     std::unique_ptr<char, HeapFree> buffer(static_cast<char *>(
         heap_caps_malloc_prefer(read_chunk, 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT,
                                 MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+#endif
     if (!buffer)
         return "OTA_LOW_MEMORY";
     esp_http_client_config_t config{};
@@ -222,7 +229,15 @@ void worker(void *argument) {
         report(*command, "accepted", 0);
         if (const char *error = stage(*command, progress)) {
             report(*command, "failed", progress, error);
+#ifdef CONFIG_KIT_FACE_AI
+            // Giữ working=true để vòng lặp chính không gọi resume_after_ota() bật lại camera trên
+            // heap vụn trước khi reboot; otadata chưa đổi nên bo chạy lại slot cũ.
+            ESP_LOGW(tag, "OTA lỗi %s, khởi động lại để làm sạch heap", error);
+            restart_at = now() + reboot_wait_ms;
+            restart_ready.store(true);
+#else
             working.store(false);
+#endif
         }
     }
     vTaskDelete(nullptr);
@@ -306,9 +321,9 @@ void boot_health(bool lcd_ready, bool wifi_has_ip, bool mqtt_online, bool face_f
 #ifdef CONFIG_KIT_FACE_AI
 static const char *low_memory(const kit::MemorySample &s) {
     ESP_LOGW(tag,
-             "OTA_LOW_MEMORY: pressure=%s free_internal=%u largest_internal=%u largest_dma=%u "
-             "free_psram=%u oom_cnt=%u",
-             kit::pressure_name(kit::evaluate_memory_pressure(s)),
+             "OTA_LOW_MEMORY: pressure=%s reasons=0x%02x free_internal=%u largest_internal=%u "
+             "largest_dma=%u free_psram=%u oom_cnt=%u",
+             kit::pressure_name(kit::evaluate_memory_pressure(s)), kit::memory_pressure_reasons(s),
              static_cast<unsigned>(s.free_internal), static_cast<unsigned>(s.largest_internal),
              static_cast<unsigned>(s.largest_dma), static_cast<unsigned>(s.free_psram),
              s.oom_count);
@@ -336,7 +351,7 @@ const char *start(kit::mqtt::OtaCommand command) {
     if (const auto error = preflight(command))
         return error;
 #ifdef CONFIG_KIT_FACE_AI
-    // Camera đã trả DMA trong pause_for_ota(): chỉ chạy OTA khi áp lực NORMAL.
+    // Camera đã trả DMA trong pause_for_ota(): chỉ chặn CRIT; xTaskCreate() là kiểm tra cuối.
     const auto sample = memory_monitor::sample();
     if (!kit::ota_postpause_ready(sample, stack_bytes))
         return low_memory(sample);
