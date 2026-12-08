@@ -17,6 +17,14 @@ struct MemorySample {
 
 enum class MemoryPressure { kNormal, kWarning, kCritical };
 
+enum MemoryReason : unsigned {
+    kReasonFreeInternal = 1u << 0,
+    kReasonLargestInternal = 1u << 1,
+    kReasonLargestDma = 1u << 2,
+    kReasonFreePsram = 1u << 3,
+    kReasonOomRecent = 1u << 4,
+};
+
 constexpr bool oom_is_recent(unsigned oom_count, uint64_t now_ms, uint64_t last_oom_ms) {
     return oom_count > 0 && now_ms >= last_oom_ms && (now_ms - last_oom_ms) < kOomRecentWindowMs;
 }
@@ -25,6 +33,22 @@ constexpr const char *pressure_name(MemoryPressure pressure) {
     return pressure == MemoryPressure::kCritical  ? "CRIT"
            : pressure == MemoryPressure::kWarning ? "WARN"
                                                   : "NORMAL";
+}
+
+// Trả các chỉ số đang dưới ngưỡng WARN (bao gồm CRIT); 0 = NORMAL.
+constexpr unsigned memory_pressure_reasons(const MemorySample &s) {
+    unsigned reasons = 0;
+    if (s.free_internal < 65536)
+        reasons |= kReasonFreeInternal;
+    if (s.largest_internal < 36864)
+        reasons |= kReasonLargestInternal;
+    if (s.largest_dma < 32768)
+        reasons |= kReasonLargestDma;
+    if (s.free_psram < 1048576)
+        reasons |= kReasonFreePsram;
+    if (s.oom_recent)
+        reasons |= kReasonOomRecent;
+    return reasons;
 }
 
 constexpr MemoryPressure evaluate_memory_pressure(const MemorySample &s) {
@@ -48,9 +72,9 @@ constexpr bool ota_prepause_ready(const MemorySample &s) {
     return !s.oom_recent && s.free_psram >= 1048576;
 }
 
-// Sau khi camera đã trả DMA: từ chối ở cả WARN và CRIT.
+// Chỉ chặn CRIT; khối liền cho stack do ota_memory_ready() và xTaskCreate() tự kiểm.
 constexpr bool ota_postpause_ready(const MemorySample &s, std::size_t stack_bytes) {
-    return evaluate_memory_pressure(s) == MemoryPressure::kNormal &&
+    return evaluate_memory_pressure(s) != MemoryPressure::kCritical &&
            ota_memory_ready(s.free_internal, s.largest_internal, stack_bytes);
 }
 } // namespace kit

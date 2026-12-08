@@ -75,11 +75,15 @@ void ota_gates() {
     assert(evaluate_memory_pressure(reproduced) == MemoryPressure::kCritical);
     assert(ota_memory_ready(reproduced.free_internal, reproduced.largest_internal, stack));
     assert(!ota_postpause_ready(reproduced, stack));
-    // WARN cũng bị từ chối dù ota_memory_ready() đạt.
+    // WARN vẫn cho qua khi ota_memory_ready() đạt; chỉ chặn CRIT.
     auto warning = healthy;
     warning.largest_dma = 32767;
     assert(evaluate_memory_pressure(warning) == MemoryPressure::kWarning);
-    assert(!ota_postpause_ready(warning, stack));
+    assert(ota_postpause_ready(warning, stack));
+    // Tái hiện bo thật 07/12: RAM nội trống 154 KiB nhưng largest_* = 31.744 B (WARN) -> cho OTA.
+    constexpr MemorySample board_1207{154323, 88879, 31744, 31744, 3498056, 3141068, 0, false};
+    assert(evaluate_memory_pressure(board_1207) == MemoryPressure::kWarning);
+    assert(ota_postpause_ready(board_1207, stack));
     auto low_heap = healthy;
     low_heap.largest_internal = stack + 2047;
     assert(!ota_postpause_ready(low_heap, stack));
@@ -89,6 +93,7 @@ void ota_gates() {
     oom.oom_count = 1;
     oom.oom_recent = true;
     assert(!ota_prepause_ready(oom));
+    assert(!ota_postpause_ready(oom, stack));
     oom.oom_recent = false;
     assert(ota_prepause_ready(oom) && ota_postpause_ready(oom, stack));
     auto psram = healthy;
@@ -97,11 +102,24 @@ void ota_gates() {
     psram.free_psram = 1048576;
     assert(ota_prepause_ready(psram));
 }
+
+void pressure_reasons() {
+    constexpr MemorySample healthy{98000, 90000, 65536, 40960, 3000000, 2900000, 0, false};
+    static_assert(memory_pressure_reasons(healthy) == 0);
+    constexpr MemorySample board_1207{154323, 88879, 31744, 31744, 3498056, 3141068, 0, false};
+    static_assert(memory_pressure_reasons(board_1207) ==
+                  (kReasonLargestInternal | kReasonLargestDma));
+    auto oom = healthy;
+    oom.oom_count = 1;
+    oom.oom_recent = true;
+    assert((memory_pressure_reasons(oom) & kReasonOomRecent) != 0);
+}
 } // namespace
 
 int main() {
     pressure_boundaries();
     ota_boundaries();
     ota_gates();
+    pressure_reasons();
     std::puts("memory_guard_test PASS");
 }
