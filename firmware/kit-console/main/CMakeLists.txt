@@ -1,6 +1,6 @@
 set(kit_sources "app.cpp" "display.cpp" "dns.cpp" "kit_font_vi.c")
 if(CONFIG_KIT_TRANSPORT_MQTT)
-    list(APPEND kit_sources "mqtt_transport.cpp" "ota_updater.cpp" "../core/mqtt_protocol.cpp")
+    list(APPEND kit_sources "mqtt_transport.cpp" "ota_updater.cpp" "door_output.cpp" "../core/mqtt_protocol.cpp")
 endif()
 set(kit_includes "." "../core")
 if(CONFIG_KIT_FACE_AI)

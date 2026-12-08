@@ -1,5 +1,6 @@
 #include "mqtt_transport.hpp"
 #include "board.hpp"
+#include "door_output.hpp"
 #include "ota_updater.hpp"
 #ifdef CONFIG_KIT_FACE_AI
 #include "display.hpp"
@@ -50,7 +51,7 @@ uint32_t observed_connection;
 int subscription;
 uint64_t subscribe_deadline, next_start, next_sntp_start, next_enqueue_warning;
 unsigned retry_failures;
-bool sntp_started, backpressured;
+bool sntp_started, backpressured, last_door_unlocked;
 std::string result_route;
 struct RecentOta {
     std::string id;
@@ -194,6 +195,9 @@ bool start(const kit::mqtt::Config &config, const std::string &boot_id) {
     if (!result_route.empty() && route != result_route) {
         ESP_LOGW(tag, "Đổi đích MQTT: bỏ %u results chờ của cấu hình cũ",
                  static_cast<unsigned>(rt->pending_results.size()));
+        door_output::force_lock();
+        door_output::Report completed;
+        door_output::completed(completed);
         rt->pending_results.discard();
 #ifndef CONFIG_KIT_FACE_AI
         pending_events.discard();
@@ -402,6 +406,14 @@ const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, ui
     }
     // Cập nhật tuổi results cả khi đang chờ CONNECT, SUBACK hoặc presence PUBACK.
     rt->pending_results.expire(now_ms);
+    const auto report_door = [&](const door_output::Report &report) {
+        rt->pending_results.push(kit::mqtt::door_result(device_id, boot, report.id, report.status,
+                                                        report.error, clock_synced(), utc_now()),
+                                 now_ms);
+    };
+    door_output::Report completed;
+    if (!rt->pending_results.full() && door_output::completed(completed))
+        report_door(completed);
     // Đối chiếu ACK ứng dụng trước TTL; PUBACK không xóa pending_events.
     for (unsigned n = 0; n < queue_depth && xQueueReceive(event_acks, &rt->incoming, 0) == pdTRUE;
          ++n) {
@@ -474,19 +486,24 @@ const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, ui
         ESP_LOGW(tag, "Presence chưa nhận PUBACK trong 10 giây; kết nối lại");
         return retry();
     }
-    if (presence_delivery.due(now_ms)) {
+    const auto door = door_output::snapshot().presence;
+    if (presence_delivery.due(now_ms, door.unlocked != last_door_unlocked)) {
 #ifdef CONFIG_KIT_FACE_AI
         const auto face = face_worker::snapshot().presence;
 #endif
-        const auto body = kit::mqtt::ota_presence(device_id, boot, clock_synced(), utc_now(),
-                                                  ota_updater::partition(), ota_updater::version(),
-                                                  ota_updater::state()
+        auto body = kit::mqtt::ota_presence(device_id, boot, clock_synced(), utc_now(),
+                                            ota_updater::partition(), ota_updater::version(),
+                                            ota_updater::state()
 #ifdef CONFIG_KIT_FACE_AI
-                                                      ,
-                                                  &face
+                                                ,
+                                            &face
 #endif
         );
-        presence_delivery.sent(publish(presence_topic, body, true), now_ms);
+        body = kit::mqtt::door_presence(std::move(body), door);
+        const auto id = publish(presence_topic, body, true);
+        presence_delivery.sent(id, now_ms);
+        if (id > 0)
+            last_door_unlocked = door.unlocked;
     }
     if (!presence_delivery.online())
         return state("MQTT_PRESENCE_PENDING");
@@ -556,6 +573,16 @@ const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, ui
     if (xQueueReceive(queue, &rt->incoming, 0) == pdTRUE &&
         rt->incoming.connection == connection.load()) {
         const std::string_view input{rt->incoming.bytes, rt->incoming.length};
+        const auto request =
+            kit::mqtt::door_command(input, device_id, boot, clock_synced(), utc_now());
+        if (request.handled) {
+            if (!request.command.id[0])
+                ++drops;
+            else
+                report_door(door_output::command(request, ota_updater::busy(),
+                                                 ota_updater::pending_verification()));
+            return state("MQTT_ONLINE");
+        }
         auto ota = kit::mqtt::ota_command(input, device_id, boot, clock_synced(), utc_now());
         if (ota.handled) {
             if (ota.command.id.empty()) {

@@ -1,4 +1,5 @@
 #include "face_worker.hpp"
+#include "door_output.hpp"
 
 #include "camera_ov3660.hpp"
 #include "esp_heap_caps.h"
@@ -876,6 +877,7 @@ void confirm_boot_press(uint64_t pressed_at) {
 }
 
 bool pause_for_ota(uint32_t deadline_ms) {
+    door_output::force_lock();
     if (!worker)
         return true;
     const auto requested = worker->pause_epoch.fetch_add(1) + 1;

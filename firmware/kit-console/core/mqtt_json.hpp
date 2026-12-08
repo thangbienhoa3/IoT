@@ -7,7 +7,7 @@
 namespace kit::mqtt::detail {
 inline bool digit(char c) { return c >= '0' && c <= '9'; }
 
-inline void append_utf8(std::string &out, unsigned cp) {
+template <class Output> void append_utf8(Output &out, unsigned cp) {
     if (cp < 0x80) {
         out += static_cast<char>(cp);
     } else {
@@ -22,12 +22,29 @@ inline void append_utf8(std::string &out, unsigned cp) {
     }
 }
 
+template <size_t Capacity> class FixedString {
+  public:
+    void operator+=(char c) {
+        if (size_ < Capacity)
+            bytes_[size_] = c;
+        if (size_ <= Capacity)
+            ++size_;
+    }
+
+    operator std::string_view() const { return size_ <= Capacity ? prefix() : std::string_view{}; }
+    std::string_view prefix() const { return {bytes_.data(), size_ < Capacity ? size_ : Capacity}; }
+
+  private:
+    std::array<char, Capacity> bytes_{};
+    size_t size_ = 0;
+};
+
 // Giữ khóa trùng, NUL và escape Unicode cho bước kiểm schema. Duyệt giá trị không đệ quy.
 class Json {
   public:
     explicit Json(std::string_view input) : input_(input) {}
 
-    bool string(std::string *out = nullptr) {
+    template <class Output = std::string> bool string(Output *out = nullptr) {
         if (!take('"'))
             return false;
         while (pos_ < input_.size()) {
@@ -69,7 +86,7 @@ class Json {
         return false;
     }
 
-    template <class Field> bool object(Field field) {
+    template <class Key = std::string, class Field> bool object(Field field) {
         space();
         if (!take('{'))
             return false;
@@ -77,7 +94,7 @@ class Json {
         if (!take('}')) {
             do {
                 space();
-                std::string key;
+                Key key;
                 if (!string(&key))
                     return false;
                 space();
@@ -225,8 +242,8 @@ class Json {
     }
 };
 
-inline std::string decode(std::string_view value) {
-    std::string result;
+template <class Output = std::string> Output decode(std::string_view value) {
+    Output result;
     Json(value).string(&result); // Cú pháp JSON đã được kiểm.
     return result;
 }

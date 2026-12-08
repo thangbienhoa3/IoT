@@ -36,6 +36,7 @@
 #include "nvs_flash.h"
 #include "state.hpp"
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
+#include "door_output.hpp"
 #include "lwip/sockets.h"
 #include "mqtt_transport.hpp"
 #include "ota_updater.hpp"
@@ -757,6 +758,10 @@ void update_snapshot() {
     const auto config = kit::mqtt::public_config(mqtt_config, mqtt_transport::clock_synced());
     cJSON_AddRawToObject(root, "mqtt", config.c_str());
     cJSON_AddNumberToObject(root, "mqtt_dropped", mqtt_transport::dropped());
+    const auto door = door_output::snapshot();
+    cJSON_AddStringToObject(root, "door_state", door.presence.unlocked ? "unlocked" : "locked");
+    cJSON_AddNumberToObject(root, "door_triggers", door.triggers);
+    cJSON_AddNumberToObject(root, "door_late_lock", door.late_locks);
     const auto delivery = mqtt_transport::diagnostics();
     cJSON_AddNumberToObject(root, "mqtt_stack_free", delivery.mqtt_stack_free);
     cJSON_AddNumberToObject(root, "mqtt_results_pending", delivery.pending);
@@ -864,6 +869,9 @@ void log_memory_health(uint64_t now) {
 #endif
              static_cast<unsigned>(stack), delivery.mqtt_stack_free,
              static_cast<unsigned>(delivery.pending), delivery.counters.enqueue_failed);
+    const auto door = door_output::snapshot();
+    ESP_LOGI("kit_door", "door_state=%s door_triggers=%u door_late_lock=%u",
+             door.presence.unlocked ? "unlocked" : "locked", door.triggers, door.late_locks);
 }
 #endif
 void process(const Event &e) {
@@ -989,6 +997,9 @@ void process(const Event &e) {
 }
 } // namespace
 extern "C" void app_main() {
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+    door_output::init();
+#endif
 #ifdef CONFIG_KIT_FACE_AI
     memory_monitor::init();
 #endif
@@ -1090,6 +1101,9 @@ extern "C" void app_main() {
     bool was_mqtt_online = false;
 #endif
     while (true) {
+#ifdef CONFIG_KIT_TRANSPORT_MQTT
+        door_output::tick();
+#endif
         Event e;
 #ifdef CONFIG_KIT_FACE_AI
         constexpr auto app_wait_ms = 20;

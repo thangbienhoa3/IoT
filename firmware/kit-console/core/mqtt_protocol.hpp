@@ -1,4 +1,5 @@
 #pragma once
+#include "door_lock.hpp"
 #include "face_store.hpp"
 #include "ota_image.hpp"
 #include <array>
@@ -80,6 +81,28 @@ std::string ota_presence(std::string_view device, std::string_view boot, bool sy
 std::string ota_presence(std::string_view device, std::string_view boot, bool synced, int64_t now,
                          const char *partition, const char *version, const char *state,
                          const FacePresence *face);
+
+struct DoorPresence {
+    bool enabled, unlocked;
+};
+struct DoorCommand {
+    char id[65] = {};
+    int64_t issued = 0, expires = 0;
+    unsigned duration_ms = 0;
+    char device[65] = {};
+};
+struct DoorParse {
+    bool handled = false;
+    DoorCommand command;
+    door::Error error = door::Error::kNone;
+};
+
+DoorParse door_command(std::string_view input, std::string_view device, std::string_view boot,
+                       bool synced, int64_t now);
+std::string_view door_error_name(door::Error error);
+std::string door_result(std::string_view device, std::string_view boot, std::string_view command,
+                        door::Status status, door::Error error, bool synced, int64_t now);
+std::string door_presence(std::string body, DoorPresence door);
 
 inline constexpr uint64_t json_max_integer = (uint64_t{1} << 53) - 1;
 
