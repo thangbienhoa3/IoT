@@ -68,19 +68,25 @@ void timer_callback(void *) {
 void init() {
     mutex = xSemaphoreCreateMutexStatic(&mutex_storage);
     configASSERT(mutex);
-    if (pin < 0)
+    if constexpr (pin < 0) {
         return;
-
-    esp_timer_create_args_t args{};
-    args.callback = timer_callback;
-    args.name = "kit_door";
-    if (gpio_set_level(gpio, !active_level) != ESP_OK ||
-        gpio_set_direction(gpio, GPIO_MODE_OUTPUT) != ESP_OK ||
-        esp_timer_create(&args, &timer) != ESP_OK) {
-        ESP_LOGE("kit_door", "Không khởi tạo được ngõ ra khóa");
-        return;
+    } else {
+        esp_timer_create_args_t args{};
+        args.callback = timer_callback;
+        args.name = "kit_door";
+        gpio_config_t config{};
+        config.pin_bit_mask = 1ULL << pin;
+        config.mode = GPIO_MODE_OUTPUT;
+        config.pull_up_en = active_level ? GPIO_PULLUP_DISABLE : GPIO_PULLUP_ENABLE;
+        config.pull_down_en = active_level ? GPIO_PULLDOWN_ENABLE : GPIO_PULLDOWN_DISABLE;
+        config.intr_type = GPIO_INTR_DISABLE;
+        if (gpio_set_level(gpio, !active_level) != ESP_OK || gpio_config(&config) != ESP_OK ||
+            esp_timer_create(&args, &timer) != ESP_OK) {
+            ESP_LOGE("kit_door", "Không khởi tạo được ngõ ra khóa");
+            return;
+        }
+        enabled = true;
     }
-    enabled = true;
 }
 
 Report command(const kit::mqtt::DoorParse &parsed, bool ota_busy, bool pending_verify) {

@@ -1,6 +1,6 @@
 # Kế hoạch chi tiết: lệnh mở khóa cửa từ xa `door.unlock` (GĐ 2 — Nhiệm vụ 1)
 
-Ngày lập: 08/12/2026. Trạng thái: **Đã triển khai phần mềm, chưa kiểm chứng trên phần cứng**.
+Ngày lập: 08/12/2026. Trạng thái: **Đã đạt nghiệm thu Bậc A trên bo thật (`GPIO14`, LED); chưa nghiệm thu Bậc B (relay) và Bậc C (khóa thật)**.
 Tài liệu cha: [kế hoạch mở khóa và đăng ký đa góc](ke-hoach-mo-khoa-va-dang-ky-da-goc.md), mục 3.
 
 ## 1. Phạm vi
@@ -109,22 +109,23 @@ Locked --unlock trong cooldown--> từ chối DOOR_COOLDOWN
 - Snapshot/UART thêm `door_state`, `door_triggers`, `door_late_lock` (không có dữ liệu nhạy cảm).
 - LCD hiện "Đang mở cửa" trong thời gian mở. Đây là tùy chọn, làm nếu không tốn RAM nội đáng kể.
 
-### 4.3 Chọn chân GPIO (phải đo trên bo, chưa chốt)
+### 4.3 Chọn chân GPIO (đã đối chiếu tài liệu nhà bán & nghiệm thu Bậc A)
 
 Đã loại các chân:
 
 - LCD/loa: `38, 20, 19, 47, 21, 45, 39, 40, 41`.
 - Camera: `4–13, 15–18`.
-- `GPIO0` (BOOT), `GPIO2` (LED Face), UART0 `43/44`.
+- `GPIO0` (BOOT), `GPIO2` (LED Face / SCK micro), UART0 `43/44`.
 - PSRAM octal: `33–37`.
 - Chân strapping: `3, 45, 46`.
+- Micro INMP441 trên PCB kit nhà bán (`bread-compact-wifi-s3cam/config.h`): `WS = 1, SCK = 2, DIN = 42`.
 
 | Ứng viên | Ghi chú |
 | --- | --- |
-| **`GPIO42`** (đề xuất) | Không strapping. Mặc định là MTMS của JTAG nhưng dự án không dùng JTAG ngoài. Cần đo xem có xung lúc reset không |
-| `GPIO1` | Không strapping. Cần kiểm tra mạch bo có nối gì không |
-| `GPIO14` | Source vendor đặt là `LAMP_GPIO`, có thể đang nối đèn trên bo. Chỉ dùng nếu xác minh được |
-| `GPIO48` | `vendor-kit.md` ghi là LED của vendor. Tránh dùng |
+| **`GPIO14`** (đã chốt Bậc A) | Chân trống duy nhất trên PCB kit nhà bán (`LAMP_GPIO` ví dụ trong `config.h`, không nối linh kiện trong `compact_wifi_board_s3cam.cc`); lộ hẳn ở hàng ngoài bên trái (trên `5V`), không bị màn hình che. Đã nghiệm thu Bậc A (`Active High`) đạt A1–A5. |
+| `GPIO42` | Không strapping nhưng nối `DIN/SD` của INMP441 trên PCB kit, khuất dưới màn hình, và mặc định sau reset ở chế độ JTAG `MTMS` (phát hiện lỗi thiếu `gpio_config()` trong `door_output.cpp`, đã khắc phục bằng `gpio_set_level` trước `gpio_config` kèm pull về phía mức khóa). |
+| `GPIO1` | Nối `WS` của INMP441 trên PCB kit nhà bán. |
+| `GPIO48` | `vendor-kit.md` ghi là LED WS2812 của vendor. Tránh dùng. |
 
 ## 5. Backend và Web Console
 
@@ -247,5 +248,5 @@ Log UART lưu tại `.local/` với `umask 077`.
 - [x] Migration 007 và test nâng schema 6 → 7 trên MariaDB tạm.
 - [x] API, lịch sử, simulator và thẻ Cửa với xác nhận `MO-CUA`.
 - [x] Build/verify cả bốn cấu hình, cổng bộ nhớ Face, lint và bộ kiểm thử backend. [Số đo và kết quả mục 51](ke-hoach-ket-noi-server-rieng.md#51-mở-khóa-cửa-từ-xa--phần-mềm-08122026)
-- [ ] Nghiệm thu bậc A với LED và đồng hồ đo/logic analyzer.
+- [x] Nghiệm thu bậc A với LED trên `GPIO14` (`Active High`, A1–A5 đạt; chưa đo xung µs bằng logic analyzer). [Kết quả mục 52](ke-hoach-ket-noi-server-rieng.md#52-mở-khóa-cửa-từ-xa--nghiệm-thu-bậc-a-trên-bo-thật-và-sửa-gpio_config-09122026)
 - [ ] Nghiệm thu bậc B với relay cách ly và bậc C với khóa thật.
