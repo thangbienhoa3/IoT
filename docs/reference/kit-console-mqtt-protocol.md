@@ -274,6 +274,24 @@ Backend dùng `event_dedup` trong MariaDB với khóa `(device_id, event_id)` ch
 
 Backend lưu `(last_known_epoch, last_known_generation)` bền theo Kit. Khi epoch lùi, hoặc generation lùi trong cùng epoch, báo `STORE_ROLLBACK_DETECTED` và khóa lệnh sửa kho đến khi quản trị viên xác minh. HMAC xác thực nội dung kho, nên cần mốc Backend để phát hiện khôi phục bản cũ có tag hợp lệ. Sau khi chuyển lên HMAC `tag_alg=1`, kho không quay lại CRC `tag_alg=0`. CRC chỉ dùng để nhận diện kho B4 cũ khi xem xét chuyển đổi kho rỗng đã xác minh hoặc khóa với `legacy_migration_required`.
 
+### MQTT Face v1.2 — đăng ký 5 góc (`proto_v: 2`)
+
+Bản v1.2 mở rộng tương thích ngược v1.1, giữ `v: 1` ở mọi envelope và giữ đóng băng 49 vector của [fixture v1](../../tests/fixtures/mqtt-face-v1.json). Vector mới nằm trong [fixture v2](../../tests/fixtures/mqtt-face-v2.json). Đặc tả: [đăng ký khuôn mặt 5 góc](../superpowers/specs/2026-12-09-face-multi-angle-design.md).
+
+- **Presence:** firmware mới phát `face.proto_v: 2`, giữ đúng 9 khóa. Backend chấp nhận `proto_v` 1 hoặc 2 và từ chối giá trị khác. Capability Face chỉ cần object `face` hợp lệ trên heartbeat trực tiếp, còn tươi, đúng `boot_id`.
+- **`face.enroll` có hai dạng wire, không có dạng thứ ba:**
+
+| Chế độ | `payload` | `capture_timeout_s` |
+| --- | --- | --- |
+| `single` (kit `proto_v` 1 và 2) | Đúng 5 khóa v1.1, không gửi `enroll_mode` | `10..60`, mặc định 30 |
+| `multi_5` (chỉ kit `proto_v: 2`) | 5 khóa trên + `"enroll_mode":"multi_5"` | `10..90`, mặc định 60 |
+
+  Firmware trả `invalid_command` cho `"enroll_mode":"single"`, `enroll_mode` lạ, `enroll_mode` trên lệnh khác `face.enroll`, và payload 5 khóa có timeout > 60. `enroll_mode` thuộc nội dung dedup: cùng `command_id` mà đổi chế độ trả `duplicate_conflict`. Hạn `capture_timeout_s` của `multi_5` gồm chờ BOOT và cả 5 bước.
+- **`face.command_result` của `multi_5` hoàn tất** thêm đúng hai khóa sau `template_id`: `"template_ids":[11,12,13,14,15]` (5 ID liên tiếp, phần tử đầu bằng `template_id`) và `"pose_tags":["front","left","right","up","down"]` theo đúng thứ tự này. Các trường hợp khác (`single`, `failed`, `uncertain`, lệnh khác) không có hai khóa, giữ nguyên v1.1. Backend từ chối ID trùng, thiếu phần tử, `template_ids[0] ≠ template_id`, `pose_tag` lạ hoặc sai thứ tự, thiếu `pose_tags`, hoặc có hai khóa khi `outcome ≠ completed`.
+- **Phiên all-or-nothing:** firmware giữ 5 embedding trong RAM/PSRAM tới khi đủ 5 góc rồi ghi `KFDB v1` một lần (`enroll_batch`). Hết giờ, lỗi camera, OTA hoặc hủy giữa chừng không ghi mẫu nào. Firmware kiểm sớm `count + 5 > 32` (`database_full`) và số mẫu của người dùng `+ 5 > 5` (`user_limit`) trước khi mở camera.
+- **`KFEO v1`:** record vẫn 256 byte. Cờ `kBatchCount = 128` chỉ đặt khi enroll hoàn tất với nhiều hơn 1 mẫu, số mẫu lưu ở byte `20..23` của payload. Record 1 mẫu giữ nguyên golden vector. Nâng cấp là một chiều: firmware `proto_v: 1` từ chối record có cờ này nếu hạ cấp thủ công. Đo A/B 1 góc/5 góc chạy trên cùng firmware `proto_v: 2` bằng hai chế độ.
+- **Backend (schema MariaDB v8, migration `008_face_multi_angle.sql`):** `FaceService` fail-closed khi `schemaVersion < 8` (`503 FACE_SCHEMA_REQUIRED`). API `POST /api/kits/:id/face/enroll` nhận `enroll_mode` (mặc định `multi_5` nếu kit `proto_v: 2`, ngược lại `single`) và trả `400 UNSUPPORTED_ENROLL_MODE` (kit `proto_v: 1`), `409 DATABASE_FULL`, `409 USER_LIMIT`. Kết quả 5 ID được ghi đủ 5 dòng `face_templates` kèm `pose_tag` và `face_commands.result_template_count = 5` trong một transaction. `face.catalog` giữ `pose_tag` đã có; mẫu chỉ thấy qua `face.sync` để `pose_tag = NULL`.
+
 ## Mở khóa từ xa — `door.unlock`
 
 Dùng topic `commands` và `results`, QoS 1, retain tắt, giới hạn 1.024 byte. Lệnh dùng envelope B5, với `type: "door.unlock"` và toàn bộ payload là `{"duration_ms":3000}`. Thời lượng là số nguyên từ 500 đến 5.000 ms. Kit yêu cầu đồng hồ đã đồng bộ, đúng phiên khởi động, TTL dương tối đa 10 giây và `issued_at <= now + 2 s`. Kit kiểm tra lại `now < command_expires_at` ngay trước khi bật ngõ ra. Khóa JSON lạ hoặc trùng bị từ chối.

@@ -87,6 +87,8 @@ Thiết kế và từng bước triển khai cơ chế điều khiển khóa c�
 
 ## 4. Nhiệm vụ 2 — Nghiên cứu phương án tối ưu độ chính xác nhận diện bằng đăng ký đa góc có hướng dẫn
 
+> **Đã chốt (09/12):** chọn **5 góc** (`front` → `left` → `right` → `up` → `down`) lưu 5 mẫu riêng có `pose_tag`, phiên all-or-nothing trên ESP32 và ghi `KFDB v1` một lần. Chế độ `single` 1 góc vẫn giữ để đo đối chứng A/B. Thiết kế: [đặc tả 5 góc](../superpowers/specs/2026-12-09-face-multi-angle-design.md). Kế hoạch: [kế hoạch triển khai](../superpowers/plans/2026-12-09-face-multi-angle.md). Phần mềm (core C++17, firmware, MQTT v1.2, MariaDB v8, Backend, Web) đã build và chạy host test. **Chưa kiểm chứng trên bo thật:** dấu `kYawSign` với OV3660, ngưỡng góc, nạp app-only `ota_0`, đo A/B 1 góc/5 góc và `kit_memory` ≥ 5 phút. Các mục "3 góc" bên dưới là ghi chép nghiên cứu ban đầu.
+
 ### Mục tiêu
 Cải thiện tỷ lệ nhận diện đúng (TAR) và giảm bỏ sót khi người dùng đứng lệch góc nhẹ hoặc thay đổi ánh sáng bằng quy trình **chụp nhiều ảnh ở nhiều góc độ có hướng dẫn trực quan trên LCD/Web**, tận dụng tối đa phần cứng và model ESP-DL hiện có mà không tăng tải RAM nội/IRAM.
 
