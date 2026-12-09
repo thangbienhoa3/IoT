@@ -135,7 +135,7 @@ bool instant(std::string_view value, int64_t &epoch) {
 }
 std::string timestamp(bool synced, int64_t now) {
     const time_t seconds = now;
-    struct tm utc{};
+    std::tm utc{};
     char date[32];
     if (!synced || !gmtime_r(&seconds, &utc) ||
         !strftime(date, sizeof(date), "%Y-%m-%dT%H:%M:%SZ", &utc))
