@@ -9,7 +9,7 @@ export const otaMaxSize = 0x3f0000;
 const descriptorOffset = 288;
 const otaDescriptor = Buffer.from("KITOTA-MQTT-RB1\0");
 const minimumSize = descriptorOffset + otaDescriptor.length;
-const activeStates =
+export const activeOtaStates =
   "'pending','sent','accepted','downloading','verified','rebooting'";
 const digestPattern = /^[0-9a-f]{64}$/u;
 const versionPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$/u;
@@ -199,7 +199,7 @@ export class Ota {
     if (
       (
         await this.store.query(
-          `SELECT 1 FROM ota_jobs WHERE device_id=? AND status IN (${activeStates})`,
+          `SELECT 1 FROM ota_jobs WHERE device_id=? AND status IN (${activeOtaStates})`,
           [device],
         )
       ).length
@@ -233,7 +233,7 @@ export class Ota {
   async expire() {
     const now = new Date(this.now());
     await this.store.query(
-      `UPDATE ota_jobs SET status='timed_out' WHERE status IN (${activeStates})
+      `UPDATE ota_jobs SET status='timed_out' WHERE status IN (${activeOtaStates})
       AND (expires_at<=? OR (status IN ('pending','sent') AND command_expires_at<=? AND download_used_at IS NULL))`,
       [now, now],
     );
@@ -244,7 +244,7 @@ export class Ota {
       (
         await this.store.query(
           `SELECT 1 FROM ota_jobs WHERE device_id=? AND download_used_at IS NOT NULL
-      AND status IN (${activeStates})`,
+      AND status IN (${activeOtaStates})`,
           [device],
         )
       ).length
@@ -254,7 +254,7 @@ export class Ota {
   async reset(device: string) {
     await this.store.query(
       `UPDATE ota_jobs SET status='failed',error_code='REVOKED'
-      WHERE device_id=? AND status IN (${activeStates})`,
+      WHERE device_id=? AND status IN (${activeOtaStates})`,
       [device],
     );
   }
@@ -300,7 +300,7 @@ export class Ota {
     const [prior] = await this.store.query(
       `SELECT status,progress FROM ota_jobs
       WHERE id=? AND device_id=? AND boot_id=? AND dispatched_at IS NOT NULL AND expires_at>?
-      AND status IN (${activeStates})`,
+      AND status IN (${activeOtaStates})`,
       [result.id, device, result.boot, new Date(this.now())],
     );
     if (
@@ -332,7 +332,7 @@ export class Ota {
     await this.store.query(
       `UPDATE ota_jobs j JOIN ota_releases r ON r.id=j.release_id
       SET j.status='completed',j.progress=100 WHERE j.device_id=? AND j.boot_id<>? AND j.target_partition=?
-      AND r.version=? AND j.download_used_at IS NOT NULL AND j.expires_at>? AND j.status IN (${activeStates})`,
+      AND r.version=? AND j.download_used_at IS NOT NULL AND j.expires_at>? AND j.status IN (${activeOtaStates})`,
       [
         device,
         boot,

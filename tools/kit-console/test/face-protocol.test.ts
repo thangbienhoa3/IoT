@@ -28,12 +28,15 @@ interface FixtureFile {
   "event-acks": FixtureEntry[];
 }
 
-const fixture: FixtureFile = JSON.parse(
-  readFileSync(
-    new URL("../../../tests/fixtures/mqtt-face-v1.json", import.meta.url),
-    "utf8",
-  ),
-);
+const loadFixture = (name: string): FixtureFile =>
+  JSON.parse(
+    readFileSync(
+      new URL(`../../../tests/fixtures/${name}`, import.meta.url),
+      "utf8",
+    ),
+  );
+const fixture = loadFixture("mqtt-face-v1.json");
+const fixtureV2 = loadFixture("mqtt-face-v2.json");
 
 const nowMs = Date.parse(fixture.now);
 
@@ -64,6 +67,20 @@ test("B5.3-PROTO-01 kiểm tra đủ 100% 49 vector hợp đồng trong tests/fi
     fixture.events.length +
     fixture["event-acks"].length;
   assert.equal(total, 49, "Bộ fixture phải có đúng 49 vector");
+  runFixture(fixture);
+});
+
+test("FMA-PROTO-01 kiểm tra mọi vector v1.2 trong tests/fixtures/mqtt-face-v2.json", () => {
+  const total =
+    fixtureV2.presence.length +
+    fixtureV2.commands.length +
+    fixtureV2.events.length;
+  assert.ok(total >= 20, "Bộ fixture v2 phải có ít nhất 20 vector");
+  runFixture(fixtureV2);
+});
+
+function runFixture(fixture: FixtureFile) {
+  const nowMs = Date.parse(fixture.now);
 
   for (const entry of fixture.presence) {
     const raw = Buffer.from(entry.wire, "utf8");
@@ -141,7 +158,141 @@ test("B5.3-PROTO-01 kiểm tra đủ 100% 49 vector hợp đồng trong tests/fi
       assert.throws(() => parseEventAck(raw, fixture.device_id), entry.name);
     }
   }
+}
+
+test("FMA-PROTO-02 presence proto_v 1|2, enroll multi_5 và kết quả 5 ID", () => {
+  const presence = (protoV: number) =>
+    Buffer.from(
+      JSON.stringify({
+        v: 1,
+        device_id: "kit-01",
+        boot_id: "boot-abc",
+        timestamp: null,
+        status: "online",
+        running_partition: "ota_0",
+        app_version: "0.3.0",
+        ota_state: "valid",
+        face: {
+          proto_v: protoV,
+          health: "healthy",
+          count: 3,
+          capacity: 32,
+          epoch: 7,
+          generation: 5,
+          camera_ok: true,
+          outbox_pending: 0,
+          outbox_dropped: 0,
+        },
+      }),
+    );
+  assert.equal(parsePresenceMessage(presence(1), "kit-01").face?.proto_v, 1);
+  assert.equal(parsePresenceMessage(presence(2), "kit-01").face?.proto_v, 2);
+  assert.throws(() => parsePresenceMessage(presence(3), "kit-01"));
+
+  const enroll = (payload: Record<string, unknown>) =>
+    serializeFaceCommand({
+      device_id: "kit-01",
+      command_id: "cmd-m5",
+      target_boot_id: "boot-abc",
+      issued_at: nowMs,
+      command_expires_at: nowMs + 30_000,
+      type: "face.enroll",
+      payload: {
+        user_id: "u01",
+        display_name: "Người thử",
+        capture_timeout_s: 60,
+        expected_epoch: 7,
+        expected_generation: 5,
+        ...payload,
+      } as never,
+    });
+  const multi = JSON.parse(
+    enroll({ enroll_mode: "multi_5", capture_timeout_s: 90 }),
+  );
+  assert.deepEqual(Object.keys(multi.payload).length, 6);
+  const parsed = parseFaceCommand(
+    Buffer.from(JSON.stringify(multi)),
+    "kit-01",
+    "boot-abc",
+    nowMs,
+  );
+  assert.ok(parsed.ok && parsed.command.type === "face.enroll");
+  assert.equal(
+    parsed.ok && parsed.command.type === "face.enroll"
+      ? parsed.command.payload.enroll_mode
+      : undefined,
+    "multi_5",
+  );
+  assert.equal(Object.keys(JSON.parse(enroll({})).payload).length, 5);
+  for (const bad of [
+    { enroll_mode: "multi_5", capture_timeout_s: 91 },
+    { enroll_mode: "single" },
+    { capture_timeout_s: 61 },
+  ])
+    assert.throws(() => enroll(bad), JSON.stringify(bad));
+
+  const result = (extra: Record<string, unknown>, outcome = "completed") =>
+    Buffer.from(
+      JSON.stringify({
+        v: 1,
+        event_id: "boot-abc-9",
+        device_id: "kit-01",
+        boot_id: "boot-abc",
+        type: "face.command_result",
+        timestamp: null,
+        payload: {
+          command_id: "cmd-m5",
+          command_type: "face.enroll",
+          outcome,
+          error_code: outcome === "completed" ? null : "capture_timeout",
+          template_id: outcome === "completed" ? 11 : null,
+          user_id: "u01",
+          removed: null,
+          store_health: "healthy",
+          store_epoch: 7,
+          generation: 6,
+          count: 8,
+          ...extra,
+        },
+      }),
+    );
+  const poseTags = ["front", "left", "right", "up", "down"];
+  const ok = parseMqttEvent(
+    result({ template_ids: [11, 12, 13, 14, 15], pose_tags: poseTags }),
+    "kit-01",
+  );
+  assert.ok(ok.type === "face.command_result");
+  assert.deepEqual(
+    ok.type === "face.command_result" ? ok.payload.template_ids : null,
+    [11, 12, 13, 14, 15],
+  );
+  assert.deepEqual(
+    ok.type === "face.command_result" ? ok.payload.pose_tags : null,
+    poseTags,
+  );
+  for (const [extra, outcome] of [
+    [{ template_ids: [11, 11, 12, 13, 14], pose_tags: poseTags }, "completed"],
+    [
+      { template_ids: [11, 12, 13, 14], pose_tags: poseTags.slice(0, 4) },
+      "completed",
+    ],
+    [{ template_ids: [10, 12, 13, 14, 15], pose_tags: poseTags }, "completed"],
+    [
+      {
+        template_ids: [11, 12, 13, 14, 15],
+        pose_tags: ["front", "left", "right", "up", "diagonal"],
+      },
+      "completed",
+    ],
+    [{ template_ids: [11, 12, 13, 14, 15] }, "completed"],
+    [{ template_ids: [11, 12, 13, 14, 15], pose_tags: poseTags }, "failed"],
+  ] as const)
+    assert.throws(
+      () => parseMqttEvent(result(extra, outcome), "kit-01"),
+      JSON.stringify(extra),
+    );
 });
+
 
 test("B5.3-PROTO-02 serializer 5 lệnh face.* và event-acks hợp lệ, giới hạn byte UTF-8", () => {
   const issued = nowMs;

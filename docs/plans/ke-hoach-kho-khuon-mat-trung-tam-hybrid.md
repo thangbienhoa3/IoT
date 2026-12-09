@@ -91,10 +91,12 @@ flowchart TD
   - 50 lượt enroll/tháng đồng bộ xuống 5 cửa = `50 × (1 + 5) × 3,2 KiB ≈ 0,96 MB/tháng` (< **0,1%** hạn mức miễn phí).
 - **Đầu ra Pha 1:** Cập nhật mục MQTT v1.2 trong [kit-console-mqtt-protocol.md](../reference/kit-console-mqtt-protocol.md) + fixture JSON/crypto dùng chung C++17 & TypeScript.
 
-### Pha 2 — MariaDB Migration `007_central_face_db.sql` & Sync Engine ở Backend
+### Pha 2 — MariaDB Migration `009_central_face_db.sql` & Sync Engine ở Backend
 
-- **Migration `007_central_face_db.sql`** *(chỉ `CREATE TABLE IF NOT EXISTS`, không DROP/ALTER phá bảng `001–006`)*:
-  - `central_face_templates`: `id CHAR(36) PK`, `user_id CHAR(36) FK`, `source_device_id VARCHAR(64) FK`, `model_sha256 CHAR(64)`, `embedding_dim SMALLINT`, `preprocess_v SMALLINT`, `norm_v SMALLINT`, `pose_tag VARCHAR(16)` (`front`/`left`/`right`/`custom`), `embedding_enc VARBINARY(2304)`, `status ENUM('active','deleted')`, `created_at`, `deleted_at`.
+Migration Hybrid chuyển sang số 009 vì [007_door.sql](../../database/mariadb/007_door.sql) đã dành cho nhật ký mở khóa từ xa và [008_face_multi_angle.sql](../../database/mariadb/008_face_multi_angle.sql) đã dành cho đăng ký 5 góc (`face_templates.pose_tag`, `face_commands.enroll_mode`).
+
+- **Migration `009_central_face_db.sql`** *(chỉ `CREATE TABLE IF NOT EXISTS`, không DROP/ALTER phá bảng `001–008`)*:
+  - `central_face_templates`: `id CHAR(36) PK`, `user_id CHAR(36) FK`, `source_device_id VARCHAR(64) FK`, `model_sha256 CHAR(64)`, `embedding_dim SMALLINT`, `preprocess_v SMALLINT`, `norm_v SMALLINT`, `pose_tag VARCHAR(16)` (`front`/`left`/`right`/`up`/`down`/`custom`, khớp 5 góc của GĐ 2), `embedding_enc VARBINARY(2304)`, `status ENUM('active','deleted')`, `created_at`, `deleted_at`.
   - `device_face_sync_state`: `device_id VARCHAR(64) PK`, `model_sha256 CHAR(64)`, `desired_sync_version BIGINT UNSIGNED`, `acked_sync_version BIGINT UNSIGNED`, `last_sync_at DATETIME(3)`, `sync_status ENUM('synced','pending','error','capacity_exceeded')`.
   - `device_template_map`: ánh xạ `(device_id, central_template_id)` ↔ `(store_epoch, local_template_id)` cùng `status ('pending_push','synced','pending_delete','deleted')` để biết chính xác mẫu nào đang có mặt trên cửa nào và tránh đẩy trùng.
   - Cập nhật quyền tối thiểu trong [grant-runtime.ts](../../tools/kit-console/src/grant-runtime.ts) (không `DELETE`/`TRUNCATE`/`DDL`).

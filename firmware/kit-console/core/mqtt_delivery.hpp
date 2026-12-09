@@ -28,7 +28,9 @@ class PresenceDelivery {
         generation_ = generation;
         deadline_ = now + ack_timeout_ms;
     }
-    bool due(uint64_t now) const { return id_ == 0 && now >= next_; }
+    bool due(uint64_t now, bool changed = false) const {
+        return id_ == 0 && (now >= next_ || (changed && !enqueue_failed_));
+    }
     void sent(int id, uint64_t now) {
         if (id > 0) {
             id_ = id;
@@ -303,6 +305,80 @@ class FaceCommandDedupCache {
         int64_t retain_until = 0;
     };
     std::array<Entry, 32> entries_{};
+};
+
+class DoorCommandDedupCache {
+  public:
+    struct Entry {
+        DoorCommand command;
+        door::Status status = door::Status::kFailed;
+        door::Error error = door::Error::kBusy;
+    };
+    struct Reservation {
+        Entry *entry = nullptr;
+        door::Error error = door::Error::kNone;
+        bool inserted = false;
+    };
+
+    Reservation reserve(const DoorCommand &command, int64_t now, const Entry *active = nullptr) {
+        using door::Error;
+        Entry *free = nullptr;
+        for (auto &entry : entries_) {
+            if (&entry != active && entry.status != door::Status::kTriggered &&
+                now >= entry.command.expires + 2)
+                entry = {};
+            if (!entry.command.id[0]) {
+                if (!free)
+                    free = &entry;
+            } else if (std::string_view(entry.command.id) == command.id) {
+                if (entry.command.issued != command.issued ||
+                    entry.command.expires != command.expires ||
+                    entry.command.duration_ms != command.duration_ms ||
+                    std::string_view(entry.command.device) != command.device)
+                    return {nullptr, Error::kDuplicateConflict};
+                return {&entry};
+            }
+        }
+        if (now >= command.expires)
+            return {nullptr, Error::kExpired};
+        if (seen(command.id))
+            return {nullptr, Error::kDuplicateConflict};
+        if (!free)
+            return {nullptr, Error::kBusy};
+        free->command = command;
+        return {free, Error::kNone, true};
+    }
+
+    void remember_trigger(Entry &entry) {
+        for (const auto bit : bits(entry.command.id))
+            triggered_[bit / 8] |= 1u << (bit % 8);
+        entry.status = door::Status::kTriggered;
+        entry.error = door::Error::kNone;
+    }
+
+  private:
+    static auto bits(std::string_view id) -> std::array<unsigned, 4> {
+        uint64_t hash = 14695981039346656037ULL;
+        for (unsigned char c : id)
+            hash = (hash ^ c) * 1099511628211ULL;
+        hash ^= hash >> 33;
+        hash *= 0xff51afd7ed558ccdULL;
+        hash ^= hash >> 33;
+        return {static_cast<unsigned>(hash & 8191), static_cast<unsigned>((hash >> 13) & 8191),
+                static_cast<unsigned>((hash >> 26) & 8191),
+                static_cast<unsigned>((hash >> 39) & 8191)};
+    }
+
+    bool seen(std::string_view id) const {
+        for (const auto bit : bits(id))
+            if (!(triggered_[bit / 8] & (1u << (bit % 8))))
+                return false;
+        return true;
+    }
+
+    std::array<Entry, 8> entries_{};
+    // shortcut: bộ lọc theo boot có thể từ chối nhầm, tăng dung lượng nếu tần suất sử dụng yêu cầu.
+    std::array<uint8_t, 1024> triggered_{};
 };
 
 class EventCooldown {

@@ -180,7 +180,7 @@ test("MA07 migration refuses nonempty database and preserves devices and command
   }
 });
 
-test("MA08 nâng v1→v6 giữ dữ liệu và constraints, từ chối khi runtime giữ lock", async () => {
+test("MA08 nâng v1→v8 giữ dữ liệu và constraints, từ chối khi runtime giữ lock", async () => {
   const database = await testDatabase(
     async (db) => {
       await db.query(
@@ -220,7 +220,7 @@ test("MA08 nâng v1→v6 giữ dữ liệu và constraints, từ chối khi runt
           "SELECT version FROM schema_migrations ORDER BY version",
         )
       ).map((v: { version: number }) => v.version),
-      [1, 2, 3, 4, 5, 6],
+      [1, 2, 3, 4, 5, 6, 7, 8],
     );
     await assert.rejects(applyUpgrade(owner), /SCHEMA_VERSION_MISMATCH/);
     await assert.rejects(
@@ -233,7 +233,7 @@ test("MA08 nâng v1→v6 giữ dữ liệu và constraints, từ chối khi runt
   }
 });
 
-test("MA09 nâng v2→v6 giữ outbox/lịch sử, runtime chỉ SELECT/INSERT device_events", async () => {
+test("MA09 nâng v2→v8 giữ outbox/lịch sử, runtime chỉ SELECT/INSERT device_events", async () => {
   const database = await testDatabase(
     async (db) => {
       await db.query(
@@ -284,31 +284,233 @@ test("MA09 nâng v2→v6 giữ outbox/lịch sử, runtime chỉ SELECT/INSERT d
       String(databaseConfig(database).database),
       "kit_test_app",
     );
-    const v6 = await Store.open(database);
+    const v7 = await Store.open(database);
     try {
-      assert.equal(v6.schemaVersion, 6);
-      await v6.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
+      assert.equal(v7.schemaVersion, 8);
+      await v7.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
         VALUES('upgrade-event','evt-1','boot-1','device.test','{"source":"uart","seq":1}')`);
       await assert.rejects(
-        v6.query("UPDATE device_events SET payload='{}'"),
+        v7.query("UPDATE device_events SET payload='{}'"),
         /STORAGE_UNAVAILABLE/,
       );
       await assert.rejects(
-        v6.query("DELETE FROM device_events"),
+        v7.query("DELETE FROM device_events"),
         /STORAGE_UNAVAILABLE/,
       );
       await assert.rejects(
-        v6.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
+        v7.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
         VALUES('upgrade-event','evt-1','boot-1','device.test','{}')`),
         /STORAGE_UNAVAILABLE/,
       );
       await assert.rejects(
-        v6.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
+        v7.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
         VALUES('upgrade-event','evt-2','boot-1','access.granted','{}')`),
         /STORAGE_UNAVAILABLE/,
       );
     } finally {
-      await v6.close();
+      await v7.close();
+    }
+  } finally {
+    await owner.end();
+  }
+});
+
+test("MA10 migration 007 giữ dữ liệu v6, ràng buộc và phân quyền nhật ký cửa", async () => {
+  const account = "00000000-0000-4000-8000-000000000007";
+  const database = await testDatabase(
+    async (db) => {
+      await db.query(
+        "INSERT INTO devices(id,name) VALUES('door-schema','Kit')",
+      );
+      await db.query(
+        "INSERT INTO admin_accounts(id,username,password_hash) VALUES(?,'door-schema','synthetic')",
+        [account],
+      );
+    },
+    { schemaVersion: 6 },
+  );
+  const owner = await mariadb.createConnection({
+    ...databaseConfig(ownerUrl(database)),
+    multipleStatements: true,
+  });
+  try {
+    const before = await owner.query("SELECT * FROM devices");
+    const columns = await owner.query("SHOW COLUMNS FROM access_events");
+    await applyUpgrade(owner);
+    assert.deepEqual(await owner.query("SELECT * FROM devices"), before);
+    assert.deepEqual(
+      await owner.query("SHOW COLUMNS FROM access_events"),
+      columns,
+    );
+    await grantRuntime(
+      owner,
+      String(databaseConfig(database).database),
+      "kit_test_app",
+    );
+    const store = await Store.open(database);
+    try {
+      assert.equal(store.schemaVersion, 8);
+      const insert = `INSERT INTO door_commands
+        (id,device_id,account_id,target_boot_id,duration_ms,issued_at,command_expires_at,result_expires_at)
+        VALUES('door-schema',?,?,?,?,'2026-12-08 07:00:00','2026-12-08 07:00:10','2026-12-08 07:00:20')`;
+      for (const args of [
+        ["door-schema", account, "boot-1", 499],
+        ["door-schema", account, "boot-1", 5001],
+        ["missing", account, "boot-1", 500],
+        ["door-schema", "missing", "boot-1", 500],
+        ["door-schema", account, "boot 1", 500],
+        ["door-schema", account, "boot-1\n", 500],
+      ])
+        await assert.rejects(store.query(insert, args), /STORAGE_UNAVAILABLE/);
+      await store.query(insert, ["door-schema", account, "boot-1", 500]);
+      await store.query(
+        "UPDATE door_commands SET status='triggered' WHERE id='door-schema'",
+      );
+      await assert.rejects(
+        store.query("UPDATE door_commands SET duration_ms=600"),
+        /STORAGE_UNAVAILABLE/,
+      );
+      await assert.rejects(
+        store.query("DELETE FROM door_commands"),
+        /STORAGE_UNAVAILABLE/,
+      );
+      assert.deepEqual(
+        await store.query("SELECT status,duration_ms FROM door_commands"),
+        [{ status: "triggered", duration_ms: 500 }],
+      );
+    } finally {
+      await store.close();
+    }
+  } finally {
+    await owner.end();
+  }
+});
+
+test("MA11 migration 008 thêm pose_tag/enroll_mode, nới timeout 90 s và giữ dữ liệu v7", async () => {
+  const account = "00000000-0000-4000-8000-000000000008";
+  const user = "00000000-0000-4000-8000-000000000018";
+  const database = await testDatabase(
+    async (db) => {
+      await db.query("INSERT INTO devices(id,name) VALUES('face-v8','Kit')");
+      await db.query(
+        "INSERT INTO admin_accounts(id,username,password_hash) VALUES(?,'face-v8','synthetic')",
+        [account],
+      );
+      await db.query(
+        "INSERT INTO face_templates(device_id,store_epoch,template_id,user_id) VALUES('face-v8',1,1,?)",
+        [user],
+      );
+      await db.query(
+        `INSERT INTO face_commands(id,device_id,account_id,user_id,command_type,target_boot_id,capture_timeout_s,issued_at,command_expires_at,result_expires_at)
+        VALUES('00000000-0000-4000-8000-0000000000a8','face-v8',?,?,'face.enroll','boot-1',60,'2026-12-09 07:00:00','2026-12-09 07:01:00','2026-12-09 07:05:00')`,
+        [account, user],
+      );
+    },
+    { schemaVersion: 7 },
+  );
+  const owner = await mariadb.createConnection({
+    ...databaseConfig(ownerUrl(database)),
+    multipleStatements: true,
+  });
+  try {
+    const templates = await owner.query("SELECT * FROM face_templates");
+    const commands = await owner.query("SELECT * FROM face_commands");
+    await applyUpgrade(owner);
+    assert.deepEqual(
+      (
+        await owner.query(
+          "SELECT version FROM schema_migrations ORDER BY version",
+        )
+      ).map((v: { version: number }) => v.version),
+      [1, 2, 3, 4, 5, 6, 7, 8],
+    );
+    assert.deepEqual(
+      await owner.query(
+        "SELECT device_id,store_epoch,template_id,user_id,status,pose_tag FROM face_templates",
+      ),
+      templates.map((t: Record<string, unknown>) => ({
+        device_id: t.device_id,
+        store_epoch: t.store_epoch,
+        template_id: t.template_id,
+        user_id: t.user_id,
+        status: t.status,
+        pose_tag: null,
+      })),
+    );
+    assert.deepEqual(
+      await owner.query(
+        "SELECT id,capture_timeout_s,enroll_mode,result_template_count FROM face_commands",
+      ),
+      commands.map((c: Record<string, unknown>) => ({
+        id: c.id,
+        capture_timeout_s: c.capture_timeout_s,
+        enroll_mode: null,
+        result_template_count: null,
+      })),
+    );
+    await assert.rejects(applyUpgrade(owner), /SCHEMA_VERSION_MISMATCH/);
+    await grantRuntime(
+      owner,
+      String(databaseConfig(database).database),
+      "kit_test_app",
+    );
+    const store = await Store.open(database);
+    try {
+      assert.equal(store.schemaVersion, 8);
+      const command = `INSERT INTO face_commands(id,device_id,account_id,user_id,command_type,target_boot_id,capture_timeout_s,enroll_mode,issued_at,command_expires_at,result_expires_at)
+        VALUES(?,'face-v8',?,?,'face.enroll','boot-1',?,?,'2026-12-09 07:00:00','2026-12-09 07:01:00','2026-12-09 07:05:00')`;
+      for (const [id, timeout, mode] of [
+        ["00000000-0000-4000-8000-0000000000b1", 91, "multi_5"],
+        ["00000000-0000-4000-8000-0000000000b2", 9, "multi_5"],
+        ["00000000-0000-4000-8000-0000000000b3", 60, "multi_3"],
+      ] as const)
+        await assert.rejects(
+          store.query(command, [id, account, user, timeout, mode]),
+          /STORAGE_UNAVAILABLE/,
+        );
+      await store.query(command, [
+        "00000000-0000-4000-8000-0000000000b4",
+        account,
+        user,
+        90,
+        "multi_5",
+      ]);
+      await store.query(
+        "UPDATE face_commands SET status='completed',result_template_id=2,result_template_count=5 WHERE id='00000000-0000-4000-8000-0000000000b4'",
+      );
+      await assert.rejects(
+        store.query(
+          "UPDATE face_commands SET result_template_count=6 WHERE id='00000000-0000-4000-8000-0000000000b4'",
+        ),
+        /STORAGE_UNAVAILABLE/,
+      );
+      const template = `INSERT INTO face_templates(device_id,store_epoch,template_id,user_id,pose_tag) VALUES('face-v8',1,?,?,?)`;
+      await assert.rejects(
+        store.query(template, [3, user, "diagonal"]),
+        /STORAGE_UNAVAILABLE/,
+      );
+      await store.query(template, [2, user, "up"]);
+      await store.query(
+        "UPDATE face_templates SET pose_tag='front' WHERE template_id=1",
+      );
+      for (const sql of [
+        "DELETE FROM face_templates",
+        "TRUNCATE face_commands",
+        "ALTER TABLE face_templates DROP COLUMN pose_tag",
+        "DROP TABLE face_commands",
+      ])
+        await assert.rejects(store.query(sql), /STORAGE_UNAVAILABLE/);
+      assert.deepEqual(
+        await store.query(
+          "SELECT template_id,pose_tag FROM face_templates ORDER BY template_id",
+        ),
+        [
+          { template_id: 1, pose_tag: "front" },
+          { template_id: 2, pose_tag: "up" },
+        ],
+      );
+    } finally {
+      await store.close();
     }
   } finally {
     await owner.end();

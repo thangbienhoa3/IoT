@@ -4,7 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 kit="$(python3 "$root/scripts/firmware.py" path kit_console)"
 out="$(mktemp -d "${TMPDIR:-/tmp}/iot-host.XXXXXXXX")"
-trap 'rm -f "$out/ota-image-test" "$out/face-service-test" "$out/face-store-test" "$out/mqtt-face-test" "$out/face-runtime-state-test" "$out/face-labels-test" "$out/memory-guard-test"; rmdir "$out"' EXIT
+trap 'rm -f "$out/door-lock-test" "$out/ota-image-test" "$out/face-service-test" "$out/face-store-test" "$out/mqtt-face-test" "$out/face-runtime-state-test" "$out/face-labels-test" "$out/memory-guard-test" "$out/face-pose-test"; rmdir "$out"' EXIT
 
 flags=(
   -std=c++17 -Wall -Wextra -Werror "-fsanitize=address,undefined"
@@ -20,6 +20,9 @@ fi
 "$out/ota-image-test"
 "${CXX:-c++}" "${flags[@]}" -fno-exceptions "$kit/test/face_service_test.cpp" \
   "$kit/core/face_service.cpp" -o "$out/face-service-test"
+"${CXX:-c++}" "${flags[@]}" -fno-exceptions "$kit/test/face_pose_test.cpp" \
+  "$kit/core/"{face_pose,face_service}.cpp -o "$out/face-pose-test"
+"$out/face-pose-test"
 "$out/face-service-test"
 "${CXX:-c++}" "${flags[@]}" -fno-exceptions -DKIT_FACE_LEGACY_HARNESS "$kit/test/face_store_test.cpp" \
   "$kit/core/"{face_store,face_service,face_mac,face_event_outbox,mqtt_protocol}.cpp \
@@ -27,7 +30,8 @@ fi
 "$out/face-store-test" "$root/tests/fixtures/face-store-v1-golden.hex"
 "${CXX:-c++}" "${flags[@]}" -fno-exceptions "$kit/test/mqtt_face_test.cpp" \
   "$kit/core/mqtt_protocol.cpp" -o "$out/mqtt-face-test"
-"$out/mqtt-face-test" "$root/tests/fixtures/mqtt-face-v1.json"
+"$out/mqtt-face-test" "$root/tests/fixtures/mqtt-face-v1.json" \
+  "$root/tests/fixtures/mqtt-face-v2.json"
 "${CXX:-c++}" "${flags[@]}" -fno-exceptions "$kit/test/face_runtime_state_test.cpp" \
   -o "$out/face-runtime-state-test"
 "$out/face-runtime-state-test"
@@ -37,3 +41,6 @@ fi
 "${CXX:-c++}" "${flags[@]}" -fno-exceptions "$kit/test/memory_guard_test.cpp" \
   -o "$out/memory-guard-test"
 "$out/memory-guard-test"
+"${CXX:-c++}" "${flags[@]}" -fno-exceptions "$kit/test/door_lock_test.cpp" \
+  "$kit/core/mqtt_protocol.cpp" -o "$out/door-lock-test"
+"$out/door-lock-test" "$root/tests/fixtures/mqtt-door-v1.json"

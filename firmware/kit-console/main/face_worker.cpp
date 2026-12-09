@@ -1,4 +1,5 @@
 #include "face_worker.hpp"
+#include "door_output.hpp"
 
 #include "camera_ov3660.hpp"
 #include "esp_heap_caps.h"
@@ -37,6 +38,7 @@ using namespace kit::mqtt;
 constexpr char tag[] = "kit_face";
 constexpr uint64_t watch_gap_ms = std::max(5000, CONFIG_KIT_FACE_EVENT_COOLDOWN_MS);
 constexpr uint64_t notice_ms = 3000;
+constexpr uint64_t detect_notice_ms = 1200;
 constexpr uint32_t stack_bytes = 16 * 1024;
 constexpr unsigned ack_limit = 8;
 constexpr char label_namespace[] = "face_labels";
@@ -154,17 +156,22 @@ class Worker {
     void sync(const FaceCommand &cmd, FaceOutboxClock clock);
     FaceError mutation_guard(const FaceCommand &cmd, FaceOutboxClock clock, bool starting);
     void handle_capture(uint64_t now);
+    void capture_multi(cam::Frame &frame, const EnrollFrameAssessment &assessment, uint64_t now);
     void watch(uint64_t now);
-    void save(const FaceCommand &cmd, FaceOutboxClock clock, const Embedding *embedding = nullptr);
+    void save(const FaceCommand &cmd, FaceOutboxClock clock, const Embedding *embedding = nullptr,
+              std::size_t embedding_count = 1);
     void finish(const FaceCommand &cmd, FaceCommandState state, FaceError error);
     void end_enroll(FaceError error, FaceOutboxClock clock);
     void outcome(const FaceCommand &cmd, FaceOutboxClock clock, FaceError error,
-                 std::optional<uint32_t> template_id = {}, std::optional<uint32_t> removed = {});
+                 std::optional<uint32_t> template_id = {}, std::optional<uint32_t> removed = {},
+                 uint8_t enrolled_count = 0);
     bool append(mqtt::FaceEvent &event, FaceOutboxClock clock);
     bool capture_boxes(const cam::Frame &frame);
     bool extract(const cam::Frame &frame, std::size_t index);
     void close_camera();
-    void notice(Icon icon, const char *text, uint64_t now, bool enroll, unsigned progress = 0);
+    void notice(Icon icon, const char *text, uint64_t now, bool enroll, unsigned progress = 0,
+                uint8_t step = 0, uint8_t total = 0, PoseCue cue = PoseCue::kNone,
+                uint64_t duration_ms = notice_ms);
     bool stamp_hmac();
     FaceDisplayStamp stamp() const;
     void load_labels();
@@ -183,8 +190,12 @@ class Worker {
     std::optional<HumanFaceFeat> feature_;
     FaceService guidance_;
     EnrollHoldTracker hold_;
+    // Bộ đệm phiên 5 góc nằm trong Worker cấp phát trên PSRAM; hủy sạch khi phiên kết thúc.
+    MultiAngleEnrollTracker multi_;
+    PoseSmoother pose_smoother_;
     Embedding raw_{}, averaged_{};
     std::vector<FaceBox> boxes_;
+    std::vector<FaceLandmarks> landmarks_;
     const std::list<dl::detect::result_t> *detected_ = nullptr;
     std::optional<FaceCommand> enrolled_;
     std::optional<FaceEvent> unlogged_;
@@ -193,7 +204,8 @@ class Worker {
     std::string route_, device_;
     uint64_t next_frame_ = 0, next_watch_ = 0, next_camera_ = 0, next_flush_ = 0;
     uint64_t capture_until_ = 0, hold_since_ = 0, next_embedding_ = 0, session_ = 0, notice_at_ = 0;
-    uint64_t next_stack_hwm_ = 0;
+    uint64_t next_stack_hwm_ = 0, step_banner_until_ = 0;
+    uint64_t next_pose_log_ = 0;
     unsigned stack_free_ = 0;
     bool holding_ = false, model_ready_ = false, camera_ok_ = false, route_ok_ = false;
     bool outbox_ok_ = false, hmac_floor_ok_ = true, mfn_ready_ = false;
@@ -225,7 +237,7 @@ void Worker::refresh(uint64_t now) {
         shared.ready_since = now;
     shared.view = {{state.store_epoch, state.generation, usage_.dropped,
                     static_cast<uint16_t>(state.count), kDefaultMaxTemplates,
-                    static_cast<uint16_t>(pending), health, camera_ok_},
+                    static_cast<uint16_t>(pending), health, camera_ok_, 2},
                    stamp(),
                    notice_,
                    model_ready_,
@@ -234,17 +246,22 @@ void Worker::refresh(uint64_t now) {
                    stack_free_};
 }
 
-void Worker::notice(Icon icon, const char *text, uint64_t now, bool enroll, unsigned progress) {
+void Worker::notice(Icon icon, const char *text, uint64_t now, bool enroll, unsigned progress,
+                    uint8_t step, uint8_t total, PoseCue cue, uint64_t duration_ms) {
     const auto current = stamp();
     if (enroll && notice_.stamp == current && icon == notice_.icon && notice_.enroll == enroll &&
+        notice_.step == step && notice_.total_steps == total && notice_.cue == cue &&
         std::strcmp(notice_.text, text) == 0 && (icon != Icon::kHolding || now - notice_at_ < 100))
         return;
     notice_at_ = now;
     notice_.stamp = current;
-    notice_.until = now + notice_ms;
+    notice_.until = now + duration_ms;
     notice_.enroll = enroll;
     notice_.icon = icon;
     notice_.progress = progress;
+    notice_.step = step;
+    notice_.total_steps = total;
+    notice_.cue = cue;
     if (icon == Icon::kSuccess)
         led_activity_until_ = now_ms() + 400;
     std::snprintf(notice_.text, sizeof(notice_.text), "%s", text);
@@ -310,7 +327,8 @@ bool Worker::append(FaceEvent &event, FaceOutboxClock clock) {
 }
 
 void Worker::outcome(const FaceCommand &cmd, FaceOutboxClock clock, FaceError error,
-                     std::optional<uint32_t> template_id, std::optional<uint32_t> removed) {
+                     std::optional<uint32_t> template_id, std::optional<uint32_t> removed,
+                     uint8_t enrolled_count) {
     const auto id = event_ids_.next();
     if (!id)
         return;
@@ -332,6 +350,7 @@ void Worker::outcome(const FaceCommand &cmd, FaceOutboxClock clock, FaceError er
     event.template_id = template_id;
     event.user_id = cmd.user_id;
     event.removed = removed;
+    event.enrolled_count = enrolled_count;
     if (!append(event, clock)) {
         // Khôi phục log rồi thử lại cùng ID, khóa lệnh sửa kho trong lúc chờ.
         unlogged_ = std::move(event);
@@ -418,16 +437,38 @@ void Worker::command(FaceCommand cmd, FaceOutboxClock clock) {
         save(cmd, clock);
         return;
     }
+    // Từ chối sớm trước khi mở camera nếu kho không đủ chỗ cho cả phiên (không đổi flash/RAM).
+    const bool multi = cmd.enroll_mode == FaceEnrollMode::kMulti5;
+    const std::size_t needed = multi ? kMultiAngleCount : 1;
+    const auto &templates = store_->templates();
+    const auto per_user = static_cast<std::size_t>(
+        std::count_if(templates.begin(), templates.end(),
+                      [&cmd](const FaceTemplate &item) { return item.user_id == cmd.user_id; }));
+    const auto capacity =
+        templates.size() + needed > kDefaultMaxTemplates          ? FaceError::kDatabaseFull
+        : per_user + needed > FaceConfig{}.max_templates_per_user ? FaceError::kUserLimit
+                                                                  : FaceError::kNone;
+    if (capacity != FaceError::kNone) {
+        finish(cmd, FaceCommandState::kFailed, capacity);
+        return;
+    }
     enrolled_ = std::move(cmd);
     ++session_;
     capture_until_ = clock.monotonic_ms + enrolled_->capture_timeout_s * 1000ULL;
     next_frame_ = clock.monotonic_ms;
     holding_ = false;
+    step_banner_until_ = 0;
+    multi_.reset();
+    pose_smoother_.reset();
+    if (multi)
+        multi_.start(clock.monotonic_ms);
     finish(*enrolled_, FaceCommandState::kCapturing, FaceError::kNone);
-    notice(Icon::kAligning, guide_text(EnrollGuidance::kNoFace), clock.monotonic_ms, true);
+    notice(Icon::kAligning, guide_text(EnrollGuidance::kNoFace), clock.monotonic_ms, true, 0, 0,
+           multi ? kMultiAngleCount : 0);
 }
 
-void Worker::save(const FaceCommand &cmd, FaceOutboxClock clock, const Embedding *embedding) {
+void Worker::save(const FaceCommand &cmd, FaceOutboxClock clock, const Embedding *embedding,
+                  std::size_t embedding_count) {
     // Kho, log và camera chỉ có một chủ sở hữu. OTA chờ hoàn tất nếu đã vào giao dịch.
     const auto guard = mutation_guard(cmd, clock, false);
     if (guard != FaceError::kNone) {
@@ -442,11 +483,11 @@ void Worker::save(const FaceCommand &cmd, FaceOutboxClock clock, const Embedding
     std::optional<uint32_t> id, removed;
     if (embedding) {
         notice(Icon::kAligning, "Đang lưu mẫu...", clock.monotonic_ms, true);
-        const auto result = store_->enroll(cmd.user_id, *embedding);
+        const auto result = store_->enroll_batch(cmd.user_id, embedding, embedding_count);
         saved = result.status;
-        enrollment = result.enrollment.status;
-        if (saved == StoreSaveStatus::kOk && result.enrollment.template_id)
-            id = result.enrollment.template_id;
+        enrollment = result.enrollment;
+        if (saved == StoreSaveStatus::kOk && result.first_template_id)
+            id = result.first_template_id;
     } else if (cmd.kind == FaceCommandKind::kWipe) {
         saved = store_->wipe(cmd.allow_recovery);
     } else {
@@ -473,7 +514,9 @@ void Worker::save(const FaceCommand &cmd, FaceOutboxClock clock, const Embedding
             labels_.retain(store_->templates());
         save_labels();
     }
-    outcome(cmd, clock_at(now_ms()), error, id, removed);
+    const auto enrolled =
+        embedding && error == FaceError::kNone && embedding_count > 1 ? embedding_count : 0;
+    outcome(cmd, clock_at(now_ms()), error, id, removed, static_cast<uint8_t>(enrolled));
     const auto state = store_->status();
     catalog_.invalidate_if_changed(state.store_epoch, state.generation);
     {
@@ -483,9 +526,12 @@ void Worker::save(const FaceCommand &cmd, FaceOutboxClock clock, const Embedding
     finish(cmd, FaceCommandState::kFinished, error);
     if (embedding) {
         enrolled_.reset();
+        multi_.reset();
+        pose_smoother_.reset();
+        const char *saved_text =
+            embedding_count > 1 ? "Đã lưu 5 mẫu khuôn mặt" : "Đã lưu mẫu khuôn mặt";
         notice(error == FaceError::kNone ? Icon::kSuccess : Icon::kError,
-               error == FaceError::kNone ? "Đã lưu mẫu khuôn mặt" : "Chưa xác nhận lưu mẫu",
-               now_ms(), true);
+               error == FaceError::kNone ? saved_text : "Chưa xác nhận lưu mẫu", now_ms(), true);
     }
 }
 
@@ -493,6 +539,9 @@ void Worker::end_enroll(FaceError error, FaceOutboxClock clock) {
     outcome(*enrolled_, clock, error);
     finish(*enrolled_, FaceCommandState::kFinished, error);
     enrolled_.reset();
+    // All-or-nothing: hết giờ/lỗi camera/OTA/hủy đều xóa sạch mẫu tạm của phiên 5 góc.
+    multi_.reset();
+    pose_smoother_.reset();
     notice(Icon::kError,
            error == FaceError::kCaptureTimeout ? "Hết giờ chụp khuôn mặt" : "Đã dừng ghi mẫu",
            clock.monotonic_ms, true);
@@ -505,10 +554,16 @@ bool Worker::capture_boxes(const cam::Frame &frame) {
     dl::image::img_t image(frame->buf, 320, 240, dl::image::DL_IMAGE_PIX_TYPE_RGB565BE);
     detected_ = &detector_->run(image);
     boxes_.clear();
+    landmarks_.clear();
     for (const auto &face : *detected_) {
         if (face.box.size() != 4)
             return false;
         boxes_.push_back({face.score, face.box[0], face.box[1], face.box[2], face.box[3]});
+        // Keypoint lỗi để toàn 0 nên estimate_pose trả không hợp lệ.
+        const auto &k = face.keypoint;
+        landmarks_.push_back(k.size() == 10 ? FaceLandmarks{k[0], k[1], k[2], k[3], k[4], k[5],
+                                                            k[6], k[7], k[8], k[9]}
+                                            : FaceLandmarks{});
     }
     return true;
 }
@@ -555,6 +610,10 @@ void Worker::handle_capture(uint64_t now) {
         return;
     }
     const auto assessment = guidance_.evaluate_enroll_frame(boxes_);
+    if (enrolled_->enroll_mode == FaceEnrollMode::kMulti5) {
+        capture_multi(frame, assessment, now);
+        return;
+    }
     const bool good = assessment.guidance == EnrollGuidance::kHoldStill;
     {
         std::lock_guard lock(shared.mutex);
@@ -608,10 +667,99 @@ void Worker::handle_capture(uint64_t now) {
     notice(Icon::kAligning, guide_text(assessment.guidance), now, true);
 }
 
+void Worker::capture_multi(cam::Frame &frame, const EnrollFrameAssessment &assessment,
+                           uint64_t now) {
+    if (now < step_banner_until_)
+        return;
+    constexpr auto total = static_cast<uint8_t>(kMultiAngleCount);
+    const bool frame_ok = assessment.guidance == EnrollGuidance::kHoldStill;
+    const auto raw_metrics = frame_ok && assessment.selected_index < landmarks_.size()
+                                 ? estimate_pose(landmarks_[assessment.selected_index])
+                                 : PoseMetrics{};
+    const auto metrics = pose_smoother_.update(raw_metrics);
+    const auto pose = evaluate_pose_guidance(multi_.target_pose(), metrics, multi_.holding(),
+                                             multi_.baseline_pitch());
+    const auto step = static_cast<uint8_t>(multi_.current_step());
+    const auto cue = frame_ok ? pose.cue : PoseCue::kNone;
+    if (metrics.valid && now >= next_pose_log_) {
+        next_pose_log_ = now + 500;
+        ESP_LOGI(tag, "pose step=%u/5 yaw=%.2f pitch=%.2f base_p=%.2f roll=%.1f g=%u hold=%u",
+                 static_cast<unsigned>(step) + 1, metrics.yaw, metrics.pitch,
+                 multi_.baseline_pitch(), metrics.roll_deg, static_cast<unsigned>(pose.guidance),
+                 static_cast<unsigned>(multi_.holding()));
+    }
+    if (!multi_.boot_confirmed()) {
+        // Chỉ giữ mốc chờ BOOT khi khung và góc thẳng đều đạt; cú bấm sớm không được tính.
+        const bool ready = frame_ok && pose.guidance == PoseGuidance::kInTarget;
+        bool confirmed = false;
+        {
+            std::lock_guard lock(shared.mutex);
+            confirmed = ready && shared.phase_since && shared.confirmed;
+            shared.phase_since = confirmed ? 0 : face_boot_phase(ready, shared.phase_since, now);
+            if (!ready || confirmed)
+                shared.confirmed = false;
+        }
+        if (!confirmed) {
+            notice(Icon::kAligning,
+                   frame_ok ? pose_guidance_text(FacePose::kFront, pose.guidance, true)
+                            : guide_text(assessment.guidance),
+                   now, true, 0, step, total, cue);
+            return;
+        }
+        multi_.confirm_boot(now);
+    }
+    multi_.observe_frame(assessment.guidance, pose.guidance, now);
+    if (!multi_.holding()) {
+        notice(Icon::kAligning,
+               frame_ok ? pose_guidance_text(multi_.target_pose(), pose.guidance, false)
+                        : guide_text(assessment.guidance),
+               now, true, 0, step, total, cue);
+        return;
+    }
+    char text[48]{};
+    std::snprintf(text, sizeof(text), "%u/5 Giữ yên...", static_cast<unsigned>(step) + 1);
+    // Chỉ báo 100% khi mẫu thứ hai đã qua kiểm tra.
+    notice(Icon::kHolding, text, now, true, std::min(99u, multi_.hold_progress(now)), step, total);
+    if (!multi_.needs_embedding(now))
+        return;
+    // Mốc khung hình, không phải lúc extract xong (~250 ms), để khoảng cách mẫu không bị trôi.
+    const auto sampled_at = now;
+    if (!extract(frame, assessment.selected_index))
+        raw_.fill(0.0f); // Embedding rỗng bị từ chối như mẫu chưa ổn định.
+    frame.release();
+    now = now_ms();
+    if (pausing())
+        return;
+    if (now >= capture_until_) {
+        end_enroll(FaceError::kCaptureTimeout, clock_at(now));
+        return;
+    }
+    switch (const auto event = multi_.observe_embedding(raw_, sampled_at)) {
+    case MultiStepEvent::kStepCaptured:
+        if (step == 0)
+            multi_.set_baseline_pitch(metrics.pitch);
+        pose_smoother_.reset();
+        step_banner_until_ = now + 600;
+        notice(Icon::kSuccess, pose_step_done_text(static_cast<FacePose>(step)), now, true, 100,
+               static_cast<uint8_t>(step + 1), total);
+        break;
+    case MultiStepEvent::kStepUnstable:
+    case MultiStepEvent::kIdentityMismatch:
+        pose_smoother_.reset();
+        step_banner_until_ = now + 1500;
+        notice(Icon::kError, multi_step_event_text(event), now, true, 0, step, total);
+        break;
+    case MultiStepEvent::kAllCompleted:
+        save(*enrolled_, clock_at(now), multi_.embeddings().data(), kMultiAngleCount);
+        break;
+    case MultiStepEvent::kNone:
+        break;
+    }
+}
+
 void Worker::watch(uint64_t now) {
     if (!camera_ok_ || !hmac_floor_ok_ || !store_ || !store_->status().match_allowed() ||
-        !store_->status().count || now < next_frame_ ||
-        (notice_.enroll && now < notice_.until && notice_.stamp == stamp()))
+        now < next_frame_ || (notice_.enroll && now < notice_.until && notice_.stamp == stamp()))
         return;
     next_frame_ = now + CONFIG_KIT_FACE_MATCH_INTERVAL_MS;
     auto frame = cam::capture();
@@ -625,13 +773,20 @@ void Worker::watch(uint64_t now) {
         std::count_if(boxes_.begin(), boxes_.end(),
                       [](const FaceBox &b) { return b.score >= 0.45f; }) >= 2)
         return;
-    // Trong cooldown sự kiện không cần embedding: bỏ MFN_S8_V1 nhưng vẫn báo đèn.
-    // Lần extract() đầu luôn chạy để phát mốc mfn_ready cho cổng UART.
     now = now_ms();
-    if (mfn_ready_ && now < next_watch_) {
-        led_activity_until_ = std::max(led_activity_until_, now + 150);
-        return;
+    led_activity_until_ = std::max(led_activity_until_, now + 150);
+    const bool has_templates = store_->status().count > 0;
+    const bool run_match = has_templates && (!mfn_ready_ || now >= next_watch_);
+    if (face_watch_can_show_detect(notice_.stamp, stamp(), notice_.enroll, notice_.icon, now,
+                                   notice_.until)) {
+        notice(Icon::kAligning,
+               run_match ? "Đã phát hiện khuôn mặt\nĐang nhận diện..." : "Đã phát hiện khuôn mặt",
+               now, false, 0, 0, 0, PoseCue::kNone, detect_notice_ms);
     }
+    // Trong cooldown sự kiện hoặc khi kho chưa có mẫu: bỏ MFN_S8_V1 nhưng vẫn báo LCD và đèn.
+    // Lần extract() đầu khi kho có mẫu luôn chạy để phát mốc mfn_ready cho cổng UART.
+    if (!run_match)
+        return;
     if (!extract(frame, selection.selected_index))
         return;
     frame.release();
@@ -819,6 +974,7 @@ void Worker::run() {
         if (model_ready_) {
             detector_->set_score_thr(0.45f, 0).set_score_thr(0.45f, 1);
             boxes_.reserve(10);
+            landmarks_.reserve(10);
         }
     }
     if (!model_ready_)
@@ -869,13 +1025,14 @@ void confirm_boot_press(uint64_t pressed_at) {
     if (!worker)
         return;
     std::lock_guard lock(worker->shared.mutex);
-    if (worker->shared.phase_since && pressed_at >= worker->shared.phase_since) {
+    if (face_boot_confirms(worker->shared.phase_since, pressed_at)) {
         worker->shared.confirmed = true;
         notify();
     }
 }
 
 bool pause_for_ota(uint32_t deadline_ms) {
+    door_output::force_lock();
     if (!worker)
         return true;
     const auto requested = worker->pause_epoch.fetch_add(1) + 1;

@@ -9,6 +9,7 @@ import { grantRuntime } from "../src/grant-runtime.ts";
 import { createServer } from "../src/server.ts";
 import { hash, secret } from "../src/protocol.ts";
 import { stamp } from "../src/mqtt-protocol.ts";
+import { simulateMqttFace } from "../src/simulate.ts";
 import { testDatabase, ownerUrl } from "./database.ts";
 import { testBroker } from "./mqtt-broker.ts";
 import { login, openOwner, ownDevice, seedAccount } from "./admin-fixture.ts";
@@ -127,6 +128,7 @@ async function createFaceFixture(t: TestContext) {
       count?: number;
       health?: string;
       camera_ok?: boolean;
+      proto_v?: number;
     },
     retain = false,
   ) => {
@@ -142,7 +144,7 @@ async function createFaceFixture(t: TestContext) {
     };
     if (face) {
       payload.face = {
-        proto_v: 1,
+        proto_v: face.proto_v ?? 1,
         health: face.health ?? "healthy",
         count: face.count ?? 0,
         capacity: 32,
@@ -178,6 +180,14 @@ async function createFaceFixture(t: TestContext) {
   return {
     database,
     server,
+    simConfig: {
+      host: "localhost",
+      port: broker.port,
+      username: "sim-face-kit",
+      password: "synthetic-test-only",
+      ca: broker.ca,
+      clientId: "sim-face-kit",
+    },
     sessionA,
     sessionB,
     registerKit,
@@ -194,7 +204,307 @@ async function createFaceFixture(t: TestContext) {
   };
 }
 
-test("B5.3-DB-01 nâng cấp v5→v6 giữ dữ liệu cũ, chịu DDL bị ngắt giữa chừng và runtime không có quyền DELETE", async () => {
+test("FMA-BE-01 enroll 5 góc: mặc định multi_5 với proto_v 2, lưu 5 pose_tag, chặn sớm và sync giữ pose_tag", async (t) => {
+  const f = await createFaceFixture(t);
+  await f.registerKit("kit-face", f.sessionA.user.id);
+  await f.registerKit("kit-legacy", f.sessionA.user.id);
+  await f.sendPresence("kit-face", "boot-m1", {
+    epoch: 7,
+    generation: 5,
+    count: 0,
+    proto_v: 2,
+  });
+  await f.sendPresence("kit-legacy", "boot-l1", { epoch: 3, generation: 1 });
+  await until(async () => {
+    const a = await f.api(f.sessionA, "GET", "/api/kits/kit-face/face");
+    const b = await f.api(f.sessionA, "GET", "/api/kits/kit-legacy/face");
+    return (
+      a.json().state?.last_known_epoch === 7 &&
+      b.json().state?.last_known_epoch === 3
+    );
+  });
+  const status = (
+    await f.api(f.sessionA, "GET", "/api/kits/kit-face/face")
+  ).json();
+  assert.equal(status.capability.supported, true);
+  assert.equal(status.capability.proto_v, 2);
+  const newUser = async (kit: string, name: string) => {
+    const r = await f.api(f.sessionA, "POST", `/api/kits/${kit}/users`, {
+      display_name: name,
+    });
+    assert.equal(r.statusCode, 201);
+    return r.json().user_id as string;
+  };
+  const user = await newUser("kit-face", "Người năm góc");
+  const enroll = (kit: string, body: Record<string, unknown>) =>
+    f.api(f.sessionA, "POST", `/api/kits/${kit}/face/enroll`, body);
+
+  for (const [body, error] of [
+    [{ enroll_mode: "multi_5", capture_timeout_s: 91 }, "INVALID_REQUEST"],
+    [{ enroll_mode: "single", capture_timeout_s: 61 }, "INVALID_REQUEST"],
+    [{ enroll_mode: "multi_3" }, "INVALID_REQUEST"],
+  ] as const) {
+    const r = await enroll("kit-face", {
+      user_id: user,
+      expected_epoch: 7,
+      expected_generation: 5,
+      ...body,
+    });
+    assert.equal(r.statusCode, 400, JSON.stringify(body));
+    assert.equal(r.json().error, error);
+  }
+
+  const created = await enroll("kit-face", {
+    user_id: user,
+    expected_epoch: 7,
+    expected_generation: 5,
+  });
+  assert.equal(created.statusCode, 202);
+  assert.equal(created.json().enroll_mode, "multi_5");
+  assert.equal(created.json().capture_timeout_s, 60);
+  const commandId = created.json().id as string;
+  await f.server.service.sweep();
+  await until(() =>
+    f.receivedCommands.some((c) => c.body.command_id === commandId),
+  );
+  const wire = f.receivedCommands.find(
+    (c) => c.body.command_id === commandId,
+  )!.body;
+  assert.deepEqual(Object.keys(wire.payload).sort(), [
+    "capture_timeout_s",
+    "display_name",
+    "enroll_mode",
+    "expected_epoch",
+    "expected_generation",
+    "user_id",
+  ]);
+  assert.equal(wire.payload.enroll_mode, "multi_5");
+
+  const poseTags = ["front", "left", "right", "up", "down"];
+  await f.publish("door/v1/devices/kit-face/events", {
+    v: 1,
+    device_id: "kit-face",
+    boot_id: "boot-m1",
+    timestamp: stamp(f.now()),
+    event_id: "boot-m1-1",
+    type: "face.command_result",
+    payload: {
+      command_id: commandId,
+      command_type: "face.enroll",
+      outcome: "completed",
+      error_code: null,
+      template_id: 1,
+      user_id: user,
+      removed: null,
+      store_health: "healthy",
+      store_epoch: 7,
+      generation: 6,
+      count: 5,
+      template_ids: [1, 2, 3, 4, 5],
+      pose_tags: poseTags,
+    },
+  });
+  await until(() =>
+    f.receivedAcks.some((a) => a.body.event_id === "boot-m1-1"),
+  );
+  const enrolled = (
+    await f.api(f.sessionA, "GET", "/api/kits/kit-face/face")
+  ).json();
+  assert.deepEqual(
+    enrolled.templates.map((x: { template_id: number; pose_tag: string }) => [
+      x.template_id,
+      x.pose_tag,
+    ]),
+    poseTags.map((tag, i) => [i + 1, tag]),
+  );
+  const done = enrolled.commands.find(
+    (c: { id: string }) => c.id === commandId,
+  );
+  assert.equal(done.status, "completed");
+  assert.equal(done.enroll_mode, "multi_5");
+  assert.equal(done.result_template_id, 1);
+  assert.equal(done.result_template_count, 5);
+
+  // face.sync sau enroll 5 góc giữ pose_tag cũ; mẫu mới chỉ thấy qua catalog để NULL.
+  const other = await newUser("kit-face", "Người một mẫu");
+  const sync = await f.api(
+    f.sessionA,
+    "POST",
+    "/api/kits/kit-face/face/sync",
+    {},
+  );
+  assert.equal(sync.statusCode, 202);
+  const syncId = sync.json().id as string;
+  await f.server.service.sweep();
+  await until(() =>
+    f.receivedCommands.some((c) => c.body.command_id === syncId),
+  );
+  await f.publish("door/v1/devices/kit-face/events", {
+    v: 1,
+    device_id: "kit-face",
+    boot_id: "boot-m1",
+    timestamp: stamp(f.now()),
+    event_id: "boot-m1-2",
+    type: "face.catalog",
+    payload: {
+      command_id: syncId,
+      store_health: "healthy",
+      store_epoch: 7,
+      generation: 7,
+      next_template_id: 7,
+      cursor: 0,
+      next_cursor: null,
+      items: [
+        ...[1, 2, 3, 4, 5].map((id) => ({ template_id: id, user_id: user })),
+        { template_id: 6, user_id: other },
+      ],
+    },
+  });
+  await until(() =>
+    f.receivedAcks.some((a) => a.body.event_id === "boot-m1-2"),
+  );
+  const synced = (
+    await f.api(f.sessionA, "GET", "/api/kits/kit-face/face")
+  ).json();
+  assert.deepEqual(
+    synced.templates.map((x: { pose_tag: string | null }) => x.pose_tag),
+    [...poseTags, null],
+  );
+
+  // Chặn sớm theo số mẫu hiện có của người dùng và sức chứa kit.
+  await f.sendPresence("kit-face", "boot-m1", {
+    epoch: 7,
+    generation: 7,
+    count: 6,
+    proto_v: 2,
+  });
+  const userLimit = await enroll("kit-face", {
+    user_id: other,
+    expected_epoch: 7,
+    expected_generation: 7,
+  });
+  assert.equal(userLimit.statusCode, 409);
+  assert.equal(userLimit.json().error, "USER_LIMIT");
+  await f.sendPresence("kit-face", "boot-m1", {
+    epoch: 7,
+    generation: 7,
+    count: 28,
+    proto_v: 2,
+  });
+  const third = await newUser("kit-face", "Người thứ ba");
+  await until(
+    async () =>
+      (await f.api(f.sessionA, "GET", "/api/kits/kit-face/face")).json()
+        .presence_face?.count === 28,
+  );
+  const full = await enroll("kit-face", {
+    user_id: third,
+    expected_epoch: 7,
+    expected_generation: 7,
+    enroll_mode: "multi_5",
+  });
+  assert.equal(full.statusCode, 409);
+  assert.equal(full.json().error, "DATABASE_FULL");
+
+  // Kit tự xóa kho (epoch 8): 5 dòng epoch 7 của `user` chưa được sync dọn
+  // nhưng không còn trên kit, nên không được tính vào USER_LIMIT.
+  await f.sendPresence("kit-face", "boot-m1", {
+    epoch: 8,
+    generation: 0,
+    count: 0,
+    proto_v: 2,
+  });
+  await until(
+    async () =>
+      (await f.api(f.sessionA, "GET", "/api/kits/kit-face/face")).json()
+        .presence_face?.epoch === 8,
+  );
+  const afterWipe = await enroll("kit-face", {
+    user_id: user,
+    expected_epoch: 8,
+    expected_generation: 0,
+  });
+  assert.equal(afterWipe.statusCode, 202, afterWipe.body);
+
+  // Kit proto_v 1: không hỗ trợ multi_5, mặc định single 5 khóa.
+  const legacyUser = await newUser("kit-legacy", "Người kit cũ");
+  const unsupported = await enroll("kit-legacy", {
+    user_id: legacyUser,
+    expected_epoch: 3,
+    expected_generation: 1,
+    enroll_mode: "multi_5",
+  });
+  assert.equal(unsupported.statusCode, 400);
+  assert.equal(unsupported.json().error, "UNSUPPORTED_ENROLL_MODE");
+  const single = await enroll("kit-legacy", {
+    user_id: legacyUser,
+    expected_epoch: 3,
+    expected_generation: 1,
+  });
+  assert.equal(single.statusCode, 202);
+  assert.equal(single.json().enroll_mode, "single");
+  assert.equal(single.json().capture_timeout_s, 30);
+  await f.server.service.sweep();
+  await until(() =>
+    f.receivedCommands.some((c) => c.body.command_id === single.json().id),
+  );
+  const legacyWire = f.receivedCommands.find(
+    (c) => c.body.command_id === single.json().id,
+  )!.body;
+  assert.equal(Object.keys(legacyWire.payload).length, 5);
+});
+
+test("FMA-BE-03 simulator proto_v 2 nhận multi_5 và trả 5 ID kèm pose_tag đầu cuối", async (t) => {
+  const f = await createFaceFixture(t);
+  await f.registerKit("kit-sim", f.sessionA.user.id);
+  const sim = simulateMqttFace(f.simConfig, "kit-sim", 2);
+  t.after(() => sim.client.end(true));
+  await until(
+    () => f.server.service.mqtt!.state("kit-sim").face?.proto_v === 2,
+  );
+  const created = await f.api(f.sessionA, "POST", "/api/kits/kit-sim/users", {
+    display_name: "Người mô phỏng",
+  });
+  const user = created.json().user_id as string;
+  const enrolled = await f.api(f.sessionA, "POST", "/api/kits/kit-sim/face/enroll", {
+    user_id: user,
+    expected_epoch: 1,
+    expected_generation: 0,
+  });
+  assert.equal(enrolled.statusCode, 202, enrolled.body);
+  await f.server.service.sweep();
+  await until(async () => {
+    const r = (await f.api(f.sessionA, "GET", "/api/kits/kit-sim/face")).json();
+    return r.templates.length === 5;
+  });
+  const status = (await f.api(f.sessionA, "GET", "/api/kits/kit-sim/face")).json();
+  assert.deepEqual(
+    status.templates.map((x: { pose_tag: string }) => x.pose_tag),
+    ["front", "left", "right", "up", "down"],
+  );
+  assert.equal(status.commands[0].result_template_count, 5);
+});
+
+test("FMA-BE-02 DB v7 chưa chạy migration 008 → API Face fail-closed 503 FACE_SCHEMA_REQUIRED", async (t) => {
+  const database = await testDatabase(
+    async (db) => {
+      await seedAccount(db, "v7_admin");
+    },
+    { schemaVersion: 7 },
+  );
+  const server = await createServer({ database });
+  t.after(() => server.app.close());
+  const session = await login(server.app, "v7_admin");
+  const r = await server.app.inject({
+    method: "GET",
+    url: "/api/kits/kit-v7/face",
+    headers: session.headers,
+  });
+  assert.equal(r.statusCode, 503);
+  assert.equal(r.json().error, "FACE_SCHEMA_REQUIRED");
+});
+
+test("B5.3-DB-01 nâng cấp v5→v7 giữ dữ liệu cũ, chịu DDL bị ngắt giữa chừng và runtime không có quyền DELETE", async () => {
   const database = await testDatabase(
     async (db) => {
       await seedAccount(db, "upgrade_admin");
@@ -245,7 +555,7 @@ test("B5.3-DB-01 nâng cấp v5→v6 giữ dữ liệu cũ, chịu DDL bị ng�
     const versions = (
       await owner.query("SELECT version FROM schema_migrations ORDER BY version")
     ).map((r: { version: number }) => r.version);
-    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8]);
     assert.deepEqual(
       await owner.query("SELECT * FROM device_events"),
       oldEvents,
@@ -256,7 +566,7 @@ test("B5.3-DB-01 nâng cấp v5→v6 giữ dữ liệu cũ, chịu DDL bị ng�
 
   const store = await Store.open(database);
   try {
-    assert.equal(store.schemaVersion, 6);
+    assert.equal(store.schemaVersion, 8);
     // Tài khoản runtime có thể INSERT + soft-delete bằng UPDATE trên face_templates.
     await store.query(
       `INSERT INTO face_templates(device_id,store_epoch,template_id,user_id,status)
@@ -308,6 +618,9 @@ test("B5.3-ACID-02 lỗi DB trước COMMIT không ACK; mất ACK retry idempote
       seq: 1,
     },
   };
+
+  // Presence đổi trong RAM trước khi transaction heartbeat kết thúc.
+  await f.server.service.run(async () => {});
 
   // 1. Tiêm lỗi DB tạm thời trước COMMIT → tuyệt đối KHÔNG gửi event-acks.
   const origTx = f.server.service.store.transaction.bind(f.server.service.store);

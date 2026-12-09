@@ -77,11 +77,25 @@ export async function grantRuntime(
     event_dedup: {
       insert: "device_id,event_id,event_type,payload_sha256,received_at",
     },
+    door_commands: {
+      insert:
+        "id,device_id,account_id,target_boot_id,duration_ms,status,issued_at,command_expires_at,result_expires_at",
+      update: "status,error_code,dispatched_at,triggered_at,finished_at",
+    },
     schema_migrations: {},
+  };
+  const v8Columns: Record<string, { insert?: string; update?: string }> = {
+    face_templates: { insert: "pose_tag", update: "pose_tag" },
+    face_commands: {
+      insert: "enroll_mode",
+      update: "result_template_count",
+    },
   };
   const versions = await client.query(
     "SELECT version FROM schema_migrations ORDER BY version",
   );
+  const hasVersion = (version: number) =>
+    versions.some((v: { version: number }) => v.version === version);
   for (const [table, permissions] of Object.entries(grants)) {
     if (
       (table === "mqtt_command_outbox" &&
@@ -112,15 +126,24 @@ export async function grantRuntime(
       !versions.some((v: { version: number }) => v.version === 6)
     )
       continue;
+    if (
+      table === "door_commands" &&
+      !versions.some((v: { version: number }) => v.version === 7)
+    )
+      continue;
     const tableName = `${target}.${client.escapeId(table)}`;
+    // Cột đa góc chỉ tồn tại từ schema 8; DB v6/v7 vẫn cấp được quyền cũ.
+    const v8 = v8Columns[table] && hasVersion(8) ? v8Columns[table] : {};
+    const insert = [permissions.insert, v8.insert].filter(Boolean).join(",");
+    const update = [permissions.update, v8.update].filter(Boolean).join(",");
     await client.query(`GRANT SELECT ON ${tableName} TO ${account}`);
-    if (permissions.insert)
+    if (insert)
       await client.query(
-        `GRANT INSERT (${permissions.insert}) ON ${tableName} TO ${account}`,
+        `GRANT INSERT (${insert}) ON ${tableName} TO ${account}`,
       );
-    if (permissions.update)
+    if (update)
       await client.query(
-        `GRANT UPDATE (${permissions.update}) ON ${tableName} TO ${account}`,
+        `GRANT UPDATE (${update}) ON ${tableName} TO ${account}`,
       );
   }
 }

@@ -1,5 +1,6 @@
 #include "ota_updater.hpp"
 #include "board.hpp"
+#include "door_output.hpp"
 #include "esp_app_desc.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
@@ -368,6 +369,7 @@ const char *start(kit::mqtt::OtaCommand command) {
     auto *job = new (std::nothrow) kit::mqtt::OtaCommand(std::move(command));
     if (!job)
         return "OTA_LOW_MEMORY";
+    door_output::force_lock();
     cancelled.store(false);
     working.store(true);
 #ifdef CONFIG_KIT_FACE_AI

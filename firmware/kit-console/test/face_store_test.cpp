@@ -461,6 +461,92 @@ void bounds_and_invariants() {
     assert(storage.write(kA, 0, blank.data(), blank.size()) == StorageIoStatus::kIoError);
 }
 
+void enroll_batch_atomic() {
+    const std::array<Embedding, 5> batch{axis(10), axis(11), axis(12), axis(13), axis(14)};
+    {
+        NorFlashMockStorage storage;
+        FaceStore store(storage, FaceStore::LegacyCrc{});
+        assert(store.load() == StoreHealth::kHealthy);
+        const auto before = store.status().generation;
+        const auto result = store.enroll_batch("u01", batch.data(), batch.size());
+        assert(result.status == StoreSaveStatus::kOk && result.enrollment == EnrollStatus::kOk);
+        assert(result.first_template_id == 1 && result.count == 5);
+        assert(store.status().generation == before + 1 && store.status().count == 5);
+        assert(store.status().next_template_id == 6);
+        FaceStore reloaded(storage, FaceStore::LegacyCrc{});
+        assert(reloaded.load() == StoreHealth::kHealthy && reloaded.status().count == 5);
+        for (std::size_t i = 0; i < batch.size(); ++i) {
+            assert(reloaded.templates()[i].template_id == i + 1);
+            assert(matched(reloaded, "u01", 10 + i));
+        }
+        assert(store.enroll_batch("u02", batch.data(), 0).status == StoreSaveStatus::kRejected);
+        assert(store.enroll_batch("bad id", batch.data(), 5).enrollment ==
+               EnrollStatus::kInvalidUserId);
+    }
+    const auto rejected = [&](FaceStore &store, NorFlashMockStorage &storage, std::string_view user,
+                              const Embedding *embeddings, EnrollStatus expected) {
+        const auto status = store.status();
+        const auto bytes = storage.image;
+        const auto result = store.enroll_batch(user, embeddings, 5);
+        assert(result.status == StoreSaveStatus::kRejected && result.enrollment == expected);
+        assert(result.count == 0 && result.first_template_id == 0);
+        assert(store.status().count == status.count &&
+               store.status().generation == status.generation);
+        assert(storage.image == bytes);
+    };
+    {
+        NorFlashMockStorage storage;
+        FaceStore store(storage, FaceStore::LegacyCrc{});
+        assert(store.load() == StoreHealth::kHealthy);
+        for (std::size_t i = 0; i < 28; ++i)
+            assert(store.enroll("user" + std::to_string(i), axis(i)).status ==
+                   StoreSaveStatus::kOk);
+        rejected(store, storage, "u_new", batch.data(), EnrollStatus::kDatabaseFull);
+        // Đúng 28 + 4 = 32 vẫn được phép.
+        assert(store.enroll_batch("u_new", batch.data(), 4).status == StoreSaveStatus::kOk);
+        assert(store.status().count == kDefaultMaxTemplates);
+    }
+    {
+        auto storage = one_sample();
+        FaceStore store(storage, FaceStore::LegacyCrc{});
+        assert(store.load() == StoreHealth::kHealthy);
+        rejected(store, storage, "u01", batch.data(), EnrollStatus::kUserLimit);
+        auto broken = batch;
+        broken[3] = Embedding{};
+        rejected(store, storage, "u02", broken.data(), EnrollStatus::kInvalidEmbedding);
+        broken[3][0] = std::numeric_limits<float>::quiet_NaN();
+        rejected(store, storage, "u02", broken.data(), EnrollStatus::kInvalidEmbedding);
+    }
+    {
+        auto storage = one_sample();
+        put(storage.at(kA, 24), UINT32_MAX - 3);
+        retag(storage.at(kA), kRecord);
+        FaceStore store(storage, FaceStore::LegacyCrc{});
+        assert(store.load() == StoreHealth::kHealthy);
+        rejected(store, storage, "u02", batch.data(), EnrollStatus::kIdExhausted);
+        assert(store.enroll_batch("u02", batch.data(), 3).status == StoreSaveStatus::kOk);
+        assert(store.status().next_template_id == UINT32_MAX);
+    }
+    // Mất điện giữa lúc ghi payload hoặc footer: kho cũ giữ nguyên, 0 mẫu mới lọt vào.
+    const auto initial = one_sample();
+    for (const auto fault :
+         {NorFlashMockStorage::Fault{Op::kWrite, kB, kHeader, 3 * kRecord},
+          NorFlashMockStorage::Fault{Op::kWrite, kB, kHeader + 6 * kRecord, 7}}) {
+        auto storage = initial;
+        FaceStore store(storage, FaceStore::LegacyCrc{});
+        assert(store.load() == StoreHealth::kHealthy);
+        storage.cut(fault);
+        const auto result = store.enroll_batch("u02", batch.data(), batch.size());
+        assert(result.status != StoreSaveStatus::kOk && result.count == 0);
+        storage.reboot();
+        assert(store.reload() == StoreHealth::kHealthy);
+        assert(store.status().count == 1 && store.status().generation == 1);
+        assert(matched(store, "u01"));
+        for (std::size_t i = 0; i < batch.size(); ++i)
+            assert(!matched(store, "u02", 10 + i));
+    }
+}
+
 void parser_fuzz() {
     constexpr unsigned iterations = 2048;
     const auto initial = one_sample();
@@ -816,6 +902,39 @@ void outbox_replay_and_limits() {
     assert(full.dropped() == 2 && full.due({})->kind == Evt::kCommandResult);
 }
 
+void outbox_batch_round_trip() {
+    const auto key = golden_key();
+    const FaceMacProvider mac(key);
+    NorFlashMockStorage storage;
+    FaceOutboxUsage usage;
+    Box outbox(storage, mac, usage);
+    const FaceOutboxClock synced{20, 100100};
+    assert(outbox.load(synced) == Out::kOk);
+    auto batch = sample_event(1, Evt::kCommandResult);
+    batch.template_id = 11;
+    batch.count = 5;
+    batch.enrolled_count = 5;
+    const auto single = sample_event(2, Evt::kCommandResult);
+    const auto batch_wire = mqtt::face_event("kit-01", batch);
+    assert(batch_wire.find(R"("template_ids":[11,12,13,14,15])") != batch_wire.npos);
+    assert(outbox.enqueue(batch, synced, false) == Out::kOk);
+    assert(outbox.enqueue(single, synced, false) == Out::kOk);
+    auto invalid = sample_event(3, Evt::kCommandResult);
+    invalid.enrolled_count = 5;
+    invalid.removed = 1;
+    assert(outbox.enqueue(invalid, synced, false) != Out::kOk);
+
+    Box reboot(storage, mac, usage);
+    assert(reboot.load(synced) == Out::kOk && reboot.pending(synced) == 2);
+    const auto first = reboot.due(synced);
+    assert(first && first->enrolled_count == 5 && first->template_id == 11u);
+    assert(mqtt::face_event("kit-01", *first) == batch_wire);
+    assert(reboot.ack(first->id.wire(), synced) == Out::kOk);
+    const auto second = reboot.due(synced);
+    assert(second && second->enrolled_count == 0 && !second->removed);
+    assert(mqtt::face_event("kit-01", *second).find("template_ids") == std::string::npos);
+}
+
 void outbox_power_loss() {
     const auto key = golden_key();
     const FaceMacProvider mac(key);
@@ -933,12 +1052,14 @@ int main(int argc, char **argv) {
     partial_wipe();
     conflicts_and_model();
     bounds_and_invariants();
+    enroll_batch_atomic();
     parser_fuzz();
     rfc4231();
     golden(argv[1]);
     migrate_b4();
     hmac_tamper_and_power_loss();
     outbox_replay_and_limits();
+    outbox_batch_round_trip();
     outbox_power_loss();
     outbox_retry_ttl_and_catalog();
     std::puts("FaceStore/KFEO B5.1 PASS (4 vector RFC, 7 vector nhị phân, 5 nhóm hành vi)");

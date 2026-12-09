@@ -604,3 +604,61 @@ Bước tiếp theo: triển khai D6 (`https://iot.vuquangthang.xyz` qua Mắt B
   - **Ca thành công 2 (`ota_1 → ota_0`, `0.1.1-ota2 → 0.1.0-ota2`):** Tải + ghi `~75,0 s` (`~48,3 KiB/s`), `free_internal = 137.867 B`, `min_internal = 89.007 B`, `oom_cnt = 0`; boot `ota_0` đạt `PENDING_VERIFY → VALID` ở `6,5 s`, `CAM_INIT_OK`, đưa bo quay về `ota_0 (VALID)` (sẵn sàng nạp USB nếu cần).
   - **Ca lỗi giả lập (dừng `cloudflared` trả `HTTP 530` → lỗi `OTA_HTTP_ERROR` trong `stage()`):** Sau `CAM_DEINIT_OK` và TLS `Certificate validated`, Kit báo `accepted → failed (OTA_HTTP_ERROR)`, ghi `W kit_ota: OTA lỗi OTA_HTTP_ERROR, khởi động lại để làm sạch heap`, giữ `working=true` (không gọi `CAM_INIT_OK` trước reboot), tự khởi động lại sau đúng **`3,01 s`** (`rst:0xc RTC_SW_CPU_RST`), boot lại đúng slot cũ `ota_0 (0.1.0-ota2, VALID)`, `CAM_INIT_OK`, chạy tiếp > 7 phút sau reboot với `mfn_ready`, `free_internal = 118.311 B`, `min_internal = 88.707 B`, `oom_cnt = 0`. Job trên Web Console giữ nguyên `failed/OTA_HTTP_ERROR`, không bị `confirm()` đổi nhầm.
 - **Phần còn mở & bước tiếp theo:** Đường OTA Face hai chiều `ota_0 ↔ ota_1` và đường lỗi tự phục hồi đã được nghiệm thu đạt trên bo thật (không còn bị chặn bởi `TD-B0-1`). Gốc phân mảnh RAM nội `TD-B0-1` (`largest_internal = largest_dma = 31.744 B`, giả thuyết vùng `SPIRAM_MALLOC_RESERVE_INTERNAL`) và `TD-B0-2` (`psram_drift_bytes`) vẫn mở theo đặc tả bộ nhớ. Mức `OTA_LOW_MEMORY` (log kèm `reasons=0x%02x`) chưa bị kích hoạt thực tế trên bo do cả 3 lượt đều đủ RAM vượt cổng; logic `memory_pressure_reasons()` đã được kiểm chứng qua host test ASan/UBSan.
+
+## 51. Mở khóa cửa từ xa — Phần mềm (08/12/2026)
+
+- **Đã triển khai:** MQTT `door.unlock` với TTL 10 giây, kết quả theo boot ID và presence `door`. Firmware khóa lại bằng timer một lần, có vòng lặp chính dự phòng sau 200 ms và ép khóa khi OTA bắt đầu. GPIO mặc định `-1`, giữ pinout LCD/loa/camera. MariaDB 007 thêm nhật ký riêng `door_commands`. API kiểm soát quyền, trạng thái và giới hạn tốc độ, chỉ publish sau COMMIT. Web Console có thẻ Cửa và simulator có luồng MQTT để thử phần mềm.
+- **Kiểm thử:** `bash tests/host/run.sh` PASS với ASan/UBSan, 41 ca fixture Door và các ca máy trạng thái/dedup. `bash scripts/kit-console.sh test-core` PASS 18 ca. `npm test --prefix tools/kit-console` PASS 85/85 qua MariaDB 10.6 tạm và broker TLS loopback, chạy với hai tiến trình kiểm thử Node sau khi một lượt chạy song song gặp lỗi phân đoạn MariaDB. `npm run build --prefix tools/kit-console`, `clang-format --dry-run --Werror`, ShellCheck theo CI và Ruff trên `scripts/firmware.py` đều PASS.
+- **Build và verify với ESP-IDF 5.4.3:** `kit_console` default 1.135.200 B, MQTT 1.270.112 B, Face 3.618.000 B và `face_recognition --profile b4` 2.640.016 B đều PASS. Biên dịch riêng driver với GPIO thử và cả hai cực tính đều PASS.
+- **Bộ nhớ Face so với mục 50:** `sram_iram_used_bytes = 82.950 B` (delta 0 B, trần 86.016 B), `diram_free_bytes = 214.817 B` (delta −2.488 B, ngưỡng 195.000 B) và `app_free_bytes = 510.768 B` (delta −8.480 B, ngưỡng 450.000 B). Cả ba cổng PASS.
+- **Bước kế tiếp:** Chưa kiểm chứng trên phần cứng. Khi có phiên nghiệm thu riêng, chọn GPIO/cực tính theo sơ đồ và chạy bậc A bằng LED, đo xung reset và độ dài xung, thử mất kết nối, lệnh trùng, lệnh hết hạn và sai boot. Chỉ lên bậc B/C sau khi bậc trước đạt. [Kế hoạch nghiệm thu `door.unlock`](ke-hoach-door-unlock.md#6-kiểm-thử)
+
+## 52. Mở khóa cửa từ xa — Nghiệm thu Bậc A trên bo thật và sửa `gpio_config` (09/12/2026)
+
+- **Chuẩn bị hệ thống & phát hiện lỗi thực tế:**
+  - Nâng MariaDB local (`door_mqtt_local`) lên schema `7` (`007_door.sql`, thêm bảng `door_commands`) và cấp quyền cột tối thiểu cho `kit_mqtt_local@localhost`.
+  - Phát hiện Node `v22.23.5` trên macOS lỗi `UNABLE_TO_GET_ISSUER_CERT_LOCALLY` với chuỗi chứng chỉ DigiCert của EMQX Cloud khi không chỉ định CA hệ thống; truyền `KIT_MQTT_CA_FILE=/etc/ssl/cert.pem` khôi phục kết nối TLS `:8883` (`rejectUnauthorized: true`) bình thường.
+  - Phát hiện lỗi khởi tạo GPIO thật trong `firmware/kit-console/main/door_output.cpp`: `gpio_set_direction()` trong ESP-IDF 5.4.3 không gọi `gpio_hal_func_sel(..., PIN_FUNC_GPIO)` và `rtc_gpio_deinit()`, nên chân `GPIO42` giữ chức năng JTAG `MTMS` sau reset và không xuất mức cao. Đã sửa sang `gpio_set_level(gpio, !active_level)` trước rồi gọi `gpio_config()` (kéo pull về phía mức khóa, bọc `if constexpr (pin < 0)` để không phát sinh cảnh báo `-Wshift-count-negative` khi tắt mặc định `-1`).
+  - Đối chiếu `bread-compact-wifi-s3cam/config.h` và `compact_wifi_board_s3cam.cc` của nhà bán: trên PCB kit, `GPIO1/2/42` nối micro INMP441 (`WS/SCK/DIN`); **`GPIO14`** (`LAMP_GPIO` ví dụ, không nối linh kiện cố định) là chân trống duy nhất lộ sẵn ở hàng ngoài bên trái và được chọn cho Bậc A.
+- **Nạp an toàn & kiểm tra phần mềm:**
+  - Đọc chỉ-đọc `otadata (0xD000)` trên `/dev/cu.usbmodem5C931537861` (ESP32-S3 QFN56 rev v0.2): `ota_0` active (`seq=0x5, VALID`), `ota_1` (`seq=0x4, VALID`).
+  - Build ảnh thử nghiệm Bậc A ngoài Git (`.local/kit-door-tier-a/build-face/kit_console.bin`, `3.618.832 B`, `CONFIG_KIT_DOOR_LOCK_GPIO=14`, `CONFIG_KIT_DOOR_LOCK_ACTIVE_HIGH=y`, giữ nguyên mặc định `-1` trong Git) và nạp app-only `ota_0 (0x20000)` qua `scripts/flash-kit-app-only.sh --confirm-app-only --require-mqtt`: `verify_flash` OK, SHA-256 vùng bảo vệ `0x00000–0x1FFFF` trước/sau nạp trùng khớp 100% (`49a59376...`).
+  - Log UART boot (`.local/kit-door-tier-a/uart-gpio14-boot-20261209.log`, `umask 077`): `GPIO[14]| InputEn: 0| OutputEn: 1| OpenDrain: 0| Pullup: 0| Pulldown: 1| Intr:0` ở `717 ms` (trước Wi-Fi/LCD/Camera), `door_state=locked door_triggers=0 door_late_lock=0`.
+  - Kiểm tra sau sửa `door_output.cpp`: `bash tests/host/run.sh`, `bash scripts/kit-console.sh test-core`, `clang-format --dry-run --Werror`, build/verify cả 4 cấu hình (`default` `1.135.200 B`, `mqtt` `1.270.112 B`, `face` `3.618.000 B`, `face_recognition --profile b4` `2.640.016 B`, không cảnh báo) và cổng bộ nhớ Face (`sram_iram_used_bytes = 82.950 B`, `diram_free_bytes = 214.817 B`, `app_free_bytes = 510.768 B`, delta `0 B`) đều **PASS**.
+- **Kết quả nghiệm thu Bậc A trên bo thật (`GPIO14`, LED + điện trở hạn dòng, `boot_id = 79a2c268189342da`):**
+  - **A1 (Glitch boot/reset):** Không thấy LED nháy khi cấp nguồn hoặc nhấn `RST` *(kiểm tra bằng mắt trên LED; chưa đo xung µs bằng logic analyzer/oscilloscope)*.
+  - **A2 (Mở & tự khóa):** Web Console (`MO-CUA`, `3 s`, `5 s`) và MQTT trực tiếp (`2 s`, `4 s`) bật LED đúng thời gian và tự tắt; presence chuyển `locked → unlocked → locked`; `door_commands` ghi `completed`.
+  - **A3 (`DOOR_BUSY` / `DOOR_COOLDOWN`):** Lệnh mới khi đang mở (`4 s`) bị từ chối `DOOR_BUSY`; lệnh trong khoảng nghỉ `2 s` sau khi khóa bị từ chối `DOOR_COOLDOWN`.
+  - **A4 (Chống phát lại & biên lệnh):** Từ chối đúng `wrong_boot_id`, `expired`, `invalid_command` (`duration_ms = 6000`); QoS 1 giao trùng 2 lần khi đang mở không kéo dài thời gian kích; đổi `duration_ms` cùng `command_id` trả `duplicate_conflict`; phát lại lệnh đã hoàn tất sau cooldown chỉ trả lại `completed` và không bật lại LED.
+  - **A5 (Mất mạng giữa lúc mở):** Ngắt Wi-Fi/AP khi LED đang mở → LED vẫn tự tắt đúng hạn, không kẹt mở.
+- **Chưa kiểm chứng & bước tiếp theo:** Chưa đo xung mức micro-giây bằng logic analyzer, chưa thử Bậc B (module relay cách ly quang 50 lần không brownout) và Bậc C (khóa điện từ nguồn 12 V riêng). Phần mềm đã sẵn sàng chuyển sang **Nhiệm vụ 2 (Đăng ký khuôn mặt đa góc có hướng dẫn)** hoặc chốt PR nhánh hiện tại.
+
+## 53. Nhiệm vụ 2 — Đăng ký khuôn mặt 5 góc có hướng dẫn: Phần mềm (09/12/2026)
+
+- **Đã triển khai** theo [đặc tả](../superpowers/specs/2026-12-09-face-multi-angle-design.md) và [kế hoạch](../superpowers/plans/2026-12-09-face-multi-angle.md):
+  - Core C++17 `face_pose`: ước lượng yaw/pitch/roll từ 5 keypoint, khử roll trước, có hysteresis, `kYawSign = 1.0f` để hiệu chuẩn. Kèm `MultiAngleEnrollTracker` 5 bước all-or-nothing, giữ yên 1,2 s, 2 mẫu/góc, kiểm cùng người với mẫu `front`.
+  - `FaceStore::enroll_batch()` ghi `KFDB v1` một lần, không đổi định dạng.
+  - MQTT Face v1.2 (`proto_v: 2`, `enroll_mode: "multi_5"`, `template_ids`/`pose_tags`), `KFEO v1` cờ `kBatchCount`.
+  - Firmware `face_worker`/`display`: 5 chấm tiến độ, mũi tên vector LVGL, chặn sớm `database_full`/`user_limit`, bộ đệm 5 embedding nằm trong `Worker` trên PSRAM.
+  - MariaDB `008_face_multi_angle.sql`: chỉ thêm cột và nới CHECK timeout lên 90 s bằng `MODIFY COLUMN` cùng kiểu.
+  - Backend fail-closed khi schema < 8, có API `enroll_mode` và simulator `KIT_SIM_FACE_PROTO`.
+  - Web có bộ chọn 5 góc/1 góc và cột "Góc mặt".
+- **Kiểm thử phần mềm (chưa chạm phần cứng):**
+  - `bash firmware/kit-console/test/run-host.sh` (ASan/UBSan, gồm `face_pose_test`, fixture v1 49/49 + v2 21 vector) và `bash scripts/kit-console.sh test-core`: **PASS**.
+  - `bash scripts/test-kit-mariadb.sh` (`npm test` với MariaDB 10.6 tạm): **91/91 PASS**.
+  - `npm run build --prefix tools/kit-console`: **PASS**. Không có URL font/CDN ngoài trong `web/`.
+  - `clang-format --dry-run --Werror`: **PASS**.
+  - ShellCheck không có trong `PATH` máy local; `bash -n tests/host/run.sh` đạt.
+- **Build và verify ESP-IDF 5.4.3:** `kit_console` default `1.135.200 B`, MQTT `1.270.144 B`, Face `3.630.384 B` (+12.384 B so với mục 51), `face_recognition --profile b4` `2.640.624 B`: **PASS**.
+- **Cổng bộ nhớ Face (`verify-kit-console.py --profile face`):** **PASS** cả ba chỉ số.
+  - `sram_iram_used_bytes = 82.950 B`: delta 0 B, không thêm `IRAM_ATTR`.
+  - `diram_free_bytes = 214.785 B`: delta −32 B.
+  - `app_free_bytes = 498.384 B`: delta −12.384 B.
+- **Triển khai:** chạy `KIT_MIGRATION_UPGRADE=1 npm run db:migrate` (008), rồi `npm run db:grant-local`, rồi mới khởi động Backend mới. Thiếu 008 thì API Face trả `503 FACE_SCHEMA_REQUIRED`, còn LCD/OTA/`door.unlock` vẫn chạy.
+- **Chưa kiểm chứng và bước tiếp theo:**
+  - Chưa hiệu chuẩn dấu `kYawSign` và ngưỡng góc trên OV3660 (320×240, `hmirror=0`, `vflip=0`).
+  - Chưa nạp app-only `ota_0`.
+  - Chưa nghiệm thu luồng 5 góc, hết giờ giữa chừng và người khác chen vào bước 2.
+  - Chưa đo A/B 1 góc/5 góc (`score`, `margin`, TAR, FAR, `ambiguous`).
+  - Chưa chạy `kit_memory` ≥ 5 phút trên bo thật (`min_internal ≥ 80 KiB`, `largest_internal ≥ 50 KiB`, `oom_cnt = 0`).
+  - Làm theo Bước 5 của kế hoạch khi được phép nạp.

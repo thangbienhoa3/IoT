@@ -1,0 +1,304 @@
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import type { DoorPresence } from "../src/mqtt-protocol.js";
+import { api, errorText, showTime } from "./api.js";
+
+type DoorStatus =
+  | "pending"
+  | "sent"
+  | "triggered"
+  | "completed"
+  | "failed"
+  | "unconfirmed"
+  | "timed_out";
+type DoorCommand = {
+  id: string;
+  duration_ms: number;
+  status: DoorStatus;
+  error_code: string | null;
+  issued_at: string;
+};
+type DoorHistory = { commands: DoorCommand[]; block_reason: string | null };
+
+const statusLabels: Record<DoorStatus, string> = {
+  pending: "Đang chờ gửi",
+  sent: "Đã gửi",
+  triggered: "Đã bật ngõ ra",
+  completed: "Đã khóa lại",
+  failed: "Thất bại",
+  unconfirmed: "Chưa xác nhận",
+  timed_out: "Hết thời gian chờ",
+};
+const reasons: Record<string, string> = {
+  MQTT_OFFLINE: "Kit cần heartbeat MQTT mới để nhận lệnh.",
+  MQTT_KIT_UNCLAIMED: "Cần ghép nối kit trước khi mở khóa.",
+  DOOR_DISABLED: "Kit chưa bật ngõ ra khóa cửa.",
+  DOOR_BUSY: "Ngõ ra đang mở khóa hoặc còn lệnh chưa kết thúc.",
+  DOOR_COOLDOWN: "Kit đang nghỉ 2 giây sau khi khóa lại.",
+  DOOR_RATE_LIMITED: "Đã đạt 6 lượt mở khóa trong một phút.",
+  OTA_BUSY: "Kit đang cập nhật firmware.",
+  OTA_PENDING_VERIFY: "Kit đang chờ xác minh firmware.",
+  clock_unsynced: "Đồng hồ của kit chưa đồng bộ.",
+  expired: "Lệnh đã hết hạn.",
+  wrong_boot_id: "Kit đã đổi phiên khởi động.",
+  invalid_command: "Lệnh không hợp lệ.",
+  duplicate_conflict: "Mã lệnh đã được sử dụng.",
+  unsupported_type: "Kit không hỗ trợ loại lệnh này.",
+  busy: "Bộ đệm lệnh của kit đang đầy.",
+};
+
+const isActive = (command: DoorCommand) =>
+  ["pending", "sent", "triggered"].includes(command.status);
+
+export function DoorPanel({
+  device,
+  fresh,
+  csrf,
+  endSession,
+}: {
+  device: {
+    id: string;
+    paired: number;
+    presence: string;
+    ota_state?: string;
+    door?: DoorPresence | null;
+  };
+  fresh: boolean;
+  csrf: string;
+  endSession: () => void;
+}) {
+  const path = `kits/${device.id}/door`;
+  const heading = useId(),
+    dialogTitle = useId(),
+    durationId = useId(),
+    confirmId = useId();
+  const reasonId = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const status = useRef<HTMLParagraphElement>(null);
+  const [history, setHistory] = useState<DoorHistory>();
+  const [historyError, setHistoryError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [awaitingId, setAwaitingId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const [duration, setDuration] = useState(3);
+  const [confirmation, setConfirmation] = useState("");
+
+  useEffect(() => {
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function poll() {
+      let interval = 1500;
+      try {
+        const next = await api<DoorHistory>(
+          path + "/commands",
+          endSession,
+          undefined,
+          abort.signal,
+        );
+        if (abort.signal.aborted) return;
+        setHistory(next);
+        setHistoryError("");
+        if (next.commands.some(isActive)) interval = 650;
+        setAwaitingId((id) =>
+          next.commands.some((command) => command.id === id) ? "" : id,
+        );
+      } catch (failure) {
+        if (!abort.signal.aborted) setHistoryError(errorText(failure));
+      } finally {
+        if (!abort.signal.aborted)
+          timer = setTimeout(() => void poll(), interval);
+      }
+    }
+    void poll();
+    return () => {
+      abort.abort();
+      clearTimeout(timer);
+    };
+  }, [path, endSession, refresh]);
+
+  const reason =
+    (busy ? "Đang gửi lệnh mở khóa." : "") ||
+    (!device.paired ? reasons.MQTT_KIT_UNCLAIMED : "") ||
+    (!fresh || device.presence !== "online" ? reasons.MQTT_OFFLINE : "") ||
+    (!device.door?.enabled ? reasons.DOOR_DISABLED : "") ||
+    (device.ota_state === "busy" ? reasons.OTA_BUSY : "") ||
+    (device.ota_state === "pending_verify" ? reasons.OTA_PENDING_VERIFY : "") ||
+    (device.door?.state === "unlocked" || awaitingId
+      ? reasons.DOOR_BUSY
+      : "") ||
+    historyError ||
+    (!history ? "Đang kiểm tra trạng thái lệnh." : "") ||
+    (history?.block_reason
+      ? (reasons[history.block_reason] ?? "Chưa thể mở khóa.")
+      : "");
+
+  async function unlock(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (reason || confirmation !== "MO-CUA") return;
+    setBusy(true);
+    setActionError("");
+    try {
+      const accepted = await api<{ id: string }>(path + "/unlock", endSession, {
+        csrf,
+        body: { duration_ms: duration * 1000, confirm: confirmation },
+      });
+      setAwaitingId(accepted.id);
+      dialog.current?.close();
+    } catch (failure) {
+      setActionError(errorText(failure));
+    } finally {
+      setBusy(false);
+      setRefresh((value) => value + 1);
+    }
+  }
+
+  const latest = history?.commands[0];
+  const current = awaitingId
+    ? statusLabels.pending
+    : latest
+      ? statusLabels[latest.status]
+      : "Chưa có lệnh mở khóa";
+
+  return (
+    <section className="door-panel" aria-labelledby={heading}>
+      <div className="section-head">
+        <h3 id={heading} className="section-title">
+          Cửa
+        </h3>
+        <button
+          ref={opener}
+          className="btn btn-secondary"
+          type="button"
+          disabled={!!reason}
+          aria-describedby={reasonId}
+          onClick={() => {
+            setConfirmation("");
+            setActionError("");
+            dialog.current?.showModal();
+          }}
+        >
+          Mở cửa
+        </button>
+      </div>
+      <p id={reasonId} className="sub-text" hidden={!reason}>
+        {reason}
+      </p>
+      <p role="status" ref={status} tabIndex={-1}>
+        {fresh &&
+          device.presence === "online" &&
+          device.door?.enabled &&
+          (device.door.state === "unlocked"
+            ? "Ngõ ra đang mở khóa. "
+            : "Ngõ ra ở mức khóa. ")}
+        {current}
+      </p>
+      {historyError && historyError !== reason && (
+        <p role="alert">{historyError}</p>
+      )}
+      {!!history?.commands.length && (
+        <div className="table-wrap">
+          <table aria-label="Lịch sử mở khóa từ xa">
+            <thead>
+              <tr>
+                <th scope="col">Thời điểm</th>
+                <th scope="col">Thời lượng</th>
+                <th scope="col">Kết quả</th>
+              </tr>
+            </thead>
+            <tbody>
+              {history.commands.map((command) => (
+                <tr key={command.id}>
+                  <td>{showTime(command.issued_at)}</td>
+                  <td>
+                    {(command.duration_ms / 1000).toLocaleString("vi-VN")} giây
+                  </td>
+                  <td>
+                    <span
+                      className={`badge badge-${command.status === "triggered" ? "info" : command.status}`}
+                    >
+                      {statusLabels[command.status]}
+                    </span>
+                    {command.error_code && (
+                      <div className="sub-text">
+                        {reasons[command.error_code] ?? command.error_code}
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <dialog
+        ref={dialog}
+        className="door-dialog"
+        aria-labelledby={dialogTitle}
+        onCancel={(event) => {
+          if (busy) event.preventDefault();
+        }}
+        onClose={() => {
+          if (opener.current && !opener.current.disabled)
+            opener.current.focus();
+          else status.current?.focus();
+        }}
+      >
+        <form onSubmit={(event) => void unlock(event)}>
+          <h3 id={dialogTitle} className="section-title">
+            Xác nhận mở khóa cửa
+          </h3>
+          <p className="sub-text">Kit {device.id}</p>
+          <div className="field">
+            <label htmlFor={durationId} className="field-label">
+              Thời lượng mở khóa ({duration} giây)
+            </label>
+            <input
+              id={durationId}
+              type="range"
+              min={1}
+              max={5}
+              step={1}
+              value={duration}
+              aria-valuetext={`${duration} giây`}
+              onChange={(event) => setDuration(event.target.valueAsNumber)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor={confirmId} className="field-label">
+              Nhập MO-CUA để xác nhận
+            </label>
+            <input
+              id={confirmId}
+              value={confirmation}
+              onChange={(event) => setConfirmation(event.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              required
+            />
+          </div>
+          {(actionError || reason) && (
+            <p role="alert">{actionError || reason}</p>
+          )}
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={busy}
+              onClick={() => dialog.current?.close()}
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={!!reason || confirmation !== "MO-CUA"}
+            >
+              Xác nhận mở khóa
+            </button>
+          </div>
+        </form>
+      </dialog>
+    </section>
+  );
+}

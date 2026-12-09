@@ -1,4 +1,5 @@
 #pragma once
+#include "door_lock.hpp"
 #include "face_store.hpp"
 #include "ota_image.hpp"
 #include <array>
@@ -73,6 +74,8 @@ struct FacePresence {
     uint16_t count = 0, capacity = kDefaultMaxTemplates, outbox_pending = 0;
     StoreHealth health = StoreHealth::kIoError;
     bool camera_ok = false;
+    // 1: chỉ enroll single; 2: thêm enroll multi_5 (MQTT Face v1.2).
+    uint8_t proto_v = 1;
 };
 
 std::string ota_presence(std::string_view device, std::string_view boot, bool synced, int64_t now,
@@ -80,6 +83,28 @@ std::string ota_presence(std::string_view device, std::string_view boot, bool sy
 std::string ota_presence(std::string_view device, std::string_view boot, bool synced, int64_t now,
                          const char *partition, const char *version, const char *state,
                          const FacePresence *face);
+
+struct DoorPresence {
+    bool enabled, unlocked;
+};
+struct DoorCommand {
+    char id[65] = {};
+    int64_t issued = 0, expires = 0;
+    unsigned duration_ms = 0;
+    char device[65] = {};
+};
+struct DoorParse {
+    bool handled = false;
+    DoorCommand command;
+    door::Error error = door::Error::kNone;
+};
+
+DoorParse door_command(std::string_view input, std::string_view device, std::string_view boot,
+                       bool synced, int64_t now);
+std::string_view door_error_name(door::Error error);
+std::string door_result(std::string_view device, std::string_view boot, std::string_view command,
+                        door::Status status, door::Error error, bool synced, int64_t now);
+std::string door_presence(std::string body, DoorPresence door);
 
 inline constexpr uint64_t json_max_integer = (uint64_t{1} << 53) - 1;
 
@@ -113,6 +138,9 @@ enum class FaceError : uint8_t {
     kCancelled
 };
 
+enum class FaceEnrollMode : uint8_t { kSingle = 0, kMulti5 = 1 };
+inline constexpr std::size_t kFaceMultiEnrollCount = 5;
+
 enum class FaceCommandState { kQueued, kCapturing, kFailed, kFinished };
 struct FaceCommand {
     FaceCommandKind kind = FaceCommandKind::kNone;
@@ -121,6 +149,7 @@ struct FaceCommand {
     uint64_t expected_epoch = 0, expected_generation = 0, cursor = 0;
     uint32_t template_id = 0;
     unsigned capture_timeout_s = 30;
+    FaceEnrollMode enroll_mode = FaceEnrollMode::kSingle;
     bool allow_recovery = false;
 
     bool same_content(const FaceCommand &other) const;
@@ -174,6 +203,8 @@ struct FaceEvent {
     std::optional<double> score{}, margin{};
     std::string user_id{}, command_id{};
     uint16_t count = 0;
+    // > 1 chỉ cho enroll multi_5 hoàn tất: template_id..template_id+4 theo thứ tự pose cố định.
+    uint8_t enrolled_count = 0;
     FaceCommandKind command_type = FaceCommandKind::kNone;
     FaceOutcome outcome = FaceOutcome::kFailed;
     FaceError error = FaceError::kNone;

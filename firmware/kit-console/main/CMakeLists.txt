@@ -1,11 +1,11 @@
 set(kit_sources "app.cpp" "display.cpp" "dns.cpp" "kit_font_vi.c")
 if(CONFIG_KIT_TRANSPORT_MQTT)
-    list(APPEND kit_sources "mqtt_transport.cpp" "ota_updater.cpp" "../core/mqtt_protocol.cpp")
+    list(APPEND kit_sources "mqtt_transport.cpp" "ota_updater.cpp" "door_output.cpp" "../core/mqtt_protocol.cpp")
 endif()
 set(kit_includes "." "../core")
 if(CONFIG_KIT_FACE_AI)
     set(face_b2 "../../face-ai/main")
-    set(face_core "../core/face_service.cpp" "../core/face_store.cpp" "../core/face_mac.cpp"
+    set(face_core "../core/face_service.cpp" "../core/face_pose.cpp" "../core/face_store.cpp" "../core/face_mac.cpp"
                   "../core/face_event_outbox.cpp" "../core/face_labels.cpp"
                   "face_storage_esp32.cpp" "face_sec_nvs.cpp")
     set_source_files_properties(${face_core} "../core/mqtt_protocol.cpp" PROPERTIES COMPILE_OPTIONS "-std=c++17;-fno-exceptions")

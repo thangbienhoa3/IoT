@@ -7,7 +7,9 @@ import {
 } from "react";
 import type {
   FaceCommandType,
+  FaceEnrollMode,
   FaceHealth,
+  FacePoseTag,
   FacePresence,
 } from "../src/mqtt-protocol.js";
 import { api, ApiError, errorText, showTime } from "./api.js";
@@ -96,7 +98,9 @@ type FaceCommand = {
     | "unconfirmed"
     | "timed_out";
   error_code: string | null;
+  enroll_mode?: FaceEnrollMode | null;
   result_template_id: number | null;
+  result_template_count?: number | null;
   result_removed: number | null;
   issued_at: string;
   finished_at: string | null;
@@ -113,9 +117,24 @@ type FaceTemplate = {
   store_epoch: number;
   template_id: number;
   user_id: string;
+  pose_tag: FacePoseTag | null;
   display_name: string | null;
   enrolled_at: string | null;
 };
+
+const poseLabels: Record<FacePoseTag, string> = {
+  front: "Thẳng",
+  left: "Trái",
+  right: "Phải",
+  up: "Ngẩng",
+  down: "Cúi",
+};
+// Giới hạn thời gian chờ theo chế độ, khớp firmware và backend.
+const enrollTimeouts: Record<FaceEnrollMode, { initial: string; max: number }> =
+  {
+    multi_5: { initial: "60", max: 90 },
+    single: { initial: "30", max: 60 },
+  };
 
 type FaceEvent = {
   event_id: string;
@@ -202,6 +221,11 @@ const errorLabels = new Map(
     REVOKED: "Kit đã bị thu hồi ghép nối.",
     BOOT_CHANGED: "Kit đã đổi phiên khởi động.",
     FACE_UNSUPPORTED: "Kit chưa hỗ trợ Face AI v1.1.",
+    UNSUPPORTED_ENROLL_MODE: "Firmware kit chưa hỗ trợ đăng ký 5 góc.",
+    FACE_SCHEMA_REQUIRED:
+      "Cơ sở dữ liệu chưa chạy migration 008 cho đăng ký nhiều góc.",
+    DATABASE_FULL: "Kho trên kit không đủ chỗ cho số mẫu cần đăng ký.",
+    USER_LIMIT: "Người dùng sẽ vượt quá 5 mẫu khuôn mặt.",
     MQTT_OFFLINE: "Kit chưa có tín hiệu trực tuyến.",
     MQTT_KIT_UNCLAIMED: "Kit chưa được ghép nối.",
   }),
@@ -339,6 +363,7 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
   const [name, setName] = useState("");
   const [enrollUser, setEnrollUser] = useState<KitUser>();
   const [timeout, setTimeoutValue] = useState("30");
+  const [enrollMode, setEnrollMode] = useState<FaceEnrollMode>("multi_5");
   const [wipe, setWipe] = useState<
     StoreStamp & { count: number; health: FaceHealth }
   >();
@@ -433,9 +458,29 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
   const canWipe = canMutate && !!face && face.health !== "key_missing";
   const nameBytes = byteLength(name);
   const validName = name.trim().length > 0 && nameBytes <= 64;
+  const multiSupported = (face?.proto_v ?? 1) >= 2;
+  // Tra lại bản mới nhất sau mỗi lần poll; enrollUser chỉ là bản chụp lúc mở drawer.
+  const enrollTarget =
+    data?.users.find((u) => u.user_id === enrollUser?.user_id) ?? enrollUser;
+  const multiBlock =
+    enrollMode !== "multi_5"
+      ? ""
+      : !multiSupported
+        ? "Cần cập nhật firmware hỗ trợ đăng ký 5 góc."
+        : enrollTarget && enrollTarget.template_count > 0
+          ? `Người dùng đang có ${enrollTarget.template_count}/5 mẫu — cần xóa mẫu cũ trước khi đăng ký đủ 5 góc.`
+          : face && face.capacity - face.count < 5
+            ? `Kho trên kit chỉ còn trống ${face.capacity - face.count}/5 chỗ cần cho 5 góc.`
+            : "";
+  const chooseMode = (mode: FaceEnrollMode) => {
+    setEnrollMode(mode);
+    setTimeoutValue(enrollTimeouts[mode].initial);
+  };
   const seconds = Number(timeout);
   const validTimeout =
-    Number.isInteger(seconds) && seconds >= 10 && seconds <= 60;
+    Number.isInteger(seconds) &&
+    seconds >= 10 &&
+    seconds <= enrollTimeouts[enrollMode].max;
 
   async function post<T>(
     suffix: string,
@@ -760,14 +805,43 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
                   className="face-drawer"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    if (canEnroll && validTimeout)
+                    if (canEnroll && validTimeout && !multiBlock)
                       mutate("enroll", {
                         user_id: enrollUser.user_id,
+                        enroll_mode: enrollMode,
                         capture_timeout_s: seconds,
                       });
                   }}
                 >
                   <h4>Đăng ký khuôn mặt cho {enrollUser.display_name}</h4>
+                  <div
+                    className="segmented face-mode"
+                    role="group"
+                    aria-label="Chế độ đăng ký khuôn mặt"
+                  >
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={enrollMode === "multi_5"}
+                      disabled={!multiSupported}
+                      onClick={() => chooseMode("multi_5")}
+                    >
+                      5 góc có hướng dẫn (mặc định)
+                    </button>
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={enrollMode === "single"}
+                      onClick={() => chooseMode("single")}
+                    >
+                      1 góc nhanh
+                    </button>
+                  </div>
+                  {multiBlock && (
+                    <p className="alert alert-warn" role="alert">
+                      {multiBlock}
+                    </p>
+                  )}
                   <div className="field face-timeout">
                     <label className="field-label" htmlFor={timeoutInputId}>
                       Thời gian chờ chụp (giây)
@@ -776,7 +850,7 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
                       id={timeoutInputId}
                       type="number"
                       min={10}
-                      max={60}
+                      max={enrollTimeouts[enrollMode].max}
                       step={1}
                       required
                       value={timeout}
@@ -787,7 +861,7 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
                     <button
                       type="submit"
                       className="btn btn-primary"
-                      disabled={!canEnroll || !validTimeout}
+                      disabled={!canEnroll || !validTimeout || !!multiBlock}
                     >
                       Gửi lệnh đăng ký
                     </button>
@@ -819,12 +893,19 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
                     <strong>
                       Đăng ký khuôn mặt: {statusLabels[enrollProgress.status]}
                     </strong>
-                    {enrollProgress.status === "capturing" && (
-                      <p>
-                        Hãy nhìn vào camera, căn khoảng cách theo LCD rồi nhấn
-                        ngắn nút BOOT và giữ yên 3 giây.
-                      </p>
-                    )}
+                    {enrollProgress.status === "capturing" &&
+                      (enrollProgress.enroll_mode === "multi_5" ? (
+                        <p>
+                          Nhìn thẳng vào camera tới khi LCD báo tốt, nhấn ngắn
+                          nút BOOT một lần rồi xoay đầu theo mũi tên trên LCD
+                          qua 5 góc: thẳng, trái, phải, ngẩng, cúi.
+                        </p>
+                      ) : (
+                        <p>
+                          Hãy nhìn vào camera, căn khoảng cách theo LCD rồi nhấn
+                          ngắn nút BOOT và giữ yên 3 giây.
+                        </p>
+                      ))}
                     {enrollProgress.error_code && (
                       <p>
                         {errorLabels.get(enrollProgress.error_code) ??
@@ -860,8 +941,10 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
                           className="btn btn-secondary btn-sm"
                           disabled={!canEnroll || user.status !== "active"}
                           onClick={() => {
+                            const mode = multiSupported ? "multi_5" : "single";
                             setEnrollUser(user);
-                            setTimeoutValue("30");
+                            setEnrollMode(mode);
+                            setTimeoutValue(enrollTimeouts[mode].initial);
                           }}
                         >
                           Đăng ký khuôn mặt
@@ -898,6 +981,7 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
                 headers={[
                   "Mẫu",
                   "Người dùng",
+                  "Góc mặt",
                   "Epoch",
                   "Đăng ký lúc",
                   "Thao tác",
@@ -912,6 +996,9 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
                       <span className="sub-text mono" title={template.user_id}>
                         {shortId(template.user_id)}
                       </span>
+                    </td>
+                    <td>
+                      {template.pose_tag ? poseLabels[template.pose_tag] : "—"}
                     </td>
                     <td className="mono tabular">{template.store_epoch}</td>
                     <td className="tabular">

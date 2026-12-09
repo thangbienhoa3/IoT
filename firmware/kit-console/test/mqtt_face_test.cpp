@@ -99,6 +99,7 @@ std::string presence_fixture(std::string_view wire, int64_t now) {
         face.outbox_pending = uint_value(caps.at("outbox_pending"));
         face.health = health_from(caps.at("health"));
         face.camera_ok = caps.at("camera_ok") == "true";
+        face.proto_v = static_cast<uint8_t>(uint_value(caps.at("proto_v")));
     }
     return ota_presence(
         decode(fields.at("device_id")), decode(fields.at("boot_id")), true, now,
@@ -176,6 +177,9 @@ std::string event_fixture(std::string_view wire, int64_t now) {
         event.health = health_from(payload.at("store_health"));
         event.command_type = kind_from(payload.at("command_type"));
         event.command_id = decode(payload.at("command_id"));
+        const auto ids = payload.find("template_ids");
+        if (ids != payload.end())
+            assert(Json(ids->second).array([&](auto) { ++event.enrolled_count; }));
     } else {
         event.score = metric("score");
         event.margin = metric("margin");
@@ -207,6 +211,10 @@ void command_fields(const FaceCommand &command, std::string_view wire) {
     num_matches("capture_timeout_s", command.capture_timeout_s);
     num_matches("template_id", command.template_id);
     num_matches("cursor", command.cursor);
+    const auto mode = payload.find("enroll_mode");
+    assert(command.enroll_mode == (mode != payload.end() && decode(mode->second) == "multi_5"
+                                       ? FaceEnrollMode::kMulti5
+                                       : FaceEnrollMode::kSingle));
     if (command.kind == FaceCommandKind::kWipe)
         assert(command.allow_recovery == (payload.at("allow_recovery") == "true"));
 }
@@ -289,11 +297,69 @@ void boundaries(std::string_view device, std::string_view boot, const std::strin
     assert(actual_items > 0 && actual_items < 8 &&
            uint_value(catalog_payload.at("next_cursor")) == actual_items);
 }
-} // namespace
 
-int main(int argc, char **argv) {
-    assert(argc == 2);
-    std::ifstream input(argv[1], std::ios::binary);
+void multi_angle(std::string_view device, std::string_view boot, const std::string &multi,
+                 int64_t now) {
+    const auto parse = [&](std::string_view wire) {
+        return face_command(wire, device, boot, true, now);
+    };
+    const auto first = parse(multi).command;
+    assert(first.enroll_mode == FaceEnrollMode::kMulti5 && first.capture_timeout_s == 60);
+    // Cùng command_id nhưng đổi giữa 6 khóa multi_5 và 5 khóa single là nội dung khác.
+    const auto single = parse(replace(multi, R"(,"enroll_mode":"multi_5")", "")).command;
+    assert(single.enroll_mode == FaceEnrollMode::kSingle && single.id == first.id);
+    assert(!first.same_content(single) && first.same_content(parse(multi).command));
+    FaceCommandDedupCache cache;
+    assert(cache.reserve(first, now).inserted);
+    assert(cache.reserve(single, now).error == FaceError::kDuplicateConflict);
+
+    FacePresence face;
+    face.proto_v = 2;
+    const auto presence = ota_presence(device, boot, true, now, "ota_0", "0.4.0", "valid", &face);
+    assert(presence.find(R"("face":{"proto_v":2,)") != presence.npos);
+    face.proto_v = 3;
+    assert(ota_presence(device, boot, true, now, "ota_0", "0.4.0", "valid", &face).find("face") ==
+           std::string::npos);
+
+    mqtt::FaceEvent event;
+    event.kind = FaceEventKind::kCommandResult;
+    event.id = {std::string(boot), 9};
+    event.timestamp = now;
+    event.epoch = 7;
+    event.generation = 6;
+    event.health = StoreHealth::kHealthy;
+    event.command_id = std::string(64, 'c');
+    event.command_type = FaceCommandKind::kEnroll;
+    event.outcome = FaceOutcome::kCompleted;
+    event.user_id = std::string(64, 'u');
+    event.template_id = 11;
+    event.count = 32;
+    event.enrolled_count = 5;
+    const auto wire = face_event(std::string(64, 'd'), event);
+    assert(!wire.empty() && wire.size() <= max_payload);
+    assert(wire.find(R"("template_id":11,)") != wire.npos);
+    assert(wire.find(R"("template_ids":[11,12,13,14,15])") != wire.npos);
+    assert(wire.find(R"("pose_tags":["front","left","right","up","down"])") != wire.npos);
+    // Chỉ lệnh enroll hoàn tất đúng 5 mẫu mới được mang danh sách ID.
+    for (auto change : {+[](mqtt::FaceEvent &e) { e.enrolled_count = 4; },
+                        +[](mqtt::FaceEvent &e) {
+                            e.outcome = FaceOutcome::kFailed;
+                            e.error = FaceError::kCaptureTimeout;
+                        },
+                        +[](mqtt::FaceEvent &e) { e.command_type = FaceCommandKind::kDeleteUser; },
+                        +[](mqtt::FaceEvent &e) { e.template_id = UINT32_MAX - 3; },
+                        +[](mqtt::FaceEvent &e) { e.removed = 1; }}) {
+        auto broken = event;
+        change(broken);
+        assert(face_event(device, broken).empty());
+    }
+    event.enrolled_count = 1;
+    assert(face_event(device, event).find("template_ids") == std::string::npos);
+}
+
+std::size_t run_fixture(const char *path, std::string &enroll, std::string &deletion,
+                        std::string &sync, std::string &multi) {
+    std::ifstream input(path, std::ios::binary);
     assert(input);
     const std::string contents((std::istreambuf_iterator<char>(input)), {});
     const auto fixture = object(contents);
@@ -301,7 +367,6 @@ int main(int argc, char **argv) {
     constexpr int64_t now = 1796367600;
     const auto device = decode(fixture.at("device_id")), boot = decode(fixture.at("boot_id"));
     std::size_t count = 0;
-    std::string enroll, deletion, sync;
     for (std::string_view group : {"presence", "commands", "results", "events", "event-acks"}) {
         assert(Json(fixture.at(std::string(group))).array([&](auto vec) {
             const auto fields = object(vec);
@@ -323,6 +388,8 @@ int main(int argc, char **argv) {
                         deletion = wire;
                     else if (name == "face.sync")
                         sync = wire;
+                    else if (name == "multi_5 timeout 60")
+                        multi = wire;
                 }
             } else if (group == "event-acks") {
                 const auto ack = event_ack(wire, device);
@@ -344,7 +411,21 @@ int main(int argc, char **argv) {
             ++count;
         }));
     }
-    assert(count == 49 && !enroll.empty());
+    return count;
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    assert(argc == 3);
+    constexpr int64_t now = 1796367600;
+    const std::string device = "kit-01", boot = "boot-abc";
+    std::string enroll, deletion, sync, multi;
+    // Bộ v1 đóng băng đúng 49 vector; v1.2 nằm ở tệp riêng.
+    const auto count = run_fixture(argv[1], enroll, deletion, sync, multi);
+    assert(count == 49 && !enroll.empty() && multi.empty());
+    const auto count_v2 = run_fixture(argv[2], enroll, deletion, sync, multi);
+    assert(count_v2 >= 20 && !multi.empty());
+    multi_angle(device, boot, multi, now);
     boundaries(device, boot, enroll, now);
     assert(face_command(replace(deletion, R"("template_id":4)", R"("template_id":0)"), device, boot,
                         true, now)
@@ -355,4 +436,5 @@ int main(int argc, char **argv) {
     assert(face_command(replace(sync, R"("cursor":0)", R"("cursor":-1)"), device, boot, true, now)
                .error == FaceError::kInvalidCommand);
     std::cout << "MQTT Face v1.1 PASS (" << count << " vector fixture và kiểm biên/dedup)\n";
+    std::cout << "MQTT Face v1.2 PASS (" << count_v2 << " vector fixture multi_5)\n";
 }

@@ -14,7 +14,7 @@ bash scripts/kit-console-local.sh start
 
 Script dùng bộ MariaDB tại `/opt/homebrew/opt/mariadb@10.6/bin`, có thể chỉ định `MARIADB_BIN` cho đường dẫn khác (cần `../scripts/mariadb-install-db`). Tạo cụm riêng tại `.local/kit-console/mariadb`, chỉ Unix socket, không TCP, thư mục 0700. Tài khoản root/app local không có password và dựa vào quyền thư mục của tài khoản OS; không dùng cách này cho hosting/production. Database `door_local`, app user `kit_console_local` được cấp quyền theo cột, không DELETE/TRUNCATE/DDL.
 
-Lần đầu tạo database mới, chạy migration MariaDB 1–5 và grants. Lần sau dùng dữ liệu cũ, kiểm tra phiên bản; không tự migration/reset. `database` chỉ chạy MariaDB, `status` kiểm tra server. `start` chạy backend 8080; chỉ mở một backend trên cổng này. Dự án chỉ duy trì MariaDB; công cụ nhập và dữ liệu local SQLite/PostgreSQL cũ đã được gỡ theo xác nhận của người dùng.
+Lần đầu tạo database mới, chạy migration MariaDB 1–7 và grants. Lần sau dùng dữ liệu cũ, kiểm tra phiên bản; không tự migration/reset. `database` chỉ chạy MariaDB, `status` kiểm tra server. `start` chạy backend 8080; chỉ mở một backend trên cổng này. Dự án chỉ duy trì MariaDB; công cụ nhập và dữ liệu local SQLite/PostgreSQL cũ đã được gỡ theo xác nhận của người dùng.
 
 Mở `http://localhost:8080` trên laptop. Kit dùng `http://<IPv4-LAN-laptop>:8080`. HTTP/WS LAN chưa mã hóa. Trang quản trị dùng tài khoản và cookie phiên.
 
@@ -78,7 +78,7 @@ npm run build --prefix tools/kit-console
 bash scripts/test-kit-mariadb.sh
 ```
 
-Bộ test tạo MariaDB tạm riêng chỉ Unix socket, mỗi fixture một database mới, dữ liệu giả; dừng server khi xong, giữ log/data để điều tra. Không chạy test trong database hosting/local đang dùng. Firmware không đổi; `bash scripts/kit-console.sh test-core` vẫn là test C++ độc lập.
+Bộ test tạo MariaDB tạm riêng chỉ Unix socket, mỗi fixture một database mới, dữ liệu giả; dừng server khi xong, giữ log/data để điều tra. Không chạy test trong database hosting/local đang dùng. `bash scripts/kit-console.sh test-core` chạy bộ test C++ độc lập.
 
 Simulator: `npm run simulate --prefix tools/kit-console`, mã ghép nối/token tạm trong RAM; ACK giả không chứng minh LCD. [Báo cáo MariaDB](../../docs/tests/kit-console-mariadb.md), [schema](../../docs/reference/database.md), [giao thức](../../docs/reference/kit-console-protocol.md).
 
@@ -148,7 +148,7 @@ Sự kiện chứa payload object, không credential broker/token. Trước khi 
 
 ## D5 — Đăng nhập và quản lý kit theo tài khoản
 
-1. Với database cũ, dừng backend, sao lưu và xác nhận đúng database đích. Chạy `KIT_MIGRATION_UPGRADE=1 npm --prefix tools/kit-console run db:migrate` bằng tài khoản migrator để nâng v1/v2/v3 lên v4. Với database trống dùng `db:migrate` mặc định. Cấp lại quyền runtime bằng `db:grant-local` hoặc cơ chế tương ứng của hosting. Runtime đọc tài khoản/ownership và chỉ thêm hoặc thu hồi phiên.
+1. Với database cũ, dừng backend, sao lưu và xác nhận đúng database đích. Chạy `KIT_MIGRATION_UPGRADE=1 npm --prefix tools/kit-console run db:migrate` bằng tài khoản migrator để áp dụng các migration còn thiếu đến schema 7. Với database trống dùng `db:migrate` mặc định. Cấp lại quyền runtime bằng `db:grant-local` hoặc cơ chế tương ứng của hosting. Runtime đọc tài khoản/ownership và chỉ thêm hoặc thu hồi phiên.
 2. Khi backend dừng, dùng cấu hình MariaDB của quản trị viên. `KIT_ADMIN_DATABASE_URL` có thể trỏ riêng tới kết nối này. Tạo tài khoản bằng `npm --prefix tools/kit-console run admin -- create <username>`, đọc mật khẩu qua stdin (kết thúc bằng EOF trên pipe) hoặc `KIT_ADMIN_PASSWORD` được cấp từ ngoài shell history. Chọn mật khẩu riêng đủ mạnh. Username phân biệt hoa thường và dùng 1–64 chữ ASCII, chữ số, dấu gạch ngang hoặc gạch dưới.
 3. Dùng `npm --prefix tools/kit-console run admin -- grant <username> <device_id>` hoặc thay `grant` bằng `revoke`. Kit phải có hàng trong registry trước khi gán. Với kit mới, dùng chế độ WebSocket trong LAN để đăng ký, dừng backend để gán quyền, rồi khởi động lại ở chế độ WebSocket và ghép nối bằng mã trên LCD. Sau khi ghép nối, có thể chuyển sang MQTT bằng cùng ID. Khi đã bật MQTT, `POST /api/v1/register` trả `403 MQTT_REGISTRATION_DISABLED` và chỉ kit đã được cấp trong registry mới có thể hoạt động. CLI giữ named lock chung với backend/migration khi sửa tài khoản/quyền. Thu hồi chỉ xóa liên kết ownership, giữ dữ liệu kit và lịch sử.
 4. Khởi động backend. `KIT_WEB_ORIGIN` đặt origin trình duyệt chính xác, gồm scheme, hostname và cổng nếu không mặc định, không có dấu slash cuối. Mặc định dùng `http://localhost:<KIT_PORT>`. Khi chạy qua HTTPS, đặt origin HTTPS công khai. Cookie có Secure nếu origin HTTPS, `NODE_ENV=production` hoặc `KIT_COOKIE_SECURE=1`. `KIT_SESSION_TTL_SECONDS` mặc định 43.200, từ 1 giây đến 30 ngày.
@@ -174,3 +174,11 @@ Bật MQTT và đặt `KIT_OTA_ORIGIN` là origin HTTPS mà kit truy cập đư�
 Trên trang kit, chọn ảnh app `.bin`, nhập đúng phiên bản trong ảnh, lưu và chọn bản vừa lưu. Kiểm tra SHA-256 rồi xác nhận kích hoạt. UI lấy tiến độ khoảng 1,5 giây một lần. Khi kit đã bắt đầu tải, backend chặn thao tác reset đăng ký cho tới khi lượt OTA kết thúc.
 
 Điều kiện trước thử trên bo: đã có firmware chứa updater, bootloader **đang cài** hỗ trợ rollback, ô app hiện tại được chọn và có trạng thái `VALID`. Firmware từ build mặc định báo `disabled` hoặc `valid` và từ chối kích hoạt. Chỉ bật `CONFIG_KIT_OTA_ALLOW_ACTIVATION=y` trong build dành riêng cho bo đã kiểm tra điều kiện. Bật cờ lúc build không đổi bootloader trên bo. Xem [hướng dẫn firmware](../../firmware/kit-console/README.md#ota-qua-wi-fi).
+
+## Mở khóa cửa từ xa
+
+Cập nhật backend và quyền runtime trên schema 7 trước firmware có presence `door`. Với schema cũ, dừng backend, sao lưu, dùng `KIT_MIGRATION_UPGRADE=1 npm run db:migrate --prefix tools/kit-console` bằng tài khoản migrator rồi cấp lại quyền runtime.
+
+Trong thẻ **Cửa**, chọn thời lượng 1–5 giây và nhập `MO-CUA`. API `POST /api/kits/:id/door/unlock` yêu cầu phiên quản trị, CSRF và ownership. Body có `confirm: "MO-CUA"` và `duration_ms` nguyên 500–5.000 (mặc định 3.000). API trả `202` khi đã ghi và gửi lệnh, `409 DOOR_BUSY` khi còn lệnh hoạt động và `429 DOOR_RATE_LIMITED` khi đã tạo 6 lệnh trong phút qua. `GET /api/kits/:id/door/commands?limit=20` trả lịch sử và lý do kit chưa thể nhận lệnh. Trạng thái `completed` xác nhận ngõ ra đã trở về mức khóa. [Giao thức MQTT](../../docs/reference/kit-console-mqtt-protocol.md#mở-khóa-từ-xa--doorunlock)
+
+Để mô phỏng qua MQTT, đặt `KIT_MQTT_ENABLED=1`, `KIT_SIM_DEVICE_ID` trùng ID kit thử đã ghép nối và cấu hình TLS/ACL riêng cho kit thử ở các biến `KIT_MQTT_*` ngoài Git. Chạy `npm run simulate --prefix tools/kit-console`. Simulator phát presence, `triggered` rồi `completed`; đặt `KIT_SIM_DOOR_ERROR` thành một mã lỗi MQTT cửa (chẳng hạn `DOOR_COOLDOWN`) để thử kết quả `failed`. Dùng broker thử và kit mô phỏng riêng để tránh trùng Client ID với bo thật.

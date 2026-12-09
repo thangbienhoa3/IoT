@@ -7,6 +7,7 @@ import {
   messageDevice,
   mqttObjectVariants,
   mqttText,
+  parseDoorResult,
   parseFaceResult,
   parseMqttEvent,
   parsePresenceMessage,
@@ -16,9 +17,11 @@ import {
   eventAck,
   type FaceCommandType,
   type FacePresence,
+  type DoorPresence,
 } from "./mqtt-protocol.ts";
 import type { MqttConfig } from "./mqtt-config.ts";
 import { type Ota, type OtaPresence, otaResult } from "./ota.ts";
+import type { DoorService } from "./door.ts";
 import type { FaceService } from "./face.ts";
 interface Presence {
   boot: string;
@@ -26,10 +29,12 @@ interface Presence {
   directAt?: number;
   ota?: OtaPresence;
   face?: FacePresence;
+  door?: DoorPresence;
 }
 export class MqttBackend {
   ota?: Ota;
   face?: FaceService;
+  door?: DoorService;
   private client?: MqttClient;
   private ready = false;
   private stopped = false;
@@ -127,7 +132,9 @@ export class MqttBackend {
                 // conflict: không gửi event-acks.
                 return;
               }
-              nextSyncCursor = res.restartSync ? 0 : res.nextSyncCursor ?? null;
+              nextSyncCursor = res.restartSync
+                ? 0
+                : (res.nextSyncCursor ?? null);
             } else {
               if (event.type !== "device.test") {
                 this.event("MQTT_EVENT_REJECTED");
@@ -192,6 +199,7 @@ export class MqttBackend {
             packet.retain,
             parsed.ota,
             parsed.face,
+            parsed.door,
           );
           if (parsed.status === "online" && !packet.retain) {
             if (this.inbound >= 256) {
@@ -236,6 +244,18 @@ export class MqttBackend {
           [...baseResultKeys, "type"],
         ]);
         if (Object.hasOwn(value, "type")) {
+          if (value.type === "door.unlock") {
+            const result = parseDoorResult(bytes, device);
+            if (!this.door || this.inbound >= 256) return;
+            ++this.inbound;
+            void this.enqueue(async () => {
+              if (epoch === this.epoch && (await this.active(device)))
+                await this.door?.handleResult(device, result);
+            })
+              .catch(() => this.event("MQTT_STORAGE_ERROR"))
+              .finally(() => --this.inbound);
+            return;
+          }
           if (value.type === "ota.update") {
             const result = otaResult(bytes, device);
             if (!this.ota || this.inbound >= 256) return;
@@ -346,6 +366,7 @@ export class MqttBackend {
     retained: boolean,
     ota?: OtaPresence,
     face?: FacePresence,
+    door?: DoorPresence,
   ) {
     const prior = this.presences.get(device);
     if (!prior && this.presences.size >= 1000) return;
@@ -361,8 +382,10 @@ export class MqttBackend {
         directAt: this.monotonic(),
         ota,
         face,
+        door,
       });
-    } else if (!prior) this.presences.set(device, { boot, status, ota, face });
+    } else if (!prior)
+      this.presences.set(device, { boot, status, ota, face, door });
   }
   state(device: string) {
     const p = this.presences.get(device);
@@ -378,6 +401,7 @@ export class MqttBackend {
       boot_id: p?.boot,
       ota: p?.ota,
       face: p?.face,
+      door: p?.door,
       presence: online
         ? "online"
         : p?.status === "offline"
@@ -468,6 +492,7 @@ export class MqttBackend {
     await this.expire();
     await this.ota?.expire();
     await this.face?.expire();
+    await this.door?.expire();
     if (
       [...this.pendingAcks.values()].some(
         (deadline) => this.now() >= deadline,
@@ -576,6 +601,44 @@ export class MqttBackend {
       );
     }
   }
+  publishDoor(
+    device: string,
+    id: string,
+    boot: string,
+    expires: number,
+    payload: string,
+  ) {
+    const client = this.client;
+    const live = this.state(device);
+    const now = this.now();
+    if (
+      !client ||
+      !live.online ||
+      live.boot_id !== boot ||
+      now >= expires ||
+      !live.door?.enabled ||
+      live.door.state !== "locked" ||
+      live.ota?.ota_state === "busy" ||
+      live.ota?.ota_state === "pending_verify"
+    )
+      return false;
+    const epoch = this.epoch;
+    this.pendingAcks.set(id, now + 10000);
+    client.publish(
+      `door/v1/devices/${device}/commands`,
+      payload,
+      { qos: 1, retain: false },
+      (error) => {
+        this.pendingAcks.delete(id);
+        if (error || epoch !== this.epoch || this.stopped) return;
+        void this.enqueue(async () => this.door?.markSent(id)).catch(() =>
+          this.event("MQTT_STORAGE_ERROR"),
+        );
+      },
+    );
+    return true;
+  }
+
   private async dispatchFace() {
     const face = this.face;
     if (!face) return;
@@ -590,7 +653,7 @@ export class MqttBackend {
         return (
           live.online &&
           live.boot_id === row.target_boot_id &&
-          live.face?.proto_v === 1 &&
+          !!live.face &&
           this.now() <
             Date.parse(String(row.command_expires_at).replace(" ", "T") + "Z")
         );

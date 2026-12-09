@@ -1,0 +1,132 @@
+#include "mqtt_delivery.hpp"
+#include "mqtt_json.hpp"
+
+#include <cassert>
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <map>
+
+namespace {
+using namespace kit::door;
+using namespace kit::mqtt;
+using detail::decode;
+using detail::Json;
+using Fields = std::map<std::string, std::string_view>;
+
+Fields fields(std::string_view wire) {
+    Fields out;
+    assert(Json(wire).object(
+        [&](std::string_view key, auto value) { assert(out.emplace(key, value).second); }));
+    return out;
+}
+
+void fixture(const char *path) {
+    std::ifstream file(path);
+    const std::string json{std::istreambuf_iterator<char>(file), {}};
+    const auto root = fields(json);
+    constexpr int64_t now = 1796713200; // 2026-12-08T07:00:00Z
+    auto device = decode(root.at("device_id")), boot = decode(root.at("boot_id"));
+    unsigned cases = 0;
+    assert(Json(root.at("commands")).array([&](auto raw) {
+        const auto f = fields(raw);
+        const bool synced = f.find("synced") == f.end() || f.at("synced") == "true";
+        const auto parsed = door_command(decode(f.at("wire")), device, boot, synced, now);
+        const auto actual = !parsed.command.id[0]          ? "drop"
+                            : parsed.error == Error::kNone ? "accept"
+                                                           : door_error_name(parsed.error);
+        if (actual != decode(f.at("expect")))
+            std::cerr << decode(f.at("name")) << ": " << actual << '\n';
+        assert(actual == decode(f.at("expect")));
+        ++cases;
+    }));
+    assert(Json(root.at("results")).array([&](auto raw) {
+        const auto f = fields(raw);
+        // Giữ dữ liệu JSON trên dây trong suốt bước so sánh.
+        const auto body = decode(f.at("wire"));
+        const auto expected = fields(body);
+        const auto status = decode(expected.at("status"));
+        const auto code = decode(expected.at("error_code"));
+        auto result = Error::kNone;
+        for (unsigned i = 1; i <= static_cast<unsigned>(Error::kOtaPendingVerify); ++i)
+            if (door_error_name(static_cast<Error>(i)) == code)
+                result = static_cast<Error>(i);
+        const auto encoded = door_result(device, boot, decode(expected.at("command_id")),
+                                         status == "triggered"   ? Status::kTriggered
+                                         : status == "completed" ? Status::kCompleted
+                                                                 : Status::kFailed,
+                                         result, expected.at("timestamp") != "null", now);
+        if (decode(f.at("expect")) == "drop")
+            assert(encoded.empty());
+        else
+            assert(fields(encoded) == expected);
+        ++cases;
+    }));
+    std::cout << "MQTT Door fixture: " << cases << " ca\n";
+}
+
+void lock_actions() {
+    Lock lock;
+    assert(lock.check(0, false, false, false) == Error::kDisabled);
+    assert(lock.check(0, true, true, false) == Error::kOtaBusy);
+    assert(lock.check(0, true, false, true) == Error::kOtaPendingVerify);
+    assert(lock.check(0, true, false, false) == Error::kNone);
+    assert(lock.unlock(0, 9000) == Action::kUnlock);
+    assert(lock.check(10, true, false, false) == Error::kDoorBusy);
+    assert(lock.timer(4999) == Action::kNone);
+    assert(lock.timer(5000) == Action::kLock); // Kẹp độc lập ở 5.000 ms.
+    assert(lock.check(6999, true, false, false) == Error::kCooldown);
+    assert(lock.check(7000, true, false, false) == Error::kNone);
+    lock.unlock(7000, 500);
+    assert(lock.tick(7699) == Action::kNone);
+    assert(lock.tick(7700) == Action::kLock && lock.late_locks == 1);
+    assert(lock.timer(7701) == Action::kNone && lock.late_locks == 1);
+    lock.unlock(9700, 500);
+    assert(lock.force_lock(9701) == Action::kLock);
+    assert(lock.force_lock(9702) == Action::kNone && lock.triggers == 3);
+}
+
+void redelivery() {
+    DoorCommandDedupCache cache;
+    DoorCommand command{"door-1", 100, 110, 500};
+    Lock lock;
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto r = cache.reserve(command, 100);
+        assert(r.entry);
+        if (r.inserted) {
+            cache.remember_trigger(*r.entry);
+            assert(lock.unlock(0, command.duration_ms) == Action::kUnlock);
+        } else
+            assert(r.entry->status == Status::kTriggered);
+    }
+    assert(lock.triggers == 1);
+    const auto active = cache.reserve(command, 100).entry;
+    auto changed = command;
+    changed.duration_ms = 501;
+    assert(cache.reserve(changed, 100).error == Error::kDuplicateConflict);
+    for (unsigned i = 2; i <= 8; ++i) {
+        DoorCommand other{"", 100, 110, 500};
+        std::snprintf(other.id, sizeof(other.id), "door-%u", i);
+        assert(cache.reserve(other, 100).inserted);
+    }
+    DoorCommand next{"door-9", 110, 120, 500};
+    assert(cache.reserve(next, 111).error == Error::kBusy);
+    assert(cache.reserve(command, 111).entry == active);
+    active->status = Status::kCompleted;
+    assert(cache.reserve(command, 111).entry->status == Status::kCompleted);
+    assert(cache.reserve(next, 112).inserted);
+    assert(cache.reserve(command, 112).error == Error::kExpired);
+    changed.issued = 112;
+    changed.expires = 122;
+    assert(cache.reserve(changed, 112).error == Error::kDuplicateConflict);
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    fixture(argv[1]);
+    lock_actions();
+    redelivery();
+    std::cout << "Door lock: khóa theo timer, watchdog, OTA, cooldown và dedup PASS\n";
+}

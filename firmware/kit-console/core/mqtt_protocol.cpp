@@ -135,7 +135,7 @@ bool instant(std::string_view value, int64_t &epoch) {
 }
 std::string timestamp(bool synced, int64_t now) {
     const time_t seconds = now;
-    struct tm utc {};
+    std::tm utc{};
     char date[32];
     if (!synced || !gmtime_r(&seconds, &utc) ||
         !strftime(date, sizeof(date), "%Y-%m-%dT%H:%M:%SZ", &utc))
@@ -422,17 +422,17 @@ std::string ota_presence(std::string_view device, std::string_view boot, bool sy
     if (face && !name_of(face->health, store_health).empty() &&
         face->capacity == kDefaultMaxTemplates && face->count <= face->capacity &&
         valid_stamp(face->epoch, face->generation) && face->outbox_pending <= 32 &&
-        face->outbox_dropped <= json_max_integer) {
+        face->outbox_dropped <= json_max_integer && (face->proto_v == 1 || face->proto_v == 2)) {
         body.pop_back();
-        body +=
-            ",\"face\":{\"proto_v\":1,\"health\":" + quote(name_of(face->health, store_health)) +
-            ",\"count\":" + std::to_string(face->count) +
-            ",\"capacity\":" + std::to_string(face->capacity) +
-            ",\"epoch\":" + std::to_string(face->epoch) +
-            ",\"generation\":" + std::to_string(face->generation) +
-            ",\"camera_ok\":" + bool_json(face->camera_ok) +
-            ",\"outbox_pending\":" + std::to_string(face->outbox_pending) +
-            ",\"outbox_dropped\":" + std::to_string(face->outbox_dropped) + "}}";
+        body += ",\"face\":{\"proto_v\":" + std::to_string(face->proto_v) +
+                ",\"health\":" + quote(name_of(face->health, store_health)) +
+                ",\"count\":" + std::to_string(face->count) +
+                ",\"capacity\":" + std::to_string(face->capacity) +
+                ",\"epoch\":" + std::to_string(face->epoch) +
+                ",\"generation\":" + std::to_string(face->generation) +
+                ",\"camera_ok\":" + bool_json(face->camera_ok) +
+                ",\"outbox_pending\":" + std::to_string(face->outbox_pending) +
+                ",\"outbox_dropped\":" + std::to_string(face->outbox_dropped) + "}}";
     }
     return body;
 }
@@ -440,8 +440,8 @@ std::string ota_presence(std::string_view device, std::string_view boot, bool sy
 bool FaceCommand::same_content(const FaceCommand &other) const {
     const auto content = [](const FaceCommand &c) {
         return std::tie(c.device, c.boot, c.kind, c.issued, c.expires, c.user_id, c.display_name,
-                        c.template_id, c.capture_timeout_s, c.expected_epoch, c.expected_generation,
-                        c.allow_recovery, c.cursor);
+                        c.template_id, c.capture_timeout_s, c.enroll_mode, c.expected_epoch,
+                        c.expected_generation, c.allow_recovery, c.cursor);
     };
     return content(*this) == content(other);
 }
@@ -476,31 +476,144 @@ std::string_view face_error_name(FaceError error) {
     return name_of(error, errors);
 }
 
-FaceParse face_command(std::string_view input, std::string_view device, std::string_view boot,
-                       bool synced, int64_t now) {
-    FaceParse out;
+namespace {
+using detail::FixedString;
+
+struct TimedEnvelope {
+    bool handled = false, valid = false;
+    std::array<std::string_view, 8> fields{};
+};
+
+TimedEnvelope timed_envelope(std::string_view input, std::string_view device,
+                             std::string_view prefix) {
+    TimedEnvelope out;
     if (input.empty() || input.size() > max_payload || !valid_string(input, false, false))
         return out;
     constexpr std::array<std::string_view, 8> keys{
         "v",         "device_id",          "command_id", "type", "target_boot_id",
         "issued_at", "command_expires_at", "payload"};
-    std::array<std::string_view, keys.size()> fields{};
-    bool valid = true, ambiguous_route = false;
-    if (!Json(input).object([&](std::string_view key, std::string_view raw) {
-            if (key == "type" && decode(raw).compare(0, 5, "face.") == 0)
-                out.handled = true;
+    auto &fields = out.fields;
+    bool ambiguous_route = false;
+    out.valid = true;
+    if (!Json(input).object<FixedString<18>>([&](std::string_view key, std::string_view raw) {
+            if (key == "type") {
+                const auto type = decode<FixedString<70>>(raw);
+                if (type.prefix().substr(0, prefix.size()) == prefix)
+                    out.handled = true;
+            }
             const auto index =
                 static_cast<size_t>(std::find(keys.begin(), keys.end(), key) - keys.begin());
             if (index < fields.size() && fields[index].empty())
                 fields[index] = raw;
             else {
-                valid = false;
-                if (index == 1 || index == 2)
-                    ambiguous_route |= decode(fields[index]) != decode(raw);
+                out.valid = false;
+                if (index == 1 || index == 2) {
+                    const auto first = decode<FixedString<64>>(fields[index]);
+                    const auto second = decode<FixedString<64>>(raw);
+                    ambiguous_route |= std::string_view(first) != std::string_view(second);
+                }
             }
         }) ||
-        !out.handled || ambiguous_route || !id(device) || decode(fields[1]) != device)
+        !out.handled || ambiguous_route || !id(device) ||
+        std::string_view(decode<FixedString<64>>(fields[1])) != device)
         return {out.handled};
+    return out;
+}
+
+bool command_times(const TimedEnvelope &env, std::string_view boot, int64_t ttl, int64_t &issued,
+                   int64_t &expires) {
+    const auto &fields = env.fields;
+    return env.valid && fields[0] == "1" && id(boot) && !fields[7].empty() &&
+           fields[7].front() == '{' && instant(decode<FixedString<20>>(fields[5]), issued) &&
+           instant(decode<FixedString<20>>(fields[6]), expires) && expires > issued &&
+           expires - issued <= ttl;
+}
+} // namespace
+
+std::string_view door_error_name(door::Error error) {
+    constexpr std::array<std::string_view, 13> names{"",
+                                                     "invalid_command",
+                                                     "wrong_boot_id",
+                                                     "clock_unsynced",
+                                                     "expired",
+                                                     "duplicate_conflict",
+                                                     "unsupported_type",
+                                                     "busy",
+                                                     "DOOR_DISABLED",
+                                                     "DOOR_BUSY",
+                                                     "DOOR_COOLDOWN",
+                                                     "OTA_BUSY",
+                                                     "OTA_PENDING_VERIFY"};
+    return name_of(error, names);
+}
+
+DoorParse door_command(std::string_view input, std::string_view device, std::string_view boot,
+                       bool synced, int64_t now) {
+    using door::Error;
+    const auto env = timed_envelope(input, device, "door.");
+    const auto &fields = env.fields;
+    DoorParse out{env.handled, {}};
+    const auto command_id = decode<FixedString<64>>(fields[2]);
+    if (!id(command_id))
+        return out;
+
+    auto &cmd = out.command;
+    copy_field(cmd.id, command_id);
+    copy_field(cmd.device, device);
+    const auto target = decode<FixedString<64>>(fields[4]);
+    out.error = Error::kInvalidCommand;
+    if (!command_times(env, target, 10, cmd.issued, cmd.expires))
+        return out;
+    if (std::string_view(decode<FixedString<70>>(fields[3])) != "door.unlock") {
+        out.error = Error::kUnsupportedType;
+        return out;
+    }
+    uint64_t duration = 0;
+    bool valid = true;
+    if (!Json(fields[7]).object<FixedString<11>>([&](std::string_view key, std::string_view raw) {
+            valid = valid && key == "duration_ms" && !duration &&
+                    uint_field(raw, duration, door::kMaxUnlockMs) && duration >= door::kMinUnlockMs;
+        }) ||
+        !valid || !duration)
+        return out;
+    cmd.duration_ms = static_cast<unsigned>(duration);
+    if (std::string_view(target) != boot)
+        out.error = Error::kWrongBootId;
+    else if (!synced)
+        out.error = Error::kClockUnsynced;
+    else if (cmd.issued - 2 <= now)
+        out.error = now >= cmd.expires ? Error::kExpired : Error::kNone;
+    return out;
+}
+
+std::string door_result(std::string_view device, std::string_view boot, std::string_view command,
+                        door::Status status, door::Error error, bool synced, int64_t now) {
+    constexpr std::array<std::string_view, 3> statuses{"triggered", "completed", "failed"};
+    const auto state = name_of(status, statuses);
+    const auto reason = door_error_name(error);
+    if (!id(device) || !id(boot) || !id(command) || state.empty() ||
+        ((status == door::Status::kFailed) != !reason.empty()))
+        return {};
+    return "{\"v\":1,\"device_id\":" + quote(device) + ",\"boot_id\":" + quote(boot) +
+           ",\"timestamp\":" + timestamp(synced, now) + ",\"command_id\":" + quote(command) +
+           ",\"type\":\"door.unlock\",\"status\":" + quote(state) +
+           ",\"error_code\":" + optional_id(reason) + "}";
+}
+
+std::string door_presence(std::string body, DoorPresence door) {
+    body.pop_back();
+    body += ",\"door\":{\"proto_v\":1,\"enabled\":" + bool_json(door.enabled);
+    body += door.unlocked ? ",\"state\":\"unlocked\"}}" : ",\"state\":\"locked\"}}";
+    return body;
+}
+
+FaceParse face_command(std::string_view input, std::string_view device, std::string_view boot,
+                       bool synced, int64_t now) {
+    const auto env = timed_envelope(input, device, "face.");
+    const auto &fields = env.fields;
+    FaceParse out{env.handled};
+    if (fields[2].empty())
+        return out;
 
     auto &cmd = out.command;
     cmd.id = decode(fields[2]);
@@ -515,21 +628,20 @@ FaceParse face_command(std::string_view input, std::string_view device, std::str
     else if (type.compare(0, 5, "face.") == 0 && id(std::string_view(type).substr(5)))
         cmd.unknown_type = type;
     out.error = FaceError::kInvalidCommand;
-    if (!valid || fields[0] != "1" || !id(cmd.boot) || fields[7].empty() ||
-        fields[7].front() != '{' || !instant(decode(fields[5]), cmd.issued) ||
-        !instant(decode(fields[6]), cmd.expires) || cmd.expires <= cmd.issued ||
-        cmd.expires - cmd.issued > 30)
+    if (!command_times(env, cmd.boot, 30, cmd.issued, cmd.expires))
         return out;
     if (cmd.kind == FaceCommandKind::kNone) {
         out.error = FaceError::kUnsupportedType;
         return out;
     }
-    constexpr std::array<std::string_view, 8> payload_keys{
-        "expected_epoch",    "expected_generation", "user_id",        "display_name",
-        "capture_timeout_s", "template_id",         "allow_recovery", "cursor"};
+    constexpr std::array<std::string_view, 9> payload_keys{
+        "expected_epoch", "expected_generation", "user_id", "display_name", "capture_timeout_s",
+        "template_id",    "allow_recovery",      "cursor",  "enroll_mode"};
     constexpr std::array<unsigned, 6> masks{0, 31, 35, 7, 67, 128};
+    constexpr unsigned enroll_mode_bit = 256;
     std::array<std::string_view, payload_keys.size()> args{};
     unsigned seen = 0;
+    bool valid = true;
     if (!Json(fields[7]).object([&](std::string_view key, std::string_view raw) {
             const auto index = static_cast<size_t>(
                 std::find(payload_keys.begin(), payload_keys.end(), key) - payload_keys.begin());
@@ -540,7 +652,8 @@ FaceParse face_command(std::string_view input, std::string_view device, std::str
                 seen |= 1u << index;
             }
         }) ||
-        !valid || seen != masks[static_cast<size_t>(cmd.kind)])
+        !valid || (seen & ~enroll_mode_bit) != masks[static_cast<size_t>(cmd.kind)] ||
+        ((seen & enroll_mode_bit) && cmd.kind != FaceCommandKind::kEnroll))
         return out;
     if (cmd.kind == FaceCommandKind::kSync) {
         if (!uint_field(args[7], cmd.cursor))
@@ -555,10 +668,18 @@ FaceParse face_command(std::string_view input, std::string_view device, std::str
     }
     if (cmd.kind == FaceCommandKind::kEnroll) {
         cmd.display_name = decode(args[3]);
+        // Chỉ hai dạng wire: 5 khóa single (10..60 s) hoặc 6 khóa "enroll_mode":"multi_5" (10..90
+        // s).
+        if (!args[8].empty()) {
+            if (decode(args[8]) != "multi_5")
+                return out;
+            cmd.enroll_mode = FaceEnrollMode::kMulti5;
+        }
+        const uint64_t max_seconds = cmd.enroll_mode == FaceEnrollMode::kMulti5 ? 90 : 60;
         uint64_t seconds;
         if (cmd.display_name.empty() || cmd.display_name.size() > 64 ||
-            !valid_string(cmd.display_name, false, false) || !uint_field(args[4], seconds, 60) ||
-            seconds < 10)
+            !valid_string(cmd.display_name, false, false) ||
+            !uint_field(args[4], seconds, max_seconds) || seconds < 10)
             return out;
         cmd.capture_timeout_s = static_cast<unsigned>(seconds);
     } else if (cmd.kind == FaceCommandKind::kDeleteTemplate) {
@@ -630,7 +751,11 @@ bool valid_face_event(const FaceEvent &e) {
                !name_of(e.outcome, face_outcomes).empty() &&
                !name_of(e.health, store_health).empty() &&
                (completed ? e.error == FaceError::kNone : !face_error_name(e.error).empty()) &&
-               (!e.template_id || *e.template_id != 0) && e.count <= kDefaultMaxTemplates;
+               (!e.template_id || *e.template_id != 0) && e.count <= kDefaultMaxTemplates &&
+               (e.enrolled_count <= 1 ||
+                (e.enrolled_count == kFaceMultiEnrollCount &&
+                 e.command_type == FaceCommandKind::kEnroll && completed && e.template_id &&
+                 !e.removed && *e.template_id <= UINT32_MAX - (kFaceMultiEnrollCount - 1)));
     }
     const bool recognized = e.kind == FaceEventKind::kRecognized;
     return (recognized ? (id(e.user_id) && e.template_id.value_or(0) != 0)
@@ -662,8 +787,15 @@ std::string face_event(std::string_view device, const FaceEvent &e) {
         body += ",\"score\":" + optional_metric(e.score) +
                 ",\"margin\":" + optional_metric(e.margin) + ",\"seq\":" + std::to_string(e.id.seq);
     }
-    return bounded_message(body + ",\"template_id\":" + optional_uint(e.template_id) +
-                           ",\"user_id\":" + optional_id(e.user_id) + "}}");
+    body += ",\"template_id\":" + optional_uint(e.template_id);
+    if (e.enrolled_count > 1) {
+        // Thứ tự pose cố định của phiên multi_5: front, left, right, up, down.
+        body += ",\"template_ids\":[";
+        for (uint32_t i = 0; i < e.enrolled_count; ++i)
+            body += (i ? "," : "") + std::to_string(*e.template_id + i);
+        body += "],\"pose_tags\":[\"front\",\"left\",\"right\",\"up\",\"down\"]";
+    }
+    return bounded_message(body + ",\"user_id\":" + optional_id(e.user_id) + "}}");
 }
 
 std::string face_catalog(std::string_view device, const FaceEventId &event_id,

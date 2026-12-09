@@ -632,7 +632,11 @@ StoreSaveStatus FaceStore::persist(const Delta &delta, std::size_t count, uint32
                 return false;
             }
         }
-        return !delta.added || visit(*delta.added);
+        for (std::size_t i = 0; i < delta.added_count; ++i) {
+            if (!visit(delta.added[i]))
+                return false;
+        }
+        return true;
     };
 
     std::array<uint8_t, kFaceStoreHeaderBytes> header{};
@@ -749,7 +753,7 @@ StoreSaveStatus FaceStore::persist(const Delta &delta, std::size_t count, uint32
 
     const auto previous = active_;
     active_ = target;
-    if (!delta.added && previous != DataSlot::kNone &&
+    if (delta.added_count == 0 && previous != DataSlot::kNone &&
         !erase_verified(backend_, data_region(previous))) {
         health_ = StoreHealth::kCommitUnknown;
         return StoreSaveStatus::kCleanupFailed;
@@ -758,37 +762,63 @@ StoreSaveStatus FaceStore::persist(const Delta &delta, std::size_t count, uint32
 }
 
 StoreEnrollResult FaceStore::enroll(std::string_view user, const Embedding &embedding) {
+    const auto result = enroll_batch(user, &embedding, 1);
+    return {result.status, {result.enrollment, result.first_template_id}};
+}
+
+StoreBatchEnrollResult FaceStore::enroll_batch(std::string_view user, const Embedding *embeddings,
+                                               std::size_t count) {
     if (health_ != StoreHealth::kHealthy) {
-        return {StoreSaveStatus::kStoreUnhealthy, {EnrollStatus::kInvalidConfig}};
+        return {StoreSaveStatus::kStoreUnhealthy, EnrollStatus::kInvalidConfig};
+    }
+    if (!embeddings || count == 0 || count > config_.max_templates_per_user) {
+        return {StoreSaveStatus::kRejected, EnrollStatus::kInvalidConfig};
     }
     if (user.empty() || user.size() > kMaxUserIdLength ||
         !printable(reinterpret_cast<const uint8_t *>(user.data()), user.size(), 0x21)) {
-        return {StoreSaveStatus::kRejected, {EnrollStatus::kInvalidUserId}};
+        return {StoreSaveStatus::kRejected, EnrollStatus::kInvalidUserId};
     }
     const auto following_id = service_.next_template_id();
-    FaceTemplate staged{following_id, {}, {}};
-    if (!normalize_embedding(embedding, staged.vec)) {
-        return {StoreSaveStatus::kRejected, {EnrollStatus::kInvalidEmbedding}};
+    std::vector<FaceTemplate> staged(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!normalize_embedding(embeddings[i], staged[i].vec)) {
+            return {StoreSaveStatus::kRejected, EnrollStatus::kInvalidEmbedding};
+        }
     }
-    if (service_.size() >= config_.max_templates) {
-        return {StoreSaveStatus::kRejected, {EnrollStatus::kDatabaseFull}};
+    if (service_.size() + count > config_.max_templates) {
+        return {StoreSaveStatus::kRejected, EnrollStatus::kDatabaseFull};
     }
     const auto per_user =
         std::count_if(service_.templates().begin(), service_.templates().end(),
                       [user](const FaceTemplate &record) { return record.user_id == user; });
-    if (static_cast<std::size_t>(per_user) >= config_.max_templates_per_user) {
-        return {StoreSaveStatus::kRejected, {EnrollStatus::kUserLimit}};
+    if (static_cast<std::size_t>(per_user) + count > config_.max_templates_per_user) {
+        return {StoreSaveStatus::kRejected, EnrollStatus::kUserLimit};
     }
-    if (following_id == UINT32_MAX) {
-        return {StoreSaveStatus::kRejected, {EnrollStatus::kIdExhausted}};
+    // next_id sau giao dịch phải còn hợp lệ và lớn hơn mọi ID trong snapshot.
+    if (following_id > UINT32_MAX - count) {
+        return {StoreSaveStatus::kRejected, EnrollStatus::kIdExhausted};
     }
-    staged.user_id = user;
+    for (std::size_t i = 0; i < count; ++i) {
+        staged[i].template_id = following_id + static_cast<uint32_t>(i);
+        staged[i].user_id = user;
+    }
     // Chỉ áp delta vào RAM khi giao dịch đã xác nhận, để lỗi Prepare tự giữ nguyên kho.
-    const auto saved = persist({&staged}, service_.size() + 1, following_id + 1);
+    Delta delta;
+    delta.added = staged.data();
+    delta.added_count = count;
+    const auto saved =
+        persist(delta, service_.size() + count, following_id + static_cast<uint32_t>(count));
     if (saved != StoreSaveStatus::kOk) {
-        return {saved, {EnrollStatus::kOk}};
+        return {saved, EnrollStatus::kOk};
     }
-    return {saved, service_.enroll(staged.user_id, embedding)};
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto added = service_.enroll(user, embeddings[i]);
+        if (added.status != EnrollStatus::kOk || added.template_id != staged[i].template_id) {
+            health_ = StoreHealth::kCommitUnknown;
+            return {StoreSaveStatus::kCommitUnknown, added.status};
+        }
+    }
+    return {saved, EnrollStatus::kOk, following_id, count};
 }
 
 StoreRemoveResult FaceStore::remove(const Delta &delta) {
@@ -811,11 +841,11 @@ StoreRemoveResult FaceStore::remove(const Delta &delta) {
 }
 
 StoreRemoveResult FaceStore::remove_template(uint32_t template_id) {
-    return remove({nullptr, template_id});
+    return remove({nullptr, 0, template_id});
 }
 
 StoreRemoveResult FaceStore::remove_user(std::string_view user_id) {
-    return remove({nullptr, 0, user_id});
+    return remove({nullptr, 0, 0, user_id});
 }
 
 StoreSaveStatus FaceStore::wipe(bool allow_recovery) {

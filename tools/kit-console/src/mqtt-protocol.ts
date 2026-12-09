@@ -158,7 +158,9 @@ function isSeq(value: unknown): value is number {
 }
 
 function isNullableFiniteNumber(value: unknown): value is number | null {
-  return value === null || (typeof value === "number" && Number.isFinite(value));
+  return (
+    value === null || (typeof value === "number" && Number.isFinite(value))
+  );
 }
 
 function hasDuplicateJsonKeys(source: string): boolean {
@@ -181,11 +183,16 @@ function hasDuplicateJsonKeys(source: string): boolean {
 export function parseStrictJsonObject(
   bytes: Buffer,
   maxBytes = 1024,
+  reviver?: (
+    key: string,
+    value: unknown,
+    context?: { source?: string },
+  ) => unknown,
 ): { value: Record<string, unknown>; duplicateKeys: boolean } {
   if (!bytes.length || bytes.length > maxBytes)
     throw new Error("MQTT_INVALID_MESSAGE");
   const source = decoder.decode(bytes);
-  const value = JSON.parse(source);
+  const value = JSON.parse(source, reviver);
   if (!isPlainObject(value)) throw new Error("MQTT_INVALID_MESSAGE");
   return { value, duplicateKeys: hasDuplicateJsonKeys(source) };
 }
@@ -225,8 +232,31 @@ export function messageDevice(topic: string): { device: string; kind: string } {
   return { device: identifier(match[1]), kind: match[2]! };
 }
 
+export type FaceEnrollMode = "single" | "multi_5";
+export type FacePoseTag = "front" | "left" | "right" | "up" | "down";
+// Thứ tự cố định firmware phát cho multi_5 (template_ids[i] ↔ pose_tags[i]).
+export const facePoseTags: readonly FacePoseTag[] = [
+  "front",
+  "left",
+  "right",
+  "up",
+  "down",
+];
+export const faceMultiEnrollCount = facePoseTags.length;
+export function faceCaptureTimeoutValid(
+  value: unknown,
+  mode: FaceEnrollMode,
+): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 10 &&
+    value <= (mode === "multi_5" ? 90 : 60)
+  );
+}
+
 export interface FacePresence {
-  proto_v: 1;
+  proto_v: 1 | 2;
   health: FaceHealth;
   count: number;
   capacity: number;
@@ -253,7 +283,7 @@ export function parseFacePresence(value: unknown): FacePresence {
   if (!isPlainObject(value) || !hasExactKeys(value, facePresenceKeys))
     throw new Error("MQTT_INVALID_MESSAGE");
   if (
-    value.proto_v !== 1 ||
+    (value.proto_v !== 1 && value.proto_v !== 2) ||
     typeof value.health !== "string" ||
     !faceHealthValues.has(value.health as FaceHealth) ||
     !isNonNegSafeInt(value.capacity) ||
@@ -269,7 +299,7 @@ export function parseFacePresence(value: unknown): FacePresence {
   )
     throw new Error("MQTT_INVALID_MESSAGE");
   return {
-    proto_v: 1,
+    proto_v: value.proto_v,
     health: value.health as FaceHealth,
     count: value.count,
     capacity: value.capacity,
@@ -279,6 +309,24 @@ export function parseFacePresence(value: unknown): FacePresence {
     outbox_pending: value.outbox_pending,
     outbox_dropped: value.outbox_dropped,
   };
+}
+
+export interface DoorPresence {
+  proto_v: 1;
+  enabled: boolean;
+  state: "locked" | "unlocked";
+}
+
+function parseDoorPresence(value: unknown): DoorPresence {
+  if (
+    !isPlainObject(value) ||
+    !hasExactKeys(value, ["proto_v", "enabled", "state"]) ||
+    value.proto_v !== 1 ||
+    typeof value.enabled !== "boolean" ||
+    (value.state !== "locked" && value.state !== "unlocked")
+  )
+    throw new Error("MQTT_INVALID_MESSAGE");
+  return { proto_v: 1, enabled: value.enabled, state: value.state };
 }
 
 export interface ParsedPresence {
@@ -293,22 +341,27 @@ export interface ParsedPresence {
     ota_state: "disabled" | "valid" | "ready" | "pending_verify" | "busy";
   };
   face?: FacePresence;
+  door?: DoorPresence;
 }
 
 const basePresenceKeys = ["v", "device_id", "boot_id", "status", "timestamp"];
 const otaPresenceKeys = ["running_partition", "app_version", "ota_state"];
+const presenceVariants = [
+  basePresenceKeys,
+  [...basePresenceKeys, ...otaPresenceKeys],
+].flatMap((keys) => [
+  keys,
+  [...keys, "face"],
+  [...keys, "door"],
+  [...keys, "face", "door"],
+]);
 const versionPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$/u;
 
 export function parsePresenceMessage(
   bytes: Buffer,
   device: string,
 ): ParsedPresence {
-  const value = mqttObjectVariants(bytes, [
-    basePresenceKeys,
-    [...basePresenceKeys, ...otaPresenceKeys],
-    [...basePresenceKeys, "face"],
-    [...basePresenceKeys, ...otaPresenceKeys, "face"],
-  ]);
+  const value = mqttObjectVariants(bytes, presenceVariants);
   if (
     value.v !== 1 ||
     value.device_id !== device ||
@@ -348,6 +401,9 @@ export function parsePresenceMessage(
     timestamp: value.timestamp as string | null,
     ota,
     face,
+    door: Object.hasOwn(value, "door")
+      ? parseDoorPresence(value.door)
+      : undefined,
   };
 }
 
@@ -360,6 +416,8 @@ export type FaceCommandPayload =
         capture_timeout_s: number;
         expected_epoch: number;
         expected_generation: number;
+        // Chỉ có mặt (luôn "multi_5") với kit proto_v 2; single giữ đúng 5 khóa v1.
+        enroll_mode?: "multi_5";
       };
     }
   | {
@@ -402,7 +460,7 @@ export type FaceCommandMessage = {
   command_expires_at: string;
 } & FaceCommandPayload;
 
-const faceCommandRootKeys = [
+const timedCommandKeys = [
   "v",
   "device_id",
   "command_id",
@@ -425,6 +483,20 @@ export type FaceCommandParseResult =
         | "expired";
     };
 
+const enrollKeys = [
+  "user_id",
+  "display_name",
+  "capture_timeout_s",
+  "expected_epoch",
+  "expected_generation",
+] as const;
+function validEnrollKeys(p: Record<string, unknown>) {
+  return (
+    hasExactKeys(p, enrollKeys) ||
+    hasExactKeys(p, [...enrollKeys, "enroll_mode"])
+  );
+}
+
 export function parseFaceCommand(
   bytes: Buffer,
   device: string,
@@ -445,7 +517,7 @@ export function parseFaceCommand(
   } catch {
     return { ok: false, error: "drop" };
   }
-  if (duplicateKeys || !hasExactKeys(value, faceCommandRootKeys))
+  if (duplicateKeys || !hasExactKeys(value, timedCommandKeys))
     return { ok: false, error: "invalid_command" };
   if (value.v !== 1 || typeof value.type !== "string")
     return { ok: false, error: "invalid_command" };
@@ -472,23 +544,16 @@ export function parseFaceCommand(
   try {
     switch (value.type as FaceCommandType) {
       case "face.enroll": {
-        if (
-          !hasExactKeys(p, [
-            "user_id",
-            "display_name",
-            "capture_timeout_s",
-            "expected_epoch",
-            "expected_generation",
-          ])
-        )
+        const multi = Object.hasOwn(p, "enroll_mode");
+        if (!validEnrollKeys(p) || (multi && p.enroll_mode !== "multi_5"))
           return { ok: false, error: "invalid_command" };
         const userId = identifier(p.user_id);
         const displayName = faceDisplayName(p.display_name);
         if (
-          typeof p.capture_timeout_s !== "number" ||
-          !Number.isInteger(p.capture_timeout_s) ||
-          p.capture_timeout_s < 10 ||
-          p.capture_timeout_s > 60 ||
+          !faceCaptureTimeoutValid(
+            p.capture_timeout_s,
+            multi ? "multi_5" : "single",
+          ) ||
           !isNonNegSafeInt(p.expected_epoch) ||
           !isNonNegSafeInt(p.expected_generation)
         )
@@ -501,6 +566,7 @@ export function parseFaceCommand(
             capture_timeout_s: p.capture_timeout_s,
             expected_epoch: p.expected_epoch,
             expected_generation: p.expected_generation,
+            ...(multi ? { enroll_mode: "multi_5" as const } : {}),
           },
         };
         break;
@@ -611,6 +677,19 @@ export function serializeFaceCommand(
 ): string {
   const ttl = envelope.command_expires_at - envelope.issued_at;
   if (ttl <= 0 || ttl > 30_000) throw new Error("MQTT_INVALID_MESSAGE");
+  if (envelope.type === "face.enroll") {
+    const p = envelope.payload as Record<string, unknown>;
+    const multi = Object.hasOwn(p, "enroll_mode");
+    if (
+      !validEnrollKeys(p) ||
+      (multi && p.enroll_mode !== "multi_5") ||
+      !faceCaptureTimeoutValid(
+        p.capture_timeout_s,
+        multi ? "multi_5" : "single",
+      )
+    )
+      throw new Error("MQTT_INVALID_MESSAGE");
+  }
   const json = JSON.stringify({
     v: 1,
     device_id: identifier(envelope.device_id),
@@ -623,6 +702,146 @@ export function serializeFaceCommand(
   });
   if (Buffer.byteLength(json) > 1024) throw new Error("MQTT_PAYLOAD_TOO_LARGE");
   return json;
+}
+
+export const doorResultErrors = new Set([
+  "invalid_command",
+  "wrong_boot_id",
+  "clock_unsynced",
+  "expired",
+  "duplicate_conflict",
+  "unsupported_type",
+  "busy",
+  "DOOR_DISABLED",
+  "DOOR_BUSY",
+  "DOOR_COOLDOWN",
+  "OTA_BUSY",
+  "OTA_PENDING_VERIFY",
+] as const);
+export type DoorError =
+  typeof doorResultErrors extends Set<infer Error> ? Error : never;
+
+export function validDoorDuration(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 500 &&
+    value <= 5000
+  );
+}
+
+type DoorWireCommand = {
+  commandId: string;
+  durationMs: number;
+  issuedMs: number;
+  expiresMs: number;
+};
+
+export function parseDoorCommand(
+  bytes: Buffer,
+  device: string,
+  boot: string,
+  nowMs: number,
+  synced = true,
+):
+  | ({ ok: true } & DoorWireCommand)
+  | ({ ok: false; error: "expired" } & DoorWireCommand)
+  | { ok: false; error: Exclude<DoorError, "expired">; commandId: string }
+  | { ok: false; error: "drop" } {
+  let parsed: ReturnType<typeof parseStrictJsonObject>;
+  const integerTokens = new Map<string, string | undefined>();
+  try {
+    parsed = parseStrictJsonObject(bytes, 1024, (key, value, context) => {
+      if (key === "v" || key === "duration_ms")
+        integerTokens.set(key, context?.source);
+      return value;
+    });
+  } catch {
+    return { ok: false, error: "drop" };
+  }
+  const { value, duplicateKeys } = parsed;
+  if (
+    value.device_id !== device ||
+    typeof value.type !== "string" ||
+    !value.type.startsWith("door.")
+  )
+    return { ok: false, error: "drop" };
+  let commandId: string;
+  try {
+    commandId = identifier(value.command_id);
+  } catch {
+    return { ok: false, error: "drop" };
+  }
+  const reject = (error: Exclude<DoorError, "expired">) => ({
+    ok: false as const,
+    error,
+    commandId,
+  });
+  const issuedMs = requiredStamp(value.issued_at);
+  const expiresMs = requiredStamp(value.command_expires_at);
+  const payload = value.payload;
+  if (
+    duplicateKeys ||
+    !hasExactKeys(value, timedCommandKeys) ||
+    integerTokens.get("v") !== "1" ||
+    !isPlainObject(payload) ||
+    issuedMs === null ||
+    expiresMs === null ||
+    expiresMs <= issuedMs ||
+    expiresMs - issuedMs > 10000
+  )
+    return reject("invalid_command");
+  try {
+    identifier(value.target_boot_id);
+  } catch {
+    return reject("invalid_command");
+  }
+  if (value.type !== "door.unlock") return reject("unsupported_type");
+  const durationMs = payload.duration_ms;
+  if (
+    !hasExactKeys(payload, ["duration_ms"]) ||
+    !validDoorDuration(durationMs) ||
+    integerTokens.get("duration_ms") !== String(durationMs)
+  )
+    return reject("invalid_command");
+  if (value.target_boot_id !== boot) return reject("wrong_boot_id");
+  if (!synced) return reject("clock_unsynced");
+  if (issuedMs > nowMs + 2000) return reject("invalid_command");
+  const command = { commandId, durationMs, issuedMs, expiresMs };
+  return nowMs >= expiresMs
+    ? { ...command, ok: false, error: "expired" }
+    : { ...command, ok: true };
+}
+
+export function parseDoorResult(bytes: Buffer, device: string) {
+  const value = mqttObject(bytes, [
+    "v",
+    "device_id",
+    "command_id",
+    "boot_id",
+    "type",
+    "status",
+    "error_code",
+    "timestamp",
+  ]);
+  const { status, error_code, timestamp } = value;
+  if (
+    value.v !== 1 ||
+    value.type !== "door.unlock" ||
+    value.device_id !== device ||
+    !validStamp(timestamp) ||
+    (status !== "triggered" && status !== "completed" && status !== "failed") ||
+    (status === "failed"
+      ? !doorResultErrors.has(error_code as DoorError)
+      : error_code !== null)
+  )
+    throw new Error("MQTT_INVALID_MESSAGE");
+  return {
+    commandId: identifier(value.command_id),
+    bootId: identifier(value.boot_id),
+    status,
+    error: error_code as DoorError | null,
+  };
 }
 
 export interface FaceResultMessage {
@@ -713,6 +932,9 @@ export interface FaceCommandResultEvent {
     store_epoch: number;
     generation: number;
     count: number;
+    // Chỉ có với enroll multi_5 completed: 5 ID liên tiếp, template_ids[0] = template_id.
+    template_ids?: number[];
+    pose_tags?: FacePoseTag[];
   };
 }
 
@@ -774,6 +996,26 @@ const eventRootKeys = [
   "payload",
 ];
 
+function validEnrollBatch(fields: Record<string, unknown>) {
+  const ids = fields.template_ids;
+  const tags = fields.pose_tags;
+  return (
+    fields.command_type === "face.enroll" &&
+    fields.outcome === "completed" &&
+    fields.removed === null &&
+    Array.isArray(ids) &&
+    Array.isArray(tags) &&
+    ids.length === faceMultiEnrollCount &&
+    tags.length === faceMultiEnrollCount &&
+    ids[0] === fields.template_id &&
+    ids.every(
+      (id, i) =>
+        isPosUint32(id) && (i === 0 || id === (ids[i - 1] as number) + 1),
+    ) &&
+    tags.every((tag, i) => tag === facePoseTags[i])
+  );
+}
+
 export function parseMqttEvent(
   bytes: Buffer,
   device: string,
@@ -816,20 +1058,25 @@ export function parseMqttEvent(
   const eventId = eventIdentifier(value.event_id);
 
   if (value.type === "face.command_result") {
+    const resultKeys = [
+      "command_id",
+      "command_type",
+      "outcome",
+      "error_code",
+      "template_id",
+      "user_id",
+      "removed",
+      "store_health",
+      "store_epoch",
+      "generation",
+      "count",
+    ];
+    const batch = Object.hasOwn(fields, "template_ids");
     if (
-      !hasExactKeys(fields, [
-        "command_id",
-        "command_type",
-        "outcome",
-        "error_code",
-        "template_id",
-        "user_id",
-        "removed",
-        "store_health",
-        "store_epoch",
-        "generation",
-        "count",
-      ]) ||
+      !(batch
+        ? hasExactKeys(fields, [...resultKeys, "template_ids", "pose_tags"])
+        : hasExactKeys(fields, resultKeys)) ||
+      (batch && !validEnrollBatch(fields)) ||
       typeof fields.command_type !== "string" ||
       !faceCommandTypes.has(fields.command_type as FaceCommandType) ||
       (fields.outcome !== "completed" &&
@@ -871,6 +1118,12 @@ export function parseMqttEvent(
         store_epoch: fields.store_epoch,
         generation: fields.generation,
         count: fields.count,
+        ...(batch
+          ? {
+              template_ids: [...(fields.template_ids as number[])],
+              pose_tags: [...facePoseTags],
+            }
+          : {}),
       },
     };
   }
