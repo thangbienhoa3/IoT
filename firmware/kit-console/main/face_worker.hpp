@@ -1,5 +1,6 @@
 #pragma once
 
+#include "face_pose.hpp"
 #include "face_runtime_state.hpp"
 #include "mqtt_protocol.hpp"
 
@@ -12,6 +13,9 @@ struct Notice {
     bool enroll = false;
     Icon icon = Icon::kText;
     unsigned progress = 0;
+    // Phiên multi_5: step 0..5 bước đã xong, total_steps 5; single để 0 nên ẩn chấm tiến độ.
+    uint8_t step = 0, total_steps = 0;
+    kit::PoseCue cue = kit::PoseCue::kNone;
     char text[128]{};
 };
 

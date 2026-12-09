@@ -73,10 +73,44 @@ void firmware_health() {
 }
 } // namespace
 
+void boot_phase_gate() {
+    // Bấm BOOT khi chưa vào đúng góc thẳng: phase_since = 0 nên không được xác nhận.
+    uint64_t phase = face_boot_phase(false, 0, 100);
+    assert(phase == 0 && !face_boot_confirms(phase, 100));
+    phase = face_boot_phase(true, phase, 200);
+    assert(phase == 200);
+    // Cú bấm cũ (trước khi khung đạt) không tự kích chụp khi người dùng quay thẳng sau đó.
+    assert(!face_boot_confirms(phase, 150));
+    assert(face_boot_phase(true, phase, 300) == 200);
+    assert(face_boot_confirms(phase, 250));
+    // Quay lệch giữa chừng xóa mốc; phải bấm lại sau khi vào lại vùng đạt.
+    phase = face_boot_phase(false, phase, 400);
+    assert(phase == 0 && !face_boot_confirms(phase, 450));
+    phase = face_boot_phase(true, phase, 500);
+    assert(!face_boot_confirms(phase, 450) && face_boot_confirms(phase, 500));
+}
+
+void watch_detect_notice_guard() {
+    using I = FaceIcon;
+    constexpr FaceDisplayStamp s{7, 2, 3};
+    // Hết hạn hoặc khác stamp luôn cho phép hiện thông báo phát hiện mặt.
+    assert(face_watch_can_show_detect(s, s, false, I::kSuccess, 3000, 3000));
+    assert(face_watch_can_show_detect({6, 2, 3}, s, false, I::kSuccess, 1000, 3000));
+    // Không ghi đè thông báo đăng ký hoặc kết quả nhận diện (tick/lỗi) còn hạn.
+    assert(!face_watch_can_show_detect(s, s, true, I::kAligning, 1000, 3000));
+    assert(!face_watch_can_show_detect(s, s, false, I::kSuccess, 1000, 3000));
+    assert(!face_watch_can_show_detect(s, s, false, I::kError, 1000, 3000));
+    // Cho phép hiện hoặc gia hạn khi đang hiển thị trạng thái phát hiện mặt/chữ thường.
+    assert(face_watch_can_show_detect(s, s, false, I::kAligning, 1000, 3000));
+    assert(face_watch_can_show_detect(s, s, false, I::kText, 1000, 3000));
+}
+
 int main() {
     button_edges();
+    boot_phase_gate();
     display_priority_and_stamp();
+    watch_detect_notice_guard();
     firmware_health();
     face_led_patterns();
-    std::puts("Điều phối Face AI: 4 nhóm kiểm thử đạt");
+    std::puts("Điều phối Face AI: 6 nhóm kiểm thử đạt");
 }

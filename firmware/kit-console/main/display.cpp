@@ -18,6 +18,7 @@
 #ifdef CONFIG_KIT_FACE_AI
 #include "face_labels.hpp"
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <string>
 #endif
@@ -49,6 +50,7 @@ class FaceIdIndicator {
   public:
     void init(lv_obj_t *screen);
     void set(Icon mode, unsigned progress);
+    void guide(unsigned step, unsigned total, kit::PoseCue cue);
     bool animated() const { return active_; }
 
   private:
@@ -61,9 +63,12 @@ class FaceIdIndicator {
     lv_obj_t *plain(lv_obj_t *parent, int x, int y, int width, int height);
     lv_obj_t *line(lv_obj_t *parent, const lv_point_precise_t *points, unsigned count);
     lv_obj_t *arc(lv_obj_t *parent, int size);
+    lv_obj_t *arrow(lv_obj_t *screen, const lv_point_precise_t *points, int x, int y);
     static constexpr int kIndicatorY = -46;
     lv_obj_t *root_ = nullptr, *frame_ = nullptr, *face_ = nullptr, *ring_ = nullptr,
-             *tick_ = nullptr, *error_ = nullptr;
+             *tick_ = nullptr, *error_ = nullptr, *dots_ = nullptr;
+    // Mũi tên vector theo thứ tự PoseCue kLeft, kRight, kUp, kDown (không dùng glyph Unicode).
+    std::array<lv_obj_t *, 4> arrows_{};
     lv_point_precise_t tick_points_[3]{{24, 45}, {38, 58}, {38, 58}};
     Icon mode_ = Icon::kText;
     int progress_ = 0;
@@ -124,6 +129,28 @@ lv_obj_t *FaceIdIndicator::arc(lv_obj_t *parent, int size) {
     return obj;
 }
 
+lv_obj_t *FaceIdIndicator::arrow(lv_obj_t *screen, const lv_point_precise_t *points, int x, int y) {
+    auto *box = plain(screen, 0, 0, 24, 24);
+    lv_obj_align(box, LV_ALIGN_CENTER, x, y);
+    auto *chevron = line(box, points, 3);
+    lv_obj_set_style_line_color(chevron, lv_color_hex(0x0a84ff), 0);
+    lv_obj_add_flag(box, LV_OBJ_FLAG_HIDDEN);
+    return box;
+}
+
+void FaceIdIndicator::guide(unsigned step, unsigned total, kit::PoseCue cue) {
+    const bool multi = mode_ != Icon::kText && total > 1;
+    hide(dots_, !multi);
+    for (unsigned i = 0; multi && i < kit::kMultiAngleCount; ++i) {
+        const auto color = i < step ? 0x30d158 : i == step ? 0xf5f8ff : 0x2b5158;
+        lv_obj_set_style_bg_color(lv_obj_get_child(dots_, i), lv_color_hex(color), 0);
+    }
+    constexpr kit::PoseCue cues[]{kit::PoseCue::kLeft, kit::PoseCue::kRight, kit::PoseCue::kUp,
+                                  kit::PoseCue::kDown};
+    for (std::size_t i = 0; i < arrows_.size(); ++i)
+        hide(arrows_[i], !multi || mode_ != Icon::kAligning || cue != cues[i]);
+}
+
 void FaceIdIndicator::init(lv_obj_t *screen) {
     root_ = plain(screen, 0, 0, 88, 88);
     lv_obj_align(root_, LV_ALIGN_CENTER, 0, kIndicatorY);
@@ -159,6 +186,22 @@ void FaceIdIndicator::init(lv_obj_t *screen) {
     line(error_, cross_a, 2);
     line(error_, cross_b, 2);
     lv_obj_add_flag(root_, LV_OBJ_FLAG_HIDDEN);
+
+    // 5 chấm tiến độ ở đáy màn hình, tránh chồng nhãn 2 dòng phía dưới indicator.
+    dots_ = plain(screen, 0, 0, 82, 10);
+    lv_obj_align(dots_, LV_ALIGN_BOTTOM_MID, 0, -10);
+    for (unsigned i = 0; i < kit::kMultiAngleCount; ++i) {
+        auto *dot = plain(dots_, static_cast<int>(i) * 18, 0, 10, 10);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+    }
+    lv_obj_add_flag(dots_, LV_OBJ_FLAG_HIDDEN);
+    static constexpr lv_point_precise_t left[]{{16, 2}, {6, 12}, {16, 22}};
+    static constexpr lv_point_precise_t right[]{{8, 2}, {18, 12}, {8, 22}};
+    static constexpr lv_point_precise_t up[]{{2, 16}, {12, 6}, {22, 16}};
+    static constexpr lv_point_precise_t down[]{{2, 8}, {12, 18}, {22, 8}};
+    arrows_ = {arrow(screen, left, -72, kIndicatorY), arrow(screen, right, 72, kIndicatorY),
+               arrow(screen, up, 0, kIndicatorY - 58), arrow(screen, down, 0, kIndicatorY + 58)};
 }
 
 void FaceIdIndicator::animate(void *object, int32_t value) {
@@ -253,19 +296,27 @@ std::string idle_text = "Kit Console";
 std::string shown_text, web_text;
 std::string ota_text;
 Icon shown_icon = Icon::kText;
+unsigned shown_step = 0, shown_total = 0;
+kit::PoseCue shown_cue = kit::PoseCue::kNone;
 uint64_t web_until = 0, ota_until = 0, next_anim = 0;
 bool ota_lock = false;
 
-bool render(const char *text, Icon icon = Icon::kText, unsigned progress = 0) {
+bool render(const char *text, Icon icon = Icon::kText, unsigned progress = 0, unsigned step = 0,
+            unsigned total = 0, kit::PoseCue cue = kit::PoseCue::kNone) {
     if (!label || lcd_faulted)
         return false;
     const bool mode_changed = shown_icon != icon;
-    const bool changed = mode_changed || shown_text != text;
+    const bool changed = mode_changed || shown_text != text || shown_step != step ||
+                         shown_total != total || shown_cue != cue;
     indicator.set(icon, progress);
     if (!changed)
         return true;
+    indicator.guide(step, total, cue);
     shown_icon = icon;
     shown_text = text;
+    shown_step = step;
+    shown_total = total;
+    shown_cue = cue;
     char fitted[sizeof(face_worker::Notice::text)];
     if (icon == Icon::kSuccess) {
         const auto letter_space = lv_obj_get_style_text_letter_space(label, LV_PART_MAIN);
@@ -476,7 +527,8 @@ void display_tick(uint64_t now, bool ota_active, bool ota_verifying,
         break;
     case FaceDisplayPriority::kEnroll:
         if (current && notice.enroll)
-            render(notice.text, notice.icon, notice.progress);
+            render(notice.text, notice.icon, notice.progress, notice.step, notice.total_steps,
+                   notice.cue);
         else
             render("Đưa mặt vào giữa khung", Icon::kAligning);
         break;

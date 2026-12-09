@@ -422,17 +422,17 @@ std::string ota_presence(std::string_view device, std::string_view boot, bool sy
     if (face && !name_of(face->health, store_health).empty() &&
         face->capacity == kDefaultMaxTemplates && face->count <= face->capacity &&
         valid_stamp(face->epoch, face->generation) && face->outbox_pending <= 32 &&
-        face->outbox_dropped <= json_max_integer) {
+        face->outbox_dropped <= json_max_integer && (face->proto_v == 1 || face->proto_v == 2)) {
         body.pop_back();
-        body +=
-            ",\"face\":{\"proto_v\":1,\"health\":" + quote(name_of(face->health, store_health)) +
-            ",\"count\":" + std::to_string(face->count) +
-            ",\"capacity\":" + std::to_string(face->capacity) +
-            ",\"epoch\":" + std::to_string(face->epoch) +
-            ",\"generation\":" + std::to_string(face->generation) +
-            ",\"camera_ok\":" + bool_json(face->camera_ok) +
-            ",\"outbox_pending\":" + std::to_string(face->outbox_pending) +
-            ",\"outbox_dropped\":" + std::to_string(face->outbox_dropped) + "}}";
+        body += ",\"face\":{\"proto_v\":" + std::to_string(face->proto_v) +
+                ",\"health\":" + quote(name_of(face->health, store_health)) +
+                ",\"count\":" + std::to_string(face->count) +
+                ",\"capacity\":" + std::to_string(face->capacity) +
+                ",\"epoch\":" + std::to_string(face->epoch) +
+                ",\"generation\":" + std::to_string(face->generation) +
+                ",\"camera_ok\":" + bool_json(face->camera_ok) +
+                ",\"outbox_pending\":" + std::to_string(face->outbox_pending) +
+                ",\"outbox_dropped\":" + std::to_string(face->outbox_dropped) + "}}";
     }
     return body;
 }
@@ -440,8 +440,8 @@ std::string ota_presence(std::string_view device, std::string_view boot, bool sy
 bool FaceCommand::same_content(const FaceCommand &other) const {
     const auto content = [](const FaceCommand &c) {
         return std::tie(c.device, c.boot, c.kind, c.issued, c.expires, c.user_id, c.display_name,
-                        c.template_id, c.capture_timeout_s, c.expected_epoch, c.expected_generation,
-                        c.allow_recovery, c.cursor);
+                        c.template_id, c.capture_timeout_s, c.enroll_mode, c.expected_epoch,
+                        c.expected_generation, c.allow_recovery, c.cursor);
     };
     return content(*this) == content(other);
 }
@@ -634,10 +634,11 @@ FaceParse face_command(std::string_view input, std::string_view device, std::str
         out.error = FaceError::kUnsupportedType;
         return out;
     }
-    constexpr std::array<std::string_view, 8> payload_keys{
-        "expected_epoch",    "expected_generation", "user_id",        "display_name",
-        "capture_timeout_s", "template_id",         "allow_recovery", "cursor"};
+    constexpr std::array<std::string_view, 9> payload_keys{
+        "expected_epoch", "expected_generation", "user_id", "display_name", "capture_timeout_s",
+        "template_id",    "allow_recovery",      "cursor",  "enroll_mode"};
     constexpr std::array<unsigned, 6> masks{0, 31, 35, 7, 67, 128};
+    constexpr unsigned enroll_mode_bit = 256;
     std::array<std::string_view, payload_keys.size()> args{};
     unsigned seen = 0;
     bool valid = true;
@@ -651,7 +652,8 @@ FaceParse face_command(std::string_view input, std::string_view device, std::str
                 seen |= 1u << index;
             }
         }) ||
-        !valid || seen != masks[static_cast<size_t>(cmd.kind)])
+        !valid || (seen & ~enroll_mode_bit) != masks[static_cast<size_t>(cmd.kind)] ||
+        ((seen & enroll_mode_bit) && cmd.kind != FaceCommandKind::kEnroll))
         return out;
     if (cmd.kind == FaceCommandKind::kSync) {
         if (!uint_field(args[7], cmd.cursor))
@@ -666,10 +668,18 @@ FaceParse face_command(std::string_view input, std::string_view device, std::str
     }
     if (cmd.kind == FaceCommandKind::kEnroll) {
         cmd.display_name = decode(args[3]);
+        // Chỉ hai dạng wire: 5 khóa single (10..60 s) hoặc 6 khóa "enroll_mode":"multi_5" (10..90
+        // s).
+        if (!args[8].empty()) {
+            if (decode(args[8]) != "multi_5")
+                return out;
+            cmd.enroll_mode = FaceEnrollMode::kMulti5;
+        }
+        const uint64_t max_seconds = cmd.enroll_mode == FaceEnrollMode::kMulti5 ? 90 : 60;
         uint64_t seconds;
         if (cmd.display_name.empty() || cmd.display_name.size() > 64 ||
-            !valid_string(cmd.display_name, false, false) || !uint_field(args[4], seconds, 60) ||
-            seconds < 10)
+            !valid_string(cmd.display_name, false, false) ||
+            !uint_field(args[4], seconds, max_seconds) || seconds < 10)
             return out;
         cmd.capture_timeout_s = static_cast<unsigned>(seconds);
     } else if (cmd.kind == FaceCommandKind::kDeleteTemplate) {
@@ -741,7 +751,11 @@ bool valid_face_event(const FaceEvent &e) {
                !name_of(e.outcome, face_outcomes).empty() &&
                !name_of(e.health, store_health).empty() &&
                (completed ? e.error == FaceError::kNone : !face_error_name(e.error).empty()) &&
-               (!e.template_id || *e.template_id != 0) && e.count <= kDefaultMaxTemplates;
+               (!e.template_id || *e.template_id != 0) && e.count <= kDefaultMaxTemplates &&
+               (e.enrolled_count <= 1 ||
+                (e.enrolled_count == kFaceMultiEnrollCount &&
+                 e.command_type == FaceCommandKind::kEnroll && completed && e.template_id &&
+                 !e.removed && *e.template_id <= UINT32_MAX - (kFaceMultiEnrollCount - 1)));
     }
     const bool recognized = e.kind == FaceEventKind::kRecognized;
     return (recognized ? (id(e.user_id) && e.template_id.value_or(0) != 0)
@@ -773,8 +787,15 @@ std::string face_event(std::string_view device, const FaceEvent &e) {
         body += ",\"score\":" + optional_metric(e.score) +
                 ",\"margin\":" + optional_metric(e.margin) + ",\"seq\":" + std::to_string(e.id.seq);
     }
-    return bounded_message(body + ",\"template_id\":" + optional_uint(e.template_id) +
-                           ",\"user_id\":" + optional_id(e.user_id) + "}}");
+    body += ",\"template_id\":" + optional_uint(e.template_id);
+    if (e.enrolled_count > 1) {
+        // Thứ tự pose cố định của phiên multi_5: front, left, right, up, down.
+        body += ",\"template_ids\":[";
+        for (uint32_t i = 0; i < e.enrolled_count; ++i)
+            body += (i ? "," : "") + std::to_string(*e.template_id + i);
+        body += "],\"pose_tags\":[\"front\",\"left\",\"right\",\"up\",\"down\"]";
+    }
+    return bounded_message(body + ",\"user_id\":" + optional_id(e.user_id) + "}}");
 }
 
 std::string face_catalog(std::string_view device, const FaceEventId &event_id,

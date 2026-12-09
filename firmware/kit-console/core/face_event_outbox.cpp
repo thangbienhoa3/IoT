@@ -22,7 +22,7 @@ constexpr uint32_t kQuotaBits = 10, kQuotaMask = (1u << kQuotaBits) - 1;
 constexpr uint64_t kUtcDaySeconds = 86400;
 constexpr uint64_t kRetryMs[]{5000, 10000, 20000, 30000, 60000};
 constexpr uint16_t kTime = 1, kScore = 2, kMargin = 4, kTemplate = 8, kRemoved = 16, kUser = 32,
-                   kError = 64;
+                   kError = 64, kBatchCount = 128;
 
 struct Location {
     StoreRegion region;
@@ -95,7 +95,11 @@ bool encode(const FaceMacProvider &mac, const FaceEvent &event, uint64_t seq,
                 flags |= kRemoved;
             if (event.error != FaceError::kNone)
                 flags |= kError;
-            put_le(p + 20, event.removed.value_or(0));
+            // Bản ghi enrolled_count <= 1 giữ nguyên từng bit KFEO v1 cũ.
+            if (event.enrolled_count > 1)
+                flags |= kBatchCount;
+            put_le(p + 20, event.enrolled_count > 1 ? uint32_t{event.enrolled_count}
+                                                    : event.removed.value_or(0));
             put_le(p + 24, event.count);
             p[26] = static_cast<uint8_t>(event.command_type);
             p[27] = static_cast<uint8_t>(event.outcome);
@@ -145,11 +149,18 @@ bool decode(const OutboxRecord &record, FaceEvent &event) {
         if (flags & kTemplate)
             event.template_id = get_le<uint32_t>(p + 16);
         if (event.kind == FaceEventKind::kCommandResult) {
-            if ((flags & ~(kTime | kTemplate | kRemoved | kUser | kError)) ||
+            if ((flags & ~(kTime | kTemplate | kRemoved | kUser | kError | kBatchCount)) ||
+                ((flags & kRemoved) && (flags & kBatchCount)) ||
                 !read_id(p + 30, 64, event.command_id) || !read_id(p + 95, 64, event.user_id))
                 return false;
             if (flags & kRemoved)
                 event.removed = get_le<uint32_t>(p + 20);
+            if (flags & kBatchCount) {
+                const auto enrolled = get_le<uint32_t>(p + 20);
+                if (enrolled <= 1 || enrolled > UINT8_MAX)
+                    return false;
+                event.enrolled_count = static_cast<uint8_t>(enrolled);
+            }
             event.count = get_le<uint16_t>(p + 24);
             event.command_type = static_cast<FaceCommandKind>(p[26]);
             event.outcome = static_cast<FaceOutcome>(p[27]);

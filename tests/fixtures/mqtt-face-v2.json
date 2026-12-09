@@ -1,0 +1,118 @@
+{
+  "now": "2026-12-04T07:00:00Z",
+  "device_id": "kit-01",
+  "boot_id": "boot-abc",
+  "presence": [
+    {
+      "name": "presence face proto_v 2",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"boot_id\":\"boot-abc\",\"timestamp\":\"2026-12-04T07:00:00Z\",\"status\":\"online\",\"running_partition\":\"ota_0\",\"app_version\":\"0.3.0\",\"ota_state\":\"valid\",\"face\":{\"proto_v\":2,\"health\":\"healthy\",\"count\":3,\"capacity\":32,\"epoch\":7,\"generation\":5,\"camera_ok\":true,\"outbox_pending\":0,\"outbox_dropped\":0}}",
+      "expect": "accept"
+    },
+    {
+      "name": "presence face proto_v 3",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"boot_id\":\"boot-abc\",\"timestamp\":\"2026-12-04T07:00:00Z\",\"status\":\"online\",\"running_partition\":\"ota_0\",\"app_version\":\"0.3.0\",\"ota_state\":\"valid\",\"face\":{\"proto_v\":3,\"health\":\"healthy\",\"count\":3,\"capacity\":32,\"epoch\":7,\"generation\":5,\"camera_ok\":true,\"outbox_pending\":0,\"outbox_dropped\":0}}",
+      "expect": "drop"
+    }
+  ],
+  "commands": [
+    {
+      "name": "multi_5 timeout 60",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"face-21\",\"type\":\"face.enroll\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-04T07:00:00Z\",\"command_expires_at\":\"2026-12-04T07:00:30Z\",\"payload\":{\"user_id\":\"u01\",\"display_name\":\"Người thử\",\"capture_timeout_s\":60,\"expected_epoch\":7,\"expected_generation\":5,\"enroll_mode\":\"multi_5\"}}",
+      "expect": "accept"
+    },
+    {
+      "name": "multi_5 timeout 90",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"face-21\",\"type\":\"face.enroll\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-04T07:00:00Z\",\"command_expires_at\":\"2026-12-04T07:00:30Z\",\"payload\":{\"user_id\":\"u01\",\"display_name\":\"Người thử\",\"capture_timeout_s\":90,\"expected_epoch\":7,\"expected_generation\":5,\"enroll_mode\":\"multi_5\"}}",
+      "expect": "accept"
+    },
+    {
+      "name": "multi_5 timeout 10",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"face-21\",\"type\":\"face.enroll\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-04T07:00:00Z\",\"command_expires_at\":\"2026-12-04T07:00:30Z\",\"payload\":{\"user_id\":\"u01\",\"display_name\":\"Người thử\",\"capture_timeout_s\":10,\"expected_epoch\":7,\"expected_generation\":5,\"enroll_mode\":\"multi_5\"}}",
+      "expect": "accept"
+    },
+    {
+      "name": "multi_5 timeout 91",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"face-21\",\"type\":\"face.enroll\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-04T07:00:00Z\",\"command_expires_at\":\"2026-12-04T07:00:30Z\",\"payload\":{\"user_id\":\"u01\",\"display_name\":\"Người thử\",\"capture_timeout_s\":91,\"expected_epoch\":7,\"expected_generation\":5,\"enroll_mode\":\"multi_5\"}}",
+      "expect": "invalid_command"
+    },
+    {
+      "name": "multi_5 timeout 9",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"face-21\",\"type\":\"face.enroll\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-04T07:00:00Z\",\"command_expires_at\":\"2026-12-04T07:00:30Z\",\"payload\":{\"user_id\":\"u01\",\"display_name\":\"Người thử\",\"capture_timeout_s\":9,\"expected_epoch\":7,\"expected_generation\":5,\"enroll_mode\":\"multi_5\"}}",
+      "expect": "invalid_command"
+    },
+    {
+      "name": "single 5 khóa timeout 61",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"face-21\",\"type\":\"face.enroll\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-04T07:00:00Z\",\"command_expires_at\":\"2026-12-04T07:00:30Z\",\"payload\":{\"user_id\":\"u01\",\"display_name\":\"Người thử\",\"capture_timeout_s\":61,\"expected_epoch\":7,\"expected_generation\":5}}",
+      "expect": "invalid_command"
+    },
+    {
+      "name": "single 5 khóa timeout 60",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"face-21\",\"type\":\"face.enroll\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-04T07:00:00Z\",\"command_expires_at\":\"2026-12-04T07:00:30Z\",\"payload\":{\"user_id\":\"u01\",\"display_name\":\"Người thử\",\"capture_timeout_s\":60,\"expected_epoch\":7,\"expected_generation\":5}}",
+      "expect": "accept"
+    },
+    {
+      "name": "enroll_mode single tường minh",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"face-21\",\"type\":\"face.enroll\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-04T07:00:00Z\",\"command_expires_at\":\"2026-12-04T07:00:30Z\",\"payload\":{\"user_id\":\"u01\",\"display_name\":\"Người thử\",\"capture_timeout_s\":60,\"expected_epoch\":7,\"expected_generation\":5,\"enroll_mode\":\"single\"}}",
+      "expect": "invalid_command"
+    },
+    {
+      "name": "enroll_mode multi_3",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"face-21\",\"type\":\"face.enroll\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-04T07:00:00Z\",\"command_expires_at\":\"2026-12-04T07:00:30Z\",\"payload\":{\"user_id\":\"u01\",\"display_name\":\"Người thử\",\"capture_timeout_s\":60,\"expected_epoch\":7,\"expected_generation\":5,\"enroll_mode\":\"multi_3\"}}",
+      "expect": "invalid_command"
+    },
+    {
+      "name": "enroll_mode không phải chuỗi",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"face-21\",\"type\":\"face.enroll\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-04T07:00:00Z\",\"command_expires_at\":\"2026-12-04T07:00:30Z\",\"payload\":{\"user_id\":\"u01\",\"display_name\":\"Người thử\",\"capture_timeout_s\":60,\"expected_epoch\":7,\"expected_generation\":5,\"enroll_mode\":5}}",
+      "expect": "invalid_command"
+    },
+    {
+      "name": "enroll_mode trên face.delete_user",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"face-21\",\"type\":\"face.delete_user\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-04T07:00:00Z\",\"command_expires_at\":\"2026-12-04T07:00:30Z\",\"payload\":{\"user_id\":\"u01\",\"expected_epoch\":7,\"expected_generation\":6,\"enroll_mode\":\"multi_5\"}}",
+      "expect": "invalid_command"
+    }
+  ],
+  "results": [],
+  "events": [
+    {
+      "name": "multi_5 completed 5 mẫu",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"boot_id\":\"boot-abc\",\"timestamp\":\"2026-12-04T07:00:00Z\",\"event_id\":\"boot-abc-2\",\"type\":\"face.command_result\",\"payload\":{\"store_health\":\"healthy\",\"store_epoch\":7,\"generation\":6,\"command_id\":\"face-1\",\"command_type\":\"face.enroll\",\"count\":9,\"error_code\":null,\"template_id\":11,\"user_id\":\"u01\",\"removed\":null,\"outcome\":\"completed\",\"template_ids\":[11,12,13,14,15],\"pose_tags\":[\"front\",\"left\",\"right\",\"up\",\"down\"]}}",
+      "expect": "accept"
+    },
+    {
+      "name": "template_ids trùng phần tử",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"boot_id\":\"boot-abc\",\"timestamp\":\"2026-12-04T07:00:00Z\",\"event_id\":\"boot-abc-2\",\"type\":\"face.command_result\",\"payload\":{\"store_health\":\"healthy\",\"store_epoch\":7,\"generation\":6,\"command_id\":\"face-1\",\"command_type\":\"face.enroll\",\"count\":9,\"error_code\":null,\"template_id\":11,\"user_id\":\"u01\",\"removed\":null,\"outcome\":\"completed\",\"template_ids\":[11,11,12,13,14],\"pose_tags\":[\"front\",\"left\",\"right\",\"up\",\"down\"]}}",
+      "expect": "drop"
+    },
+    {
+      "name": "template_ids thiếu phần tử",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"boot_id\":\"boot-abc\",\"timestamp\":\"2026-12-04T07:00:00Z\",\"event_id\":\"boot-abc-2\",\"type\":\"face.command_result\",\"payload\":{\"store_health\":\"healthy\",\"store_epoch\":7,\"generation\":6,\"command_id\":\"face-1\",\"command_type\":\"face.enroll\",\"count\":9,\"error_code\":null,\"template_id\":11,\"user_id\":\"u01\",\"removed\":null,\"outcome\":\"completed\",\"template_ids\":[11,12,13,14],\"pose_tags\":[\"front\",\"left\",\"right\",\"up\"]}}",
+      "expect": "drop"
+    },
+    {
+      "name": "template_ids[0] khác template_id",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"boot_id\":\"boot-abc\",\"timestamp\":\"2026-12-04T07:00:00Z\",\"event_id\":\"boot-abc-2\",\"type\":\"face.command_result\",\"payload\":{\"store_health\":\"healthy\",\"store_epoch\":7,\"generation\":6,\"command_id\":\"face-1\",\"command_type\":\"face.enroll\",\"count\":9,\"error_code\":null,\"template_id\":11,\"user_id\":\"u01\",\"removed\":null,\"outcome\":\"completed\",\"template_ids\":[12,13,14,15,16],\"pose_tags\":[\"front\",\"left\",\"right\",\"up\",\"down\"]}}",
+      "expect": "drop"
+    },
+    {
+      "name": "pose_tag lạ",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"boot_id\":\"boot-abc\",\"timestamp\":\"2026-12-04T07:00:00Z\",\"event_id\":\"boot-abc-2\",\"type\":\"face.command_result\",\"payload\":{\"store_health\":\"healthy\",\"store_epoch\":7,\"generation\":6,\"command_id\":\"face-1\",\"command_type\":\"face.enroll\",\"count\":9,\"error_code\":null,\"template_id\":11,\"user_id\":\"u01\",\"removed\":null,\"outcome\":\"completed\",\"template_ids\":[11,12,13,14,15],\"pose_tags\":[\"front\",\"left\",\"right\",\"up\",\"diagonal\"]}}",
+      "expect": "drop"
+    },
+    {
+      "name": "pose_tags sai thứ tự",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"boot_id\":\"boot-abc\",\"timestamp\":\"2026-12-04T07:00:00Z\",\"event_id\":\"boot-abc-2\",\"type\":\"face.command_result\",\"payload\":{\"store_health\":\"healthy\",\"store_epoch\":7,\"generation\":6,\"command_id\":\"face-1\",\"command_type\":\"face.enroll\",\"count\":9,\"error_code\":null,\"template_id\":11,\"user_id\":\"u01\",\"removed\":null,\"outcome\":\"completed\",\"template_ids\":[11,12,13,14,15],\"pose_tags\":[\"front\",\"right\",\"left\",\"up\",\"down\"]}}",
+      "expect": "drop"
+    },
+    {
+      "name": "template_ids không có pose_tags",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"boot_id\":\"boot-abc\",\"timestamp\":\"2026-12-04T07:00:00Z\",\"event_id\":\"boot-abc-2\",\"type\":\"face.command_result\",\"payload\":{\"store_health\":\"healthy\",\"store_epoch\":7,\"generation\":6,\"command_id\":\"face-1\",\"command_type\":\"face.enroll\",\"count\":9,\"error_code\":null,\"template_id\":11,\"user_id\":\"u01\",\"removed\":null,\"outcome\":\"completed\",\"template_ids\":[11,12,13,14,15]}}",
+      "expect": "drop"
+    },
+    {
+      "name": "template_ids khi failed",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"boot_id\":\"boot-abc\",\"timestamp\":\"2026-12-04T07:00:00Z\",\"event_id\":\"boot-abc-2\",\"type\":\"face.command_result\",\"payload\":{\"store_health\":\"healthy\",\"store_epoch\":7,\"generation\":6,\"command_id\":\"face-1\",\"command_type\":\"face.enroll\",\"count\":9,\"error_code\":\"capture_timeout\",\"template_id\":11,\"user_id\":\"u01\",\"removed\":null,\"outcome\":\"failed\",\"template_ids\":[11,12,13,14,15],\"pose_tags\":[\"front\",\"left\",\"right\",\"up\",\"down\"]}}",
+      "expect": "drop"
+    }
+  ],
+  "event-acks": []
+}

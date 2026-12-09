@@ -145,6 +145,13 @@ struct StoreEnrollResult {
     EnrollResult enrollment;
 };
 
+struct StoreBatchEnrollResult {
+    StoreSaveStatus status = StoreSaveStatus::kStoreUnhealthy;
+    EnrollStatus enrollment = EnrollStatus::kInvalidConfig;
+    uint32_t first_template_id = 0;
+    std::size_t count = 0;
+};
+
 struct StoreRemoveResult {
     StoreSaveStatus status;
     std::size_t removed = 0;
@@ -169,6 +176,9 @@ class FaceStore {
     StoreHealth reload() { return load(); }
     StoreSaveStatus wipe(bool allow_recovery = false);
     StoreEnrollResult enroll(std::string_view user_id, const Embedding &embedding);
+    // Ghi nguyên tử count mẫu (ID liên tiếp) bằng đúng một lần persist; lỗi thì không đổi kho.
+    StoreBatchEnrollResult enroll_batch(std::string_view user_id, const Embedding *embeddings,
+                                        std::size_t count);
     StoreRemoveResult remove_template(uint32_t template_id);
     StoreRemoveResult remove_user(std::string_view user_id);
     StoreMatchResult match(const Embedding &embedding) const;
@@ -190,6 +200,7 @@ class FaceStore {
 
     struct Delta {
         const FaceTemplate *added = nullptr;
+        std::size_t added_count = 0;
         uint32_t removed_id = 0;
         std::string_view removed_user{};
         bool removes(const FaceTemplate &record) const;

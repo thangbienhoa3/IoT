@@ -32,6 +32,15 @@ class BootButton {
     bool pressed_ = false, long_press_ = false;
 };
 
+// Mốc khung đạt chuẩn chờ BOOT; về 0 khi khung lệch để cú bấm sớm không tự kích chụp.
+constexpr uint64_t face_boot_phase(bool ready, uint64_t phase_since, uint64_t now) {
+    return !ready ? 0 : (phase_since ? phase_since : now);
+}
+
+constexpr bool face_boot_confirms(uint64_t phase_since, uint64_t pressed_at) {
+    return phase_since && pressed_at >= phase_since;
+}
+
 struct FaceDisplayStamp {
     uint64_t epoch = 0, generation = 0, session = 0;
     constexpr bool operator==(const FaceDisplayStamp &other) const {
@@ -44,13 +53,25 @@ constexpr bool face_notice_current(const FaceDisplayStamp &notice, const FaceDis
     return notice == current && (active || now < expires);
 }
 
+enum class FaceIcon : uint8_t { kText, kAligning, kHolding, kSuccess, kError };
+
+// Không ghi đè kết quả nhận diện (tick/lỗi) hoặc thông báo đăng ký khi vẫn còn hạn hiển thị.
+constexpr bool face_watch_can_show_detect(const FaceDisplayStamp &notice_stamp,
+                                          const FaceDisplayStamp &current_stamp, bool notice_enroll,
+                                          FaceIcon notice_icon, uint64_t now,
+                                          uint64_t notice_until) {
+    if (!(notice_stamp == current_stamp) || now >= notice_until)
+        return true;
+    if (notice_enroll)
+        return false;
+    return notice_icon != FaceIcon::kSuccess && notice_icon != FaceIcon::kError;
+}
+
 constexpr bool face_firmware_healthy(bool models, uint64_t now, uint64_t ready_since,
                                      uint64_t heartbeat) {
     return models && now >= ready_since && now >= heartbeat && now - ready_since >= 5000 &&
            now - heartbeat < 8000;
 }
-
-enum class FaceIcon : uint8_t { kText, kAligning, kHolding, kSuccess, kError };
 
 constexpr bool face_status_led_on(bool ota_active, bool ota_verifying, bool enrolling,
                                   FaceIcon icon, uint64_t now_ms, uint64_t activity_until_ms) {
