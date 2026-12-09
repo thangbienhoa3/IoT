@@ -63,9 +63,13 @@ const errorMessages: Record<string, string> = {
     "Thời lượng phải là số nguyên từ 500 đến 5.000 mili giây.",
   DOOR_CONFIRMATION_REQUIRED: "Cần nhập đúng MO-CUA để xác nhận mở khóa.",
   FACE_SCHEMA_REQUIRED:
-    "Cơ sở dữ liệu chưa được nâng cấp lên phiên bản 6 cho Face AI.",
+    "Cơ sở dữ liệu chưa được nâng cấp lên phiên bản 8 cho Face AI.",
   FACE_UNSUPPORTED:
     "Kit chưa hỗ trợ giao thức Face AI v1.1 hoặc chưa quảng bá capability.",
+  UNSUPPORTED_ENROLL_MODE:
+    "Firmware kit chưa hỗ trợ đăng ký 5 góc; hãy chọn 1 góc hoặc cập nhật firmware.",
+  DATABASE_FULL: "Kho khuôn mặt trên kit không đủ chỗ cho số mẫu cần đăng ký.",
+  USER_LIMIT: "Người dùng sẽ vượt quá 5 mẫu khuôn mặt; hãy xóa bớt mẫu cũ.",
   FACE_BUSY: "Kit đang xử lý một lệnh Face AI khác.",
   FACE_SYNC_REQUIRED:
     "Có lệnh sửa kho chưa xác nhận; cần chạy face.sync để đối soát trước.",
@@ -223,6 +227,9 @@ export async function createServer(options: {
         DOOR_RATE_LIMITED: 429,
         FACE_SCHEMA_REQUIRED: 503,
         FACE_UNSUPPORTED: 409,
+        UNSUPPORTED_ENROLL_MODE: 400,
+        DATABASE_FULL: 409,
+        USER_LIMIT: 409,
         FACE_BUSY: 409,
         FACE_SYNC_REQUIRED: 409,
         STALE_STATE: 409,

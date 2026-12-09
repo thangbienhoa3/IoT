@@ -232,8 +232,31 @@ export function messageDevice(topic: string): { device: string; kind: string } {
   return { device: identifier(match[1]), kind: match[2]! };
 }
 
+export type FaceEnrollMode = "single" | "multi_5";
+export type FacePoseTag = "front" | "left" | "right" | "up" | "down";
+// Thứ tự cố định firmware phát cho multi_5 (template_ids[i] ↔ pose_tags[i]).
+export const facePoseTags: readonly FacePoseTag[] = [
+  "front",
+  "left",
+  "right",
+  "up",
+  "down",
+];
+export const faceMultiEnrollCount = facePoseTags.length;
+export function faceCaptureTimeoutValid(
+  value: unknown,
+  mode: FaceEnrollMode,
+): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 10 &&
+    value <= (mode === "multi_5" ? 90 : 60)
+  );
+}
+
 export interface FacePresence {
-  proto_v: 1;
+  proto_v: 1 | 2;
   health: FaceHealth;
   count: number;
   capacity: number;
@@ -260,7 +283,7 @@ export function parseFacePresence(value: unknown): FacePresence {
   if (!isPlainObject(value) || !hasExactKeys(value, facePresenceKeys))
     throw new Error("MQTT_INVALID_MESSAGE");
   if (
-    value.proto_v !== 1 ||
+    (value.proto_v !== 1 && value.proto_v !== 2) ||
     typeof value.health !== "string" ||
     !faceHealthValues.has(value.health as FaceHealth) ||
     !isNonNegSafeInt(value.capacity) ||
@@ -276,7 +299,7 @@ export function parseFacePresence(value: unknown): FacePresence {
   )
     throw new Error("MQTT_INVALID_MESSAGE");
   return {
-    proto_v: 1,
+    proto_v: value.proto_v,
     health: value.health as FaceHealth,
     count: value.count,
     capacity: value.capacity,
@@ -393,6 +416,8 @@ export type FaceCommandPayload =
         capture_timeout_s: number;
         expected_epoch: number;
         expected_generation: number;
+        // Chỉ có mặt (luôn "multi_5") với kit proto_v 2; single giữ đúng 5 khóa v1.
+        enroll_mode?: "multi_5";
       };
     }
   | {
@@ -458,6 +483,20 @@ export type FaceCommandParseResult =
         | "expired";
     };
 
+const enrollKeys = [
+  "user_id",
+  "display_name",
+  "capture_timeout_s",
+  "expected_epoch",
+  "expected_generation",
+] as const;
+function validEnrollKeys(p: Record<string, unknown>) {
+  return (
+    hasExactKeys(p, enrollKeys) ||
+    hasExactKeys(p, [...enrollKeys, "enroll_mode"])
+  );
+}
+
 export function parseFaceCommand(
   bytes: Buffer,
   device: string,
@@ -505,23 +544,16 @@ export function parseFaceCommand(
   try {
     switch (value.type as FaceCommandType) {
       case "face.enroll": {
-        if (
-          !hasExactKeys(p, [
-            "user_id",
-            "display_name",
-            "capture_timeout_s",
-            "expected_epoch",
-            "expected_generation",
-          ])
-        )
+        const multi = Object.hasOwn(p, "enroll_mode");
+        if (!validEnrollKeys(p) || (multi && p.enroll_mode !== "multi_5"))
           return { ok: false, error: "invalid_command" };
         const userId = identifier(p.user_id);
         const displayName = faceDisplayName(p.display_name);
         if (
-          typeof p.capture_timeout_s !== "number" ||
-          !Number.isInteger(p.capture_timeout_s) ||
-          p.capture_timeout_s < 10 ||
-          p.capture_timeout_s > 60 ||
+          !faceCaptureTimeoutValid(
+            p.capture_timeout_s,
+            multi ? "multi_5" : "single",
+          ) ||
           !isNonNegSafeInt(p.expected_epoch) ||
           !isNonNegSafeInt(p.expected_generation)
         )
@@ -534,6 +566,7 @@ export function parseFaceCommand(
             capture_timeout_s: p.capture_timeout_s,
             expected_epoch: p.expected_epoch,
             expected_generation: p.expected_generation,
+            ...(multi ? { enroll_mode: "multi_5" as const } : {}),
           },
         };
         break;
@@ -644,6 +677,19 @@ export function serializeFaceCommand(
 ): string {
   const ttl = envelope.command_expires_at - envelope.issued_at;
   if (ttl <= 0 || ttl > 30_000) throw new Error("MQTT_INVALID_MESSAGE");
+  if (envelope.type === "face.enroll") {
+    const p = envelope.payload as Record<string, unknown>;
+    const multi = Object.hasOwn(p, "enroll_mode");
+    if (
+      !validEnrollKeys(p) ||
+      (multi && p.enroll_mode !== "multi_5") ||
+      !faceCaptureTimeoutValid(
+        p.capture_timeout_s,
+        multi ? "multi_5" : "single",
+      )
+    )
+      throw new Error("MQTT_INVALID_MESSAGE");
+  }
   const json = JSON.stringify({
     v: 1,
     device_id: identifier(envelope.device_id),
@@ -886,6 +932,9 @@ export interface FaceCommandResultEvent {
     store_epoch: number;
     generation: number;
     count: number;
+    // Chỉ có với enroll multi_5 completed: 5 ID liên tiếp, template_ids[0] = template_id.
+    template_ids?: number[];
+    pose_tags?: FacePoseTag[];
   };
 }
 
@@ -947,6 +996,26 @@ const eventRootKeys = [
   "payload",
 ];
 
+function validEnrollBatch(fields: Record<string, unknown>) {
+  const ids = fields.template_ids;
+  const tags = fields.pose_tags;
+  return (
+    fields.command_type === "face.enroll" &&
+    fields.outcome === "completed" &&
+    fields.removed === null &&
+    Array.isArray(ids) &&
+    Array.isArray(tags) &&
+    ids.length === faceMultiEnrollCount &&
+    tags.length === faceMultiEnrollCount &&
+    ids[0] === fields.template_id &&
+    ids.every(
+      (id, i) =>
+        isPosUint32(id) && (i === 0 || id === (ids[i - 1] as number) + 1),
+    ) &&
+    tags.every((tag, i) => tag === facePoseTags[i])
+  );
+}
+
 export function parseMqttEvent(
   bytes: Buffer,
   device: string,
@@ -989,20 +1058,25 @@ export function parseMqttEvent(
   const eventId = eventIdentifier(value.event_id);
 
   if (value.type === "face.command_result") {
+    const resultKeys = [
+      "command_id",
+      "command_type",
+      "outcome",
+      "error_code",
+      "template_id",
+      "user_id",
+      "removed",
+      "store_health",
+      "store_epoch",
+      "generation",
+      "count",
+    ];
+    const batch = Object.hasOwn(fields, "template_ids");
     if (
-      !hasExactKeys(fields, [
-        "command_id",
-        "command_type",
-        "outcome",
-        "error_code",
-        "template_id",
-        "user_id",
-        "removed",
-        "store_health",
-        "store_epoch",
-        "generation",
-        "count",
-      ]) ||
+      !(batch
+        ? hasExactKeys(fields, [...resultKeys, "template_ids", "pose_tags"])
+        : hasExactKeys(fields, resultKeys)) ||
+      (batch && !validEnrollBatch(fields)) ||
       typeof fields.command_type !== "string" ||
       !faceCommandTypes.has(fields.command_type as FaceCommandType) ||
       (fields.outcome !== "completed" &&
@@ -1044,6 +1118,12 @@ export function parseMqttEvent(
         store_epoch: fields.store_epoch,
         generation: fields.generation,
         count: fields.count,
+        ...(batch
+          ? {
+              template_ids: [...(fields.template_ids as number[])],
+              pose_tags: [...facePoseTags],
+            }
+          : {}),
       },
     };
   }

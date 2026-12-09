@@ -7,7 +7,7 @@ export async function testDatabase(
   seed?: (client: Connection) => Promise<void>,
   options: {
     legacySchema?: boolean;
-    schemaVersion?: 2 | 3 | 4 | 5 | 6;
+    schemaVersion?: 2 | 3 | 4 | 5 | 6 | 7;
     socketPath?: string;
   } = {},
 ) {
@@ -75,13 +75,20 @@ export async function testDatabase(
             "utf8",
           ),
         );
-      if (options.schemaVersion === 6)
+      if (options.schemaVersion && options.schemaVersion >= 6)
         await client.query(
           readFileSync(
             new URL(
               "../../../database/mariadb/006_face_ai.sql",
               import.meta.url,
             ),
+            "utf8",
+          ),
+        );
+      if (options.schemaVersion === 7)
+        await client.query(
+          readFileSync(
+            new URL("../../../database/mariadb/007_door.sql", import.meta.url),
             "utf8",
           ),
         );

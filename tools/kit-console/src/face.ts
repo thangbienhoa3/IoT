@@ -2,8 +2,11 @@ import { randomUUID } from "node:crypto";
 import { identifier, record } from "./protocol.ts";
 import {
   eventPayloadSha256,
+  faceCaptureTimeoutValid,
   faceDisplayName,
+  facePoseTags,
   serializeFaceCommand,
+  type FaceEnrollMode,
   type FaceCatalogEvent,
   type FaceCommandResultEvent,
   type FaceCommandType,
@@ -39,6 +42,7 @@ export interface FaceCommandRow {
   expected_epoch: number | null;
   expected_generation: number | null;
   capture_timeout_s: number | null;
+  enroll_mode: FaceEnrollMode | null;
   allow_recovery: number;
   cursor_value: number | null;
   status:
@@ -51,6 +55,7 @@ export interface FaceCommandRow {
     | "timed_out";
   error_code: string | null;
   result_template_id: number | null;
+  result_template_count: number | null;
   result_removed: number | null;
   result_epoch: number | null;
   result_generation: number | null;
@@ -109,8 +114,9 @@ export class FaceService {
     private readonly onEvent: (deviceId: string | null, event: string) => void,
   ) {}
 
-  private requireV6() {
-    if (this.store.schemaVersion < 6) throw new Error("FACE_SCHEMA_REQUIRED");
+  // Fail-closed: thiếu migration 008 thì không ghi Face để khỏi rơi pose_tag âm thầm.
+  private requireV8() {
+    if (this.store.schemaVersion < 8) throw new Error("FACE_SCHEMA_REQUIRED");
   }
 
   private async observeStoreStateInTx(
@@ -201,7 +207,7 @@ export class FaceService {
     face: FacePresence,
     receivedAt: number,
   ): Promise<void> {
-    if (this.store.schemaVersion < 6) return;
+    if (this.store.schemaVersion < 8) return;
     const { rollback } = await this.store.transaction(async () => {
       const device = await this.store.get(deviceId);
       if (
@@ -234,7 +240,7 @@ export class FaceService {
     nextSyncCursor?: number | null;
     rollbackDetected?: boolean;
   }> {
-    if (this.store.schemaVersion < 6) {
+    if (this.store.schemaVersion < 8) {
       if (event.type !== "device.test") return { outcome: "rejected" };
       const ok = await this.store.recordDeviceEvent(event, receivedAt);
       return { outcome: ok ? "accepted" : "rejected" };
@@ -437,6 +443,8 @@ export class FaceService {
     userId: string,
     nowDate: Date,
     resetEnrolledAt: boolean,
+    // Chỉ kết quả enroll mới ghi pose_tag; catalog (undefined) giữ nguyên giá trị cũ.
+    poseTag?: string | null,
   ): Promise<void> {
     const existing = await this.store.query(
       `SELECT 1 FROM face_templates
@@ -447,9 +455,9 @@ export class FaceService {
       if (resetEnrolledAt) {
         await this.store.query(
           `UPDATE face_templates
-           SET user_id=?,status='active',enrolled_at=?,deleted_at=NULL,updated_at=?
+           SET user_id=?,status='active',enrolled_at=?,deleted_at=NULL,updated_at=?,pose_tag=?
            WHERE device_id=? AND store_epoch=? AND template_id=?`,
-          [userId, nowDate, nowDate, deviceId, storeEpoch, templateId],
+          [userId, nowDate, nowDate, poseTag ?? null, deviceId, storeEpoch, templateId],
         );
       } else {
         await this.store.query(
@@ -462,9 +470,9 @@ export class FaceService {
     } else {
       await this.store.query(
         `INSERT INTO face_templates
-         (device_id,store_epoch,template_id,user_id,status,enrolled_at,deleted_at,updated_at)
-         VALUES(?,?,?,?,'active',?,NULL,?)`,
-        [deviceId, storeEpoch, templateId, userId, nowDate, nowDate],
+         (device_id,store_epoch,template_id,user_id,status,enrolled_at,deleted_at,updated_at,pose_tag)
+         VALUES(?,?,?,?,'active',?,NULL,?,?)`,
+        [deviceId, storeEpoch, templateId, userId, nowDate, nowDate, poseTag ?? null],
       );
     }
   }
@@ -496,11 +504,14 @@ export class FaceService {
       if (p.outcome === "completed") {
         await this.store.query(
           `UPDATE face_commands
-           SET status='completed',error_code=NULL,result_template_id=?,result_removed=?,
-               result_epoch=?,result_generation=?,finished_at=?,updated_at=?
+           SET status='completed',error_code=NULL,result_template_id=?,result_template_count=?,
+               result_removed=?,result_epoch=?,result_generation=?,finished_at=?,updated_at=?
            WHERE id=?`,
           [
             p.template_id,
+            p.command_type === "face.enroll" && p.template_id !== null
+              ? (p.template_ids?.length ?? 1)
+              : null,
             p.removed,
             p.store_epoch,
             p.generation,
@@ -552,14 +563,18 @@ export class FaceService {
         p.template_id !== null &&
         p.user_id !== null
       ) {
-        await this.upsertFaceTemplateInTx(
-          event.device_id,
-          p.store_epoch,
-          p.template_id,
-          p.user_id,
-          nowDate,
-          true,
-        );
+        // multi_5: 5 dòng (template_ids[i], pose_tags[i]) trong cùng transaction.
+        const ids = p.template_ids ?? [p.template_id];
+        for (const [i, templateId] of ids.entries())
+          await this.upsertFaceTemplateInTx(
+            event.device_id,
+            p.store_epoch,
+            templateId,
+            p.user_id,
+            nowDate,
+            true,
+            p.pose_tags?.[i] ?? null,
+          );
       } else if (p.command_type === "face.delete_template") {
         const templateId = p.template_id ?? cmd?.template_id ?? null;
         if (templateId !== null) {
@@ -755,7 +770,7 @@ export class FaceService {
   }
 
   async handleResult(device: string, result: FaceResultMessage): Promise<void> {
-    if (this.store.schemaVersion < 6) return;
+    if (this.store.schemaVersion < 8) return;
     const nowDate = new Date(this.now());
     const [cmd] = await this.store.query<FaceCommandRow>(
       `SELECT id,command_type,status FROM face_commands
@@ -787,7 +802,7 @@ export class FaceService {
   }
 
   async expire(): Promise<void> {
-    if (this.store.schemaVersion < 6) return;
+    if (this.store.schemaVersion < 8) return;
     const nowDate = new Date(this.now());
     // 1. Lệnh chưa từng được gửi MQTT và đã hết command_expires_at → timed_out.
     await this.store.query(
@@ -820,7 +835,7 @@ export class FaceService {
   }
 
   async revokeDevice(deviceId: string): Promise<void> {
-    if (this.store.schemaVersion < 6) return;
+    if (this.store.schemaVersion < 8) return;
     const nowDate = new Date(this.now());
     await this.store.query(
       `UPDATE face_commands
@@ -839,11 +854,11 @@ export class FaceService {
   }
 
   async pendingForDispatch(): Promise<FaceCommandRow[]> {
-    if (this.store.schemaVersion < 6) return [];
+    if (this.store.schemaVersion < 8) return [];
     return this.store.query<FaceCommandRow>(
       `SELECT id,device_id,account_id,user_id,template_id,command_type,target_boot_id,
-              expected_epoch,expected_generation,capture_timeout_s,allow_recovery,cursor_value,
-              status,issued_at,command_expires_at,result_expires_at
+              expected_epoch,expected_generation,capture_timeout_s,enroll_mode,allow_recovery,
+              cursor_value,status,issued_at,command_expires_at,result_expires_at
        FROM face_commands
        WHERE status='pending' AND dispatched_at IS NULL AND command_expires_at>?
        ORDER BY issued_at,id LIMIT 16`,
@@ -908,6 +923,7 @@ export class FaceService {
             capture_timeout_s: Number(row.capture_timeout_s),
             expected_epoch: Number(row.expected_epoch),
             expected_generation: Number(row.expected_generation),
+            ...(row.enroll_mode === "multi_5" ? { enroll_mode: "multi_5" as const } : {}),
           },
         });
         break;
@@ -1010,7 +1026,7 @@ export class FaceService {
   // --- API quản lý danh bạ theo kit (P0-4) ---
 
   async listKitUsers(accountId: string, deviceId: string) {
-    this.requireV6();
+    this.requireV8();
     identifier(deviceId);
     await this.store.requireOwner(accountId, deviceId);
     const rows = await this.store.query(
@@ -1036,7 +1052,7 @@ export class FaceService {
   }
 
   async createKitUser(accountId: string, deviceId: string, input: unknown) {
-    this.requireV6();
+    this.requireV8();
     identifier(deviceId);
     await this.store.requireOwner(accountId, deviceId);
     const body = record(input);
@@ -1078,7 +1094,7 @@ export class FaceService {
         sync_required: boolean;
       }
     >();
-    if (this.store.schemaVersion < 6 || deviceIds.length === 0) return map;
+    if (this.store.schemaVersion < 8 || deviceIds.length === 0) return map;
     const placeholders = deviceIds.map(() => "?").join(",");
     const states = await this.store.query<FaceDeviceStateRow>(
       `SELECT device_id,last_known_epoch,last_known_generation,last_health,last_count,
@@ -1123,7 +1139,7 @@ export class FaceService {
     deviceId: string,
     live: LiveDeviceSnapshot | undefined,
   ) {
-    this.requireV6();
+    this.requireV8();
     identifier(deviceId);
     await this.store.requireOwner(accountId, deviceId);
     await this.expire();
@@ -1135,7 +1151,7 @@ export class FaceService {
       [deviceId],
     );
     const templates = await this.store.query(
-      `SELECT ft.store_epoch,ft.template_id,ft.user_id,ft.enrolled_at,ft.updated_at,
+      `SELECT ft.store_epoch,ft.template_id,ft.user_id,ft.pose_tag,ft.enrolled_at,ft.updated_at,
               u.display_name
        FROM face_templates ft
        LEFT JOIN device_users du
@@ -1148,9 +1164,9 @@ export class FaceService {
     );
     const commands = await this.store.query<FaceCommandRow>(
       `SELECT id,device_id,account_id,user_id,template_id,command_type,target_boot_id,
-              expected_epoch,expected_generation,capture_timeout_s,allow_recovery,cursor_value,
-              status,error_code,result_template_id,result_removed,result_epoch,result_generation,
-              issued_at,command_expires_at,result_expires_at,dispatched_at,finished_at,updated_at
+              expected_epoch,expected_generation,capture_timeout_s,enroll_mode,allow_recovery,
+              cursor_value,status,error_code,result_template_id,result_template_count,
+              result_removed,result_epoch,result_generation,issued_at,command_expires_at,result_expires_at,dispatched_at,finished_at,updated_at
        FROM face_commands WHERE device_id=?
        ORDER BY issued_at DESC,id DESC LIMIT 30`,
       [deviceId],
@@ -1160,7 +1176,7 @@ export class FaceService {
        WHERE device_id=? AND status='unconfirmed' AND finished_at IS NULL`,
       [deviceId],
     );
-    const capability = !!(live?.online && live.face?.proto_v === 1);
+    const capability = !!(live?.online && live.face);
     const rollbackDetected = !!(
       stateRow &&
       stateRow.rollback_detected_at !== null &&
@@ -1204,6 +1220,7 @@ export class FaceService {
         store_epoch: Number(t.store_epoch),
         template_id: Number(t.template_id),
         user_id: String(t.user_id),
+        pose_tag: t.pose_tag === null ? null : String(t.pose_tag),
         display_name: t.display_name ? String(t.display_name) : null,
         enrolled_at: toIsoOrNull(t.enrolled_at),
         updated_at: toIsoOrNull(t.updated_at),
@@ -1226,11 +1243,14 @@ export class FaceService {
         c.expected_generation === null ? null : Number(c.expected_generation),
       capture_timeout_s:
         c.capture_timeout_s === null ? null : Number(c.capture_timeout_s),
+      enroll_mode: c.enroll_mode ?? null,
       allow_recovery: Boolean(c.allow_recovery),
       status: c.status,
       error_code: c.error_code,
       result_template_id:
         c.result_template_id === null ? null : Number(c.result_template_id),
+      result_template_count:
+        c.result_template_count == null ? null : Number(c.result_template_count),
       result_removed:
         c.result_removed === null ? null : Number(c.result_removed),
       result_epoch: c.result_epoch === null ? null : Number(c.result_epoch),
@@ -1262,8 +1282,7 @@ export class FaceService {
     )
       throw new Error("MQTT_KIT_UNCLAIMED");
     if (!live?.online || !live.boot_id) throw new Error("MQTT_OFFLINE");
-    if (!live.face || live.face.proto_v !== 1)
-      throw new Error("FACE_UNSUPPORTED");
+    if (!live.face) throw new Error("FACE_UNSUPPORTED");
     if (live.ota?.ota_state === "busy") throw new Error("OTA_BUSY");
     if (live.ota?.ota_state === "pending_verify")
       throw new Error("OTA_PENDING_VERIFY");
@@ -1317,21 +1336,31 @@ export class FaceService {
     live: LiveDeviceSnapshot | undefined,
     input: unknown,
   ) {
-    this.requireV6();
+    this.requireV8();
     identifier(deviceId);
     const body = record(input);
     const userId = identifier(body.user_id);
     const expectedEpoch = requireNonNegSafeInt(body.expected_epoch);
     const expectedGeneration = requireNonNegSafeInt(body.expected_generation);
-    const captureTimeoutS =
-      body.capture_timeout_s === undefined ? 30 : body.capture_timeout_s;
-    if (
-      typeof captureTimeoutS !== "number" ||
-      !Number.isInteger(captureTimeoutS) ||
-      captureTimeoutS < 10 ||
-      captureTimeoutS > 60
-    )
+    // Mặc định multi_5 khi kit quảng bá proto_v 2, ngược lại single (tương thích v1.1).
+    const protoV = live?.face?.proto_v ?? 1;
+    const enrollMode =
+      body.enroll_mode === undefined
+        ? protoV >= 2
+          ? "multi_5"
+          : "single"
+        : body.enroll_mode;
+    if (enrollMode !== "single" && enrollMode !== "multi_5")
       throw new Error("INVALID_REQUEST");
+    const captureTimeoutS =
+      body.capture_timeout_s === undefined
+        ? enrollMode === "multi_5"
+          ? 60
+          : 30
+        : body.capture_timeout_s;
+    if (!faceCaptureTimeoutValid(captureTimeoutS, enrollMode))
+      throw new Error("INVALID_REQUEST");
+    const slots = enrollMode === "multi_5" ? facePoseTags.length : 1;
 
     await this.expire();
     return this.store.transaction(async () => {
@@ -1347,6 +1376,20 @@ export class FaceService {
         [deviceId, userId],
       );
       if (!member.length) throw new Error("USER_NOT_FOUND");
+      // live.face đã được assertMutableReadyInTx xác nhận.
+      const face = live!.face!;
+      if (enrollMode === "multi_5" && face.proto_v < 2)
+        throw new Error("UNSUPPORTED_ENROLL_MODE");
+      // Chặn sớm trước khi bắt người dùng đứng chụp; firmware vẫn tự kiểm lại.
+      if (face.count + slots > face.capacity) throw new Error("DATABASE_FULL");
+      const [owned] = await this.store.query<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM face_templates
+         WHERE device_id=? AND store_epoch=? AND user_id=? AND status='active' FOR UPDATE`,
+        // expectedEpoch đã được assertMutableReadyInTx đối chiếu với epoch hiện tại;
+        // dòng epoch cũ chưa sync dọn không còn trên kit.
+        [deviceId, expectedEpoch, userId],
+      );
+      if (Number(owned?.n ?? 0) + slots > 5) throw new Error("USER_LIMIT");
 
       const id = randomUUID();
       const issued = Math.floor(this.now() / 1000) * 1000;
@@ -1355,9 +1398,9 @@ export class FaceService {
       await this.store.query(
         `INSERT INTO face_commands
          (id,device_id,account_id,user_id,command_type,target_boot_id,
-          expected_epoch,expected_generation,capture_timeout_s,allow_recovery,
+          expected_epoch,expected_generation,capture_timeout_s,enroll_mode,allow_recovery,
           status,issued_at,command_expires_at,result_expires_at)
-         VALUES(?,?,?,?,'face.enroll',?,?,?,?,0,'pending',?,?,?)`,
+         VALUES(?,?,?,?,'face.enroll',?,?,?,?,?,0,'pending',?,?,?)`,
         [
           id,
           deviceId,
@@ -1367,6 +1410,7 @@ export class FaceService {
           expectedEpoch,
           expectedGeneration,
           captureTimeoutS,
+          enrollMode,
           new Date(issued),
           new Date(commandExpires),
           new Date(resultExpires),
@@ -1387,7 +1431,7 @@ export class FaceService {
     live: LiveDeviceSnapshot | undefined,
     input: unknown,
   ) {
-    this.requireV6();
+    this.requireV8();
     identifier(deviceId);
     if (!/^[1-9]\d{0,9}$/.test(templateIdRaw)) throw new Error("INVALID_REQUEST");
     const templateId = Number(templateIdRaw);
@@ -1442,7 +1486,7 @@ export class FaceService {
     live: LiveDeviceSnapshot | undefined,
     input: unknown,
   ) {
-    this.requireV6();
+    this.requireV8();
     identifier(deviceId);
     const userId = identifier(userIdRaw);
     const body = record(input);
@@ -1499,7 +1543,7 @@ export class FaceService {
     live: LiveDeviceSnapshot | undefined,
     input: unknown,
   ) {
-    this.requireV6();
+    this.requireV8();
     identifier(deviceId);
     const body = record(input);
     const expectedEpoch = requireNonNegSafeInt(body.expected_epoch);
@@ -1553,7 +1597,7 @@ export class FaceService {
     live: LiveDeviceSnapshot | undefined,
     cursor = 0,
   ) {
-    this.requireV6();
+    this.requireV8();
     identifier(deviceId);
     await this.expire();
     return this.store.transaction(async () => {
@@ -1567,8 +1611,7 @@ export class FaceService {
       )
         throw new Error("MQTT_KIT_UNCLAIMED");
       if (!live?.online || !live.boot_id) throw new Error("MQTT_OFFLINE");
-      if (!live.face || live.face.proto_v !== 1)
-        throw new Error("FACE_UNSUPPORTED");
+      if (!live.face) throw new Error("FACE_UNSUPPORTED");
       const [active] = await this.store.query(
         `SELECT 1 FROM face_commands WHERE device_id=? AND command_type='face.sync'
          AND status IN ('pending','sent') LIMIT 1`,
@@ -1608,8 +1651,8 @@ export class FaceService {
     nextCursor: number,
     live: LiveDeviceSnapshot | undefined,
   ): Promise<void> {
-    if (this.store.schemaVersion < 6) return;
-    if (!live?.online || !live.boot_id || live.face?.proto_v !== 1) return;
+    if (this.store.schemaVersion < 8) return;
+    if (!live?.online || !live.boot_id || !live.face) return;
     const [prior] = await this.store.query<{
       account_id: string;
       target_boot_id: string;
@@ -1632,7 +1675,7 @@ export class FaceService {
   }
 
   async acknowledgeRollback(accountId: string, deviceId: string) {
-    this.requireV6();
+    this.requireV8();
     identifier(deviceId);
     return this.store.transaction(async () => {
       await this.store.requireOwner(accountId, deviceId);
@@ -1682,7 +1725,7 @@ export class FaceService {
     deviceId: string,
     query: { limit?: unknown; offset?: unknown } = {},
   ) {
-    this.requireV6();
+    this.requireV8();
     identifier(deviceId);
     await this.store.requireOwner(accountId, deviceId);
     const limitRaw = query.limit === undefined ? 50 : Number(query.limit);

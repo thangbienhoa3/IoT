@@ -83,13 +83,14 @@ export class Store {
       );
       if (
         version[0]?.version !== 1 ||
-        version.length > 7 ||
+        version.length > 8 ||
         (version.length >= 2 && version[1]?.version !== 2) ||
         (version.length >= 3 && version[2]?.version !== 3) ||
         (version.length >= 4 && version[3]?.version !== 4) ||
         (version.length >= 5 && version[4]?.version !== 5) ||
         (version.length >= 6 && version[5]?.version !== 6) ||
-        (version.length === 7 && version[6]?.version !== 7) ||
+        (version.length >= 7 && version[6]?.version !== 7) ||
+        (version.length === 8 && version[7]?.version !== 8) ||
         (options.requireWebAuth && version.length < 4)
       )
         throw new Error("SCHEMA_VERSION_MISMATCH");

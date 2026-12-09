@@ -653,7 +653,7 @@ export class MqttBackend {
         return (
           live.online &&
           live.boot_id === row.target_boot_id &&
-          live.face?.proto_v === 1 &&
+          !!live.face &&
           this.now() <
             Date.parse(String(row.command_expires_at).replace(" ", "T") + "Z")
         );

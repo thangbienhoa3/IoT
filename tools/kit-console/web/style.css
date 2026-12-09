@@ -1029,6 +1029,11 @@ textarea {
   max-width: 220px;
 }
 
+.face-mode {
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
 .face-actions {
   display: flex;
   align-items: center;

@@ -7,7 +7,9 @@ import { pathToFileURL } from "node:url";
 import { mqttConfigFromEnv, type MqttConfig } from "./mqtt-config.ts";
 import {
   doorResultErrors,
+  facePoseTags,
   parseDoorCommand,
+  parseFaceCommand,
   stamp,
   type DoorError,
 } from "./mqtt-protocol.ts";
@@ -163,6 +165,102 @@ export function simulateMqttDoor(
   };
 }
 
+// Kit Face giả lập: enroll hoàn tất ngay (không camera), multi_5 trả 5 ID liên tiếp kèm pose_tags.
+export function simulateMqttFace(
+  config: MqttConfig,
+  device: string,
+  protoV: 1 | 2 = 2,
+) {
+  identifier(device);
+  const boot = randomUUID();
+  const topic = `door/v1/devices/${device}`;
+  const options = { qos: 1 as const, retain: false };
+  const store = { count: 0, epoch: 1, generation: 0, next: 1, seq: 0 };
+  const done = new Set<string>();
+  const presence = () =>
+    JSON.stringify({
+      v: 1,
+      device_id: device,
+      boot_id: boot,
+      status: "online",
+      timestamp: stamp(Date.now()),
+      running_partition: "ota_0",
+      app_version: "0.3.0",
+      ota_state: "valid",
+      face: {
+        proto_v: protoV,
+        health: "healthy",
+        count: store.count,
+        capacity: 32,
+        epoch: store.epoch,
+        generation: store.generation,
+        camera_ok: true,
+        outbox_pending: 0,
+        outbox_dropped: 0,
+      },
+    });
+  const client = mqtt.connect({
+    ...config,
+    protocol: "mqtts",
+    protocolVersion: 4,
+    rejectUnauthorized: true,
+    clientId: device,
+    reconnectPeriod: 0,
+  });
+  const announce = () =>
+    client.publish(topic + "/presence", presence(), { ...options, retain: true });
+  client.on("connect", () =>
+    client.subscribe(topic + "/commands", { qos: 1 }, (error) => {
+      if (error) client.end(true);
+      else announce();
+    }),
+  );
+  client.on("message", (receivedTopic, bytes, packet) => {
+    if (receivedTopic !== topic + "/commands" || packet.retain) return;
+    const parsed = parseFaceCommand(bytes, device, boot, Date.now());
+    if (!parsed.ok || parsed.command.type !== "face.enroll") return;
+    const command = parsed.command;
+    if (done.has(command.command_id)) return;
+    done.add(command.command_id);
+    const multi =
+      protoV >= 2 && command.payload.enroll_mode === "multi_5";
+    const first = store.next;
+    const ids = multi ? facePoseTags.map((_, i) => first + i) : [first];
+    store.next += ids.length;
+    store.count += ids.length;
+    store.generation += 1;
+    client.publish(
+      topic + "/events",
+      JSON.stringify({
+        v: 1,
+        event_id: `${boot}-${++store.seq}`,
+        device_id: device,
+        boot_id: boot,
+        type: "face.command_result",
+        timestamp: stamp(Date.now()),
+        payload: {
+          command_id: command.command_id,
+          command_type: "face.enroll",
+          outcome: "completed",
+          error_code: null,
+          template_id: first,
+          user_id: command.payload.user_id,
+          removed: null,
+          store_health: "healthy",
+          store_epoch: store.epoch,
+          generation: store.generation,
+          count: store.count,
+          ...(multi ? { template_ids: ids, pose_tags: facePoseTags } : {}),
+        },
+      }),
+      options,
+    );
+    announce();
+  });
+  client.on("error", () => console.error("Lỗi kết nối MQTT của kit mô phỏng."));
+  return { client, boot, stop: () => client.end() };
+}
+
 async function simulateWebSocket() {
   const base = process.env.KIT_SERVER ?? "http://localhost:8080";
   const device_id = `sim-${randomUUID().slice(0, 8)}`;
@@ -233,7 +331,18 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   const config = mqttConfigFromEnv();
-  if (config) {
+  const faceProto = process.env.KIT_SIM_FACE_PROTO;
+  if (config && faceProto !== undefined) {
+    if (faceProto !== "1" && faceProto !== "2")
+      throw new Error("KIT_SIM_FACE_PROTO chỉ nhận 1 hoặc 2");
+    const simulator = simulateMqttFace(
+      config,
+      identifier(process.env.KIT_SIM_DEVICE_ID),
+      Number(faceProto) as 1 | 2,
+    );
+    process.once("SIGINT", simulator.stop);
+    process.once("SIGTERM", simulator.stop);
+  } else if (config) {
     const forcedError = process.env.KIT_SIM_DOOR_ERROR as DoorError | undefined;
     if (forcedError !== undefined && !doorResultErrors.has(forcedError))
       throw new Error("KIT_SIM_DOOR_ERROR không hợp lệ");

@@ -375,7 +375,7 @@ export class KitService {
         boot_id: boot ?? null,
         ...(live?.ota ?? {}),
         face_supported: !!(
-          presence === "online" && live?.face?.proto_v === 1
+          presence === "online" && live?.face
         ),
         face: live?.face ?? null,
         door: live?.door ?? null,
