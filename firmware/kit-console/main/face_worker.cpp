@@ -793,8 +793,8 @@ void Worker::watch(uint64_t now) {
         notice(Icon::kAligning,
                quality != EnrollGuidance::kHoldStill ? guide_text(quality)
                : !pose.valid                         ? guide_text(EnrollGuidance::kCenterFace)
-               : run_match                           ? "Đã phát hiện khuôn mặt\nĐang nhận diện..."
-                                                     : "Đã phát hiện khuôn mặt",
+               : run_match ? "Đã phát hiện khuôn mặt\nĐang nhận diện..."
+                           : "Đã phát hiện khuôn mặt",
                now, false, 0, 0, 0, PoseCue::kNone, detect_notice_ms);
     }
     // Trong cooldown sự kiện hoặc khi kho chưa có mẫu: bỏ MFN_S8_V1 nhưng vẫn báo LCD và đèn.

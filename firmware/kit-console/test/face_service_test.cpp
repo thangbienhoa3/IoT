@@ -400,9 +400,7 @@ void unmatched_confirm() {
         auto frame = frames.frame();
         assert(!frame.observe(MatchStatus::kUnknown));
     }
-    {
-        auto frame = frames.frame();
-    }
+    { auto frame = frames.frame(); }
     for (int i = 0; i < 2; ++i) {
         auto frame = frames.frame();
         assert(!frame.observe(MatchStatus::kUnknown));
