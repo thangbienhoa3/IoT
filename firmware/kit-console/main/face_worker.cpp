@@ -1,5 +1,6 @@
 #include "face_worker.hpp"
 #include "door_output.hpp"
+#include "speaker.hpp"
 
 #include "camera_ov3660.hpp"
 #include "esp_heap_caps.h"
@@ -193,6 +194,7 @@ class Worker {
     // Bộ đệm phiên 5 góc nằm trong Worker cấp phát trên PSRAM; hủy sạch khi phiên kết thúc.
     MultiAngleEnrollTracker multi_;
     PoseSmoother pose_smoother_;
+    UnmatchedConfirm unmatched_;
     Embedding raw_{}, averaged_{};
     std::vector<FaceBox> boxes_;
     std::vector<FaceLandmarks> landmarks_;
@@ -306,6 +308,8 @@ void Worker::save_labels() {
 }
 
 void Worker::finish(const FaceCommand &cmd, FaceCommandState state, FaceError error) {
+    // Mọi kết thúc sau khi lệnh đã vào worker đều đi qua đây; phát ngay cả khi MQTT đang rớt.
+    speaker::play(kit::face_chime(cmd.kind, state, error, false));
     std::lock_guard lock(shared.mutex);
     shared.replies.push_back({cmd, state, error});
     if (state != FaceCommandState::kCapturing) {
@@ -460,6 +464,7 @@ void Worker::command(FaceCommand cmd, FaceOutboxClock clock) {
     step_banner_until_ = 0;
     multi_.reset();
     pose_smoother_.reset();
+    unmatched_.reset(); // Khung watch sau phiên đăng ký không nối chuỗi với khung trước phiên.
     if (multi)
         multi_.start(clock.monotonic_ms);
     finish(*enrolled_, FaceCommandState::kCapturing, FaceError::kNone);
@@ -762,6 +767,7 @@ void Worker::watch(uint64_t now) {
         now < next_frame_ || (notice_.enroll && now < notice_.until && notice_.stamp == stamp()))
         return;
     next_frame_ = now + CONFIG_KIT_FACE_MATCH_INTERVAL_MS;
+    auto streak = unmatched_.frame();
     auto frame = cam::capture();
     if (!capture_boxes(frame)) {
         frame.release();
@@ -775,12 +781,20 @@ void Worker::watch(uint64_t now) {
         return;
     now = now_ms();
     led_activity_until_ = std::max(led_activity_until_, now + 150);
+    // Cùng cổng khung hình lúc đăng ký: mặt quá sát/cắt mép/lệch hoặc landmark hỏng cho embedding
+    // lệch hẳn mẫu nên không extract(), chỉ nhắc căn chỉnh và không phát sự kiện.
+    const auto quality = guidance_.evaluate_enroll_frame(boxes_).guidance;
+    const auto pose = estimate_pose(landmarks_[selection.selected_index]);
+    const bool framed = quality == EnrollGuidance::kHoldStill && pose.valid;
     const bool has_templates = store_->status().count > 0;
-    const bool run_match = has_templates && (!mfn_ready_ || now >= next_watch_);
+    const bool run_match = framed && has_templates && (!mfn_ready_ || now >= next_watch_);
     if (face_watch_can_show_detect(notice_.stamp, stamp(), notice_.enroll, notice_.icon, now,
                                    notice_.until)) {
         notice(Icon::kAligning,
-               run_match ? "Đã phát hiện khuôn mặt\nĐang nhận diện..." : "Đã phát hiện khuôn mặt",
+               quality != EnrollGuidance::kHoldStill ? guide_text(quality)
+               : !pose.valid                         ? guide_text(EnrollGuidance::kCenterFace)
+               : run_match ? "Đã phát hiện khuôn mặt\nĐang nhận diện..."
+                           : "Đã phát hiện khuôn mặt",
                now, false, 0, 0, 0, PoseCue::kNone, detect_notice_ms);
     }
     // Trong cooldown sự kiện hoặc khi kho chưa có mẫu: bỏ MFN_S8_V1 nhưng vẫn báo LCD và đèn.
@@ -799,7 +813,17 @@ void Worker::watch(uint64_t now) {
         return;
     now = now_ms();
     led_activity_until_ = std::max(led_activity_until_, now + 150);
-    if (now < next_watch_)
+    const auto &box = boxes_[selection.selected_index];
+    // Log chẩn đoán để đo phân bố điểm (TAR/FAR theo góc, khoảng cách) trước khi chỉnh
+    // match_threshold/match_margin; không in user_id.
+    ESP_LOGI(tag,
+             "match st=%u best=%.3f second=%.3f margin=%.3f tpl=%u w=%d h=%d yaw=%.2f "
+             "pitch=%.2f roll=%.1f",
+             static_cast<unsigned>(match.status), match.best_score,
+             match.has_second_user ? match.second_score : -1.0f, match.margin,
+             static_cast<unsigned>(match.nearest_template_id), box.width(), box.height(), pose.yaw,
+             pose.pitch, pose.roll_deg);
+    if (now < next_watch_ || !streak.observe(match.status))
         return;
     next_watch_ = now + watch_gap_ms;
     auto clock = clock_at(now);
@@ -825,6 +849,7 @@ void Worker::watch(uint64_t now) {
     if ((matched || ambiguous) && match.has_second_user)
         event.margin = std::clamp(match.margin, 0.0f, 2.0f);
     append(event, clock);
+    speaker::play(kit::face_watch_chime(event.kind));
     char text[sizeof(notice_.text)]{};
     if (matched)
         format_face_match(text, sizeof(text), match.user_id, labels_.find(match.user_id));
@@ -836,6 +861,7 @@ void Worker::watch(uint64_t now) {
 }
 
 void Worker::close_camera() {
+    unmatched_.reset(); // Pause OTA đóng camera ngoài watch(); khung sau không còn liên tiếp.
     if (camera_ok_)
         cam::deinit();
     camera_ok_ = false;

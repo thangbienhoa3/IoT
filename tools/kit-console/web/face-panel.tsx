@@ -222,6 +222,7 @@ const errorLabels = new Map(
     BOOT_CHANGED: "Kit đã đổi phiên khởi động.",
     FACE_UNSUPPORTED: "Kit chưa hỗ trợ Face AI v1.1.",
     UNSUPPORTED_ENROLL_MODE: "Firmware kit chưa hỗ trợ đăng ký 5 góc.",
+    MULTI_5_REQUIRED: "Kit này chỉ nhận đăng ký 5 góc.",
     FACE_SCHEMA_REQUIRED:
       "Cơ sở dữ liệu chưa chạy migration 008 cho đăng ký nhiều góc.",
     DATABASE_FULL: "Kho trên kit không đủ chỗ cho số mẫu cần đăng ký.",
@@ -832,6 +833,7 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
                       type="button"
                       className="segmented-btn"
                       aria-pressed={enrollMode === "single"}
+                      disabled={multiSupported}
                       onClick={() => chooseMode("single")}
                     >
                       1 góc nhanh

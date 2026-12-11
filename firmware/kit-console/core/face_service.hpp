@@ -132,6 +132,46 @@ struct MatchResult {
     uint32_t nearest_template_id = 0;
 };
 
+// Chỉ phát "Người lạ"/"Không rõ danh tính" khi đủ `frames` khung liên tiếp đều không khớp;
+// khung mất mặt hoặc chưa đạt chất lượng phải gọi reset() để đếm lại từ đầu.
+class UnmatchedConfirm {
+  public:
+    static constexpr unsigned kFrames = 3;
+    // Mỗi khung watch mở một Frame; khung kết thúc mà chưa gọi observe() thì cắt chuỗi liên tiếp,
+    // nên mọi nhánh thoát sớm (thêm sau này cũng vậy) không cần nhớ tự reset().
+    class Frame {
+      public:
+        explicit Frame(UnmatchedConfirm &owner) : owner_(owner) {}
+        Frame(const Frame &) = delete;
+        Frame &operator=(const Frame &) = delete;
+        ~Frame() {
+            if (!observed_)
+                owner_.reset();
+        }
+        bool observe(MatchStatus status) {
+            observed_ = true;
+            return owner_.observe(status);
+        }
+
+      private:
+        UnmatchedConfirm &owner_;
+        bool observed_ = false;
+    };
+    Frame frame() { return Frame(*this); }
+    void reset() { streak_ = 0; }
+    // Trả true nếu được phép phát sự kiện cho kết quả này.
+    bool observe(MatchStatus status) {
+        if (status == MatchStatus::kMatched || ++streak_ >= kFrames) {
+            streak_ = 0;
+            return true;
+        }
+        return false;
+    }
+
+  private:
+    unsigned streak_ = 0;
+};
+
 class FaceService {
   public:
     explicit FaceService(FaceConfig config = {});

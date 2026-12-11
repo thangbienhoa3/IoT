@@ -40,6 +40,7 @@
 #include "lwip/sockets.h"
 #include "mqtt_transport.hpp"
 #include "ota_updater.hpp"
+#include "speaker.hpp"
 #endif
 #include <atomic>
 #include <cstdio>
@@ -999,6 +1000,7 @@ void process(const Event &e) {
 extern "C" void app_main() {
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
     door_output::init();
+    speaker::init();
 #endif
 #ifdef CONFIG_KIT_FACE_AI
     memory_monitor::init();

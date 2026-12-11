@@ -1380,6 +1380,9 @@ export class FaceService {
       const face = live!.face!;
       if (enrollMode === "multi_5" && face.proto_v < 2)
         throw new Error("UNSUPPORTED_ENROLL_MODE");
+      // Mẫu 1 góc khó khớp khi đứng thấp/cao hoặc nghiêng đầu; kit hỗ trợ 5 góc thì bắt buộc dùng.
+      if (enrollMode === "single" && face.proto_v >= 2)
+        throw new Error("MULTI_5_REQUIRED");
       // Chặn sớm trước khi bắt người dùng đứng chụp; firmware vẫn tự kiểm lại.
       if (face.count + slots > face.capacity) throw new Error("DATABASE_FULL");
       const [owned] = await this.store.query<{ n: number }>(

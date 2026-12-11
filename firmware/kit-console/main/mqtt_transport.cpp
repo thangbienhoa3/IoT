@@ -2,6 +2,7 @@
 #include "board.hpp"
 #include "door_output.hpp"
 #include "ota_updater.hpp"
+#include "speaker.hpp"
 #ifdef CONFIG_KIT_FACE_AI
 #include "display.hpp"
 #include "face_worker.hpp"
@@ -625,21 +626,35 @@ const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, ui
             kit::mqtt::face_command(input, device_id, boot, clock_synced(), utc_now());
         if (face.handled) {
             const auto &cmd = face.command;
-            if (cmd.id.empty()) {
+            // Điểm bàn giao trước worker: mọi kết quả không gửi được sang worker đi qua đây.
+            // Sau khi vào worker, Worker::finish() lo chuông.
+            const auto reject_face = [&](FaceCommandState state, FaceError error, bool duplicate) {
+                report_face(cmd, state, error);
+                speaker::play(kit::face_chime(cmd.kind, state, error, duplicate));
+            };
+            const auto reject = [&](FaceError error) {
+                reject_face(FaceCommandState::kFailed, error, false);
+            };
+            if (cmd.id.empty()) { // Không có id để báo về: bỏ im lặng.
                 ++drops;
                 return state("MQTT_ONLINE");
             }
             if (face.error != FaceError::kNone && face.error != FaceError::kExpired) {
-                report_face(cmd, FaceCommandState::kFailed, face.error);
+                reject(face.error);
                 return state("MQTT_ONLINE");
             }
             if (!face_commands) {
-                report_face(cmd, FaceCommandState::kFailed, FaceError::kFaceBusy);
+                reject(FaceError::kFaceBusy);
                 return state("MQTT_ONLINE");
             }
             const auto reservation = face_commands->reserve(cmd, utc_now());
-            if (!reservation.inserted) {
-                report_face(cmd, reservation.state, reservation.error);
+            switch (reservation.outcome) {
+            case kit::mqtt::ReserveOutcome::kInserted:
+                break;
+            case kit::mqtt::ReserveOutcome::kDuplicate:
+            case kit::mqtt::ReserveOutcome::kRejected:
+                reject_face(reservation.state, reservation.error,
+                            reservation.outcome == kit::mqtt::ReserveOutcome::kDuplicate);
                 return state("MQTT_ONLINE");
             }
             auto error = FaceError::kNone;
@@ -653,7 +668,7 @@ const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, ui
                 error = FaceError::kFaceBusy;
             if (error != FaceError::kNone) {
                 face_commands->update(cmd, FaceCommandState::kFailed, error, utc_now());
-                report_face(cmd, FaceCommandState::kFailed, error);
+                reject(error);
             }
             return state("MQTT_ONLINE");
         }

@@ -243,6 +243,7 @@ test("FMA-BE-01 enroll 5 góc: mặc định multi_5 với proto_v 2, lưu 5 pos
     [{ enroll_mode: "multi_5", capture_timeout_s: 91 }, "INVALID_REQUEST"],
     [{ enroll_mode: "single", capture_timeout_s: 61 }, "INVALID_REQUEST"],
     [{ enroll_mode: "multi_3" }, "INVALID_REQUEST"],
+    [{ enroll_mode: "single" }, "MULTI_5_REQUIRED"],
   ] as const) {
     const r = await enroll("kit-face", {
       user_id: user,

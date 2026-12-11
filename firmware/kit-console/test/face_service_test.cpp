@@ -375,9 +375,44 @@ void enroll_guidance_and_hold() {
     assert(hold.observe(G::kHoldStill, &c, 13000, output));
 }
 
+void unmatched_confirm() {
+    UnmatchedConfirm confirm;
+    assert(confirm.observe(MatchStatus::kMatched));
+    assert(!confirm.observe(MatchStatus::kUnknown));
+    assert(!confirm.observe(MatchStatus::kAmbiguous));
+    assert(confirm.observe(MatchStatus::kUnknown));
+    // Đã phát thì đếm lại; khung kém chất lượng chen giữa cũng cắt chuỗi.
+    assert(!confirm.observe(MatchStatus::kUnknown));
+    assert(!confirm.observe(MatchStatus::kUnknown));
+    confirm.reset();
+    assert(!confirm.observe(MatchStatus::kUnknown));
+    // Khớp phát ngay và xóa chuỗi không khớp trước đó.
+    assert(confirm.observe(MatchStatus::kMatched));
+    assert(!confirm.observe(MatchStatus::kUnknown));
+
+    // Khung watch không tới được observe() (extract lỗi, store chưa sẵn sàng, ...) cắt chuỗi.
+    UnmatchedConfirm frames;
+    {
+        auto frame = frames.frame();
+        assert(!frame.observe(MatchStatus::kUnknown));
+    }
+    {
+        auto frame = frames.frame();
+        assert(!frame.observe(MatchStatus::kUnknown));
+    }
+    { auto frame = frames.frame(); }
+    for (int i = 0; i < 2; ++i) {
+        auto frame = frames.frame();
+        assert(!frame.observe(MatchStatus::kUnknown));
+    }
+    auto third = frames.frame();
+    assert(third.observe(MatchStatus::kUnknown));
+}
+
 } // namespace
 
 int main() {
+    unmatched_confirm();
     enroll_guidance_and_hold();
     config_and_normalization();
     lifecycle_and_capacity();

@@ -243,10 +243,14 @@ class PendingEvents {
     }
 };
 
+// Tách rõ lệnh trùng (QoS 1 gửi lại, im lặng) với lệnh mới bị từ chối (phải báo lỗi).
+// Xử lý bằng switch không có default để -Wswitch bắt nhánh bị bỏ sót.
+enum class ReserveOutcome : uint8_t { kInserted, kDuplicate, kRejected };
+
 class FaceCommandDedupCache {
   public:
     struct Reservation {
-        bool inserted = false;
+        ReserveOutcome outcome = ReserveOutcome::kRejected;
         FaceCommandState state = FaceCommandState::kQueued;
         FaceError error = FaceError::kNone;
     };
@@ -262,18 +266,22 @@ class FaceCommandDedupCache {
             } else if (entry.command.id == command.id && entry.command.device == command.device &&
                        entry.command.boot == command.boot) {
                 if (!entry.command.same_content(command))
-                    return {false, FaceCommandState::kFailed, FaceError::kDuplicateConflict};
-                return {false, entry.state, entry.error};
+                    return {ReserveOutcome::kRejected, FaceCommandState::kFailed,
+                            FaceError::kDuplicateConflict};
+                return {ReserveOutcome::kDuplicate, entry.state, entry.error};
             }
         }
+        const auto reject = [](FaceError error) -> Reservation {
+            return {ReserveOutcome::kRejected, FaceCommandState::kFailed, error};
+        };
         if (command.id.empty() || command.kind == FaceCommandKind::kNone)
-            return {false, FaceCommandState::kFailed, FaceError::kInvalidCommand};
+            return reject(FaceError::kInvalidCommand);
         if (now >= command.expires)
-            return {false, FaceCommandState::kFailed, FaceError::kExpired};
+            return reject(FaceError::kExpired);
         if (!free)
-            return {false, FaceCommandState::kFailed, FaceError::kFaceBusy};
+            return reject(FaceError::kFaceBusy);
         free->command = command;
-        return {true};
+        return {ReserveOutcome::kInserted};
     }
 
     bool update(const FaceCommand &command, FaceCommandState state, FaceError error, int64_t now) {
@@ -315,9 +323,9 @@ class DoorCommandDedupCache {
         door::Error error = door::Error::kBusy;
     };
     struct Reservation {
-        Entry *entry = nullptr;
+        ReserveOutcome outcome = ReserveOutcome::kRejected;
+        Entry *entry = nullptr; // Khác null với kInserted và kDuplicate.
         door::Error error = door::Error::kNone;
-        bool inserted = false;
     };
 
     Reservation reserve(const DoorCommand &command, int64_t now, const Entry *active = nullptr) {
@@ -335,18 +343,19 @@ class DoorCommandDedupCache {
                     entry.command.expires != command.expires ||
                     entry.command.duration_ms != command.duration_ms ||
                     std::string_view(entry.command.device) != command.device)
-                    return {nullptr, Error::kDuplicateConflict};
-                return {&entry};
+                    return {ReserveOutcome::kRejected, nullptr, Error::kDuplicateConflict};
+                return {ReserveOutcome::kDuplicate, &entry};
             }
         }
         if (now >= command.expires)
-            return {nullptr, Error::kExpired};
+            return {ReserveOutcome::kRejected, nullptr, Error::kExpired};
+        // Entry chưa hết hạn không bị dọn, nên trúng bloom ở đây là xung đột hoặc dương tính giả.
         if (seen(command.id))
-            return {nullptr, Error::kDuplicateConflict};
+            return {ReserveOutcome::kRejected, nullptr, Error::kDuplicateConflict};
         if (!free)
-            return {nullptr, Error::kBusy};
+            return {ReserveOutcome::kRejected, nullptr, Error::kBusy};
         free->command = command;
-        return {free, Error::kNone, true};
+        return {ReserveOutcome::kInserted, free};
     }
 
     void remember_trigger(Entry &entry) {
