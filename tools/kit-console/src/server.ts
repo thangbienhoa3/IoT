@@ -68,6 +68,8 @@ const errorMessages: Record<string, string> = {
     "Kit chưa hỗ trợ giao thức Face AI v1.1 hoặc chưa quảng bá capability.",
   UNSUPPORTED_ENROLL_MODE:
     "Firmware kit chưa hỗ trợ đăng ký 5 góc; hãy chọn 1 góc hoặc cập nhật firmware.",
+  MULTI_5_REQUIRED:
+    "Kit hỗ trợ đăng ký 5 góc nên không nhận đăng ký 1 góc; hãy chọn 5 góc.",
   DATABASE_FULL: "Kho khuôn mặt trên kit không đủ chỗ cho số mẫu cần đăng ký.",
   USER_LIMIT: "Người dùng sẽ vượt quá 5 mẫu khuôn mặt; hãy xóa bớt mẫu cũ.",
   FACE_BUSY: "Kit đang xử lý một lệnh Face AI khác.",
@@ -228,6 +230,7 @@ export async function createServer(options: {
         FACE_SCHEMA_REQUIRED: 503,
         FACE_UNSUPPORTED: 409,
         UNSUPPORTED_ENROLL_MODE: 400,
+        MULTI_5_REQUIRED: 400,
         DATABASE_FULL: 409,
         USER_LIMIT: 409,
         FACE_BUSY: 409,
