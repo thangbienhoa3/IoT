@@ -7,6 +7,7 @@
 #include "freertos/semphr.h"
 #include "mqtt_delivery.hpp"
 #include "sdkconfig.h"
+#include "speaker.hpp"
 #include <cstring>
 #include <ctime>
 
@@ -94,15 +95,29 @@ Report command(const kit::mqtt::DoorParse &parsed, bool ota_busy, bool pending_v
     Report report;
     std::memcpy(report.id, cmd.id, sizeof(report.id));
     report.error = parsed.error;
-    if (parsed.error != Error::kNone && parsed.error != Error::kExpired)
+    // Điểm thoát duy nhất: mọi nhánh trả kết quả đều phát chuông qua chính sách trong core/.
+    const auto finish = [&](bool duplicate) {
+        speaker::play(kit::door_chime(report.status, report.error, duplicate));
         return report;
+    };
+    if (parsed.error != Error::kNone && parsed.error != Error::kExpired) {
+        report.status = Status::kFailed;
+        return finish(false);
+    }
 
     Guard guard;
     const auto reservation = cache.reserve(cmd, time(nullptr), active);
-    if (!reservation.inserted) {
-        report.status = reservation.entry ? reservation.entry->status : Status::kFailed;
-        report.error = reservation.entry ? reservation.entry->error : reservation.error;
-        return report;
+    switch (reservation.outcome) {
+    case kit::mqtt::ReserveOutcome::kInserted:
+        break;
+    case kit::mqtt::ReserveOutcome::kDuplicate:
+        report.status = reservation.entry->status;
+        report.error = reservation.entry->error;
+        return finish(true);
+    case kit::mqtt::ReserveOutcome::kRejected:
+        report.status = Status::kFailed;
+        report.error = reservation.error;
+        return finish(false);
     }
 
     auto &entry = *reservation.entry;
@@ -131,7 +146,7 @@ Report command(const kit::mqtt::DoorParse &parsed, bool ota_busy, bool pending_v
     }
     report.status = entry.status;
     report.error = entry.error;
-    return report;
+    return finish(false);
 }
 
 bool completed(Report &report) {

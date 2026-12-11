@@ -4,7 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 kit="$(python3 "$root/scripts/firmware.py" path kit_console)"
 out="$(mktemp -d "${TMPDIR:-/tmp}/iot-host.XXXXXXXX")"
-trap 'rm -f "$out/door-lock-test" "$out/ota-image-test" "$out/face-service-test" "$out/face-store-test" "$out/mqtt-face-test" "$out/face-runtime-state-test" "$out/face-labels-test" "$out/memory-guard-test" "$out/face-pose-test"; rmdir "$out"' EXIT
+trap 'rm -f "$out/door-lock-test" "$out/ota-image-test" "$out/face-service-test" "$out/face-store-test" "$out/mqtt-face-test" "$out/face-runtime-state-test" "$out/face-labels-test" "$out/memory-guard-test" "$out/face-pose-test" "$out/ulaw-test"; rmdir "$out"' EXIT
 
 flags=(
   -std=c++17 -Wall -Wextra -Werror "-fsanitize=address,undefined"
@@ -44,3 +44,5 @@ fi
 "${CXX:-c++}" "${flags[@]}" -fno-exceptions "$kit/test/door_lock_test.cpp" \
   "$kit/core/mqtt_protocol.cpp" -o "$out/door-lock-test"
 "$out/door-lock-test" "$root/tests/fixtures/mqtt-door-v1.json"
+"${CXX:-c++}" "${flags[@]}" -fno-exceptions "$kit/test/ulaw_test.cpp" -o "$out/ulaw-test"
+"$out/ulaw-test"

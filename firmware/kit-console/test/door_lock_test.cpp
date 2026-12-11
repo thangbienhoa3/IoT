@@ -1,3 +1,4 @@
+#include "chime.hpp"
 #include "mqtt_delivery.hpp"
 #include "mqtt_json.hpp"
 
@@ -93,8 +94,9 @@ void redelivery() {
     Lock lock;
     for (unsigned i = 0; i < 3; ++i) {
         const auto r = cache.reserve(command, 100);
-        assert(r.entry);
-        if (r.inserted) {
+        assert(r.entry &&
+               r.outcome == (i ? ReserveOutcome::kDuplicate : ReserveOutcome::kInserted));
+        if (r.outcome == ReserveOutcome::kInserted) {
             cache.remember_trigger(*r.entry);
             assert(lock.unlock(0, command.duration_ms) == Action::kUnlock);
         } else
@@ -104,22 +106,38 @@ void redelivery() {
     const auto active = cache.reserve(command, 100).entry;
     auto changed = command;
     changed.duration_ms = 501;
-    assert(cache.reserve(changed, 100).error == Error::kDuplicateConflict);
+    const auto conflict = cache.reserve(changed, 100);
+    assert(conflict.outcome == ReserveOutcome::kRejected &&
+           conflict.error == Error::kDuplicateConflict);
     for (unsigned i = 2; i <= 8; ++i) {
         DoorCommand other{"", 100, 110, 500};
         std::snprintf(other.id, sizeof(other.id), "door-%u", i);
-        assert(cache.reserve(other, 100).inserted);
+        assert(cache.reserve(other, 100).outcome == ReserveOutcome::kInserted);
     }
     DoorCommand next{"door-9", 110, 120, 500};
-    assert(cache.reserve(next, 111).error == Error::kBusy);
+    const auto busy = cache.reserve(next, 111);
+    assert(busy.outcome == ReserveOutcome::kRejected && busy.error == Error::kBusy);
     assert(cache.reserve(command, 111).entry == active);
     active->status = Status::kCompleted;
     assert(cache.reserve(command, 111).entry->status == Status::kCompleted);
-    assert(cache.reserve(next, 112).inserted);
-    assert(cache.reserve(command, 112).error == Error::kExpired);
+    assert(cache.reserve(next, 112).outcome == ReserveOutcome::kInserted);
+    const auto expired = cache.reserve(command, 112);
+    assert(expired.outcome == ReserveOutcome::kRejected && expired.error == Error::kExpired);
     changed.issued = 112;
     changed.expires = 122;
     assert(cache.reserve(changed, 112).error == Error::kDuplicateConflict);
+}
+
+void chimes() {
+    using kit::Chime;
+    using kit::door_chime;
+    assert(door_chime(Status::kTriggered, Error::kNone, false) == Chime::kSuccess);
+    for (const auto e : {Error::kExpired, Error::kDuplicateConflict, Error::kBusy, Error::kDoorBusy,
+                         Error::kInvalidCommand})
+        assert(door_chime(Status::kFailed, e, false) == Chime::kFail);
+    // Lệnh QoS 1 gửi lại im lặng dù lần đầu thành công hay thất bại.
+    assert(door_chime(Status::kTriggered, Error::kNone, true) == Chime::kNone);
+    assert(door_chime(Status::kFailed, Error::kBusy, true) == Chime::kNone);
 }
 } // namespace
 
@@ -128,5 +146,6 @@ int main(int argc, char **argv) {
     fixture(argv[1]);
     lock_actions();
     redelivery();
+    chimes();
     std::cout << "Door lock: khóa theo timer, watchdog, OTA, cooldown và dedup PASS\n";
 }

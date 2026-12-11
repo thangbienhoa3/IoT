@@ -1,3 +1,4 @@
+#include "chime.hpp"
 #include "mqtt_delivery.hpp"
 #include "mqtt_json.hpp"
 
@@ -259,25 +260,31 @@ void boundaries(std::string_view device, std::string_view boot, const std::strin
 
     FaceCommandDedupCache cache;
     const auto first = parse(enroll).command;
-    assert(cache.reserve(first, now).inserted);
+    assert(cache.reserve(first, now).outcome == ReserveOutcome::kInserted);
     const auto equivalent =
         parse(replace(enroll, R"("user_id":"u01")", R"("user_\u0069d" : "u\u00301")")).command;
     const auto queued = cache.reserve(equivalent, now);
-    assert(!queued.inserted && queued.state == FaceCommandState::kQueued &&
-           queued.error == FaceError::kNone);
+    assert(queued.outcome == ReserveOutcome::kDuplicate &&
+           queued.state == FaceCommandState::kQueued && queued.error == FaceError::kNone);
     assert(cache.update(first, FaceCommandState::kCapturing, FaceError::kNone, now));
     assert(cache.reserve(first, now + 31).state == FaceCommandState::kCapturing);
     const auto different = parse(replace(enroll, "u01", "u02")).command;
-    assert(cache.reserve(different, now).error == FaceError::kDuplicateConflict);
+    const auto conflict = cache.reserve(different, now);
+    assert(conflict.outcome == ReserveOutcome::kRejected &&
+           conflict.error == FaceError::kDuplicateConflict);
     assert(cache.update(first, FaceCommandState::kFailed, FaceError::kFaceBusy, now + 35));
-    assert(cache.reserve(first, now + 60).error == FaceError::kFaceBusy);
-    assert(cache.reserve(first, now + 155).error == FaceError::kExpired);
+    // Lệnh trùng của entry đã thất bại vẫn là kDuplicate, không phải từ chối mới.
+    const auto failed = cache.reserve(first, now + 60);
+    assert(failed.outcome == ReserveOutcome::kDuplicate && failed.error == FaceError::kFaceBusy);
+    const auto expired = cache.reserve(first, now + 155);
+    assert(expired.outcome == ReserveOutcome::kRejected && expired.error == FaceError::kExpired);
     for (unsigned i = 0; i < 32; ++i) {
         auto command = first;
         command.id += std::to_string(i);
-        assert(cache.reserve(command, now).inserted);
+        assert(cache.reserve(command, now).outcome == ReserveOutcome::kInserted);
     }
-    assert(cache.reserve(first, now).error == FaceError::kFaceBusy);
+    const auto full = cache.reserve(first, now);
+    assert(full.outcome == ReserveOutcome::kRejected && full.error == FaceError::kFaceBusy);
 
     FaceEventIds ids(boot);
     const auto shared1 = *ids.next(), shared2 = *ids.next();
@@ -298,6 +305,29 @@ void boundaries(std::string_view device, std::string_view boot, const std::strin
            uint_value(catalog_payload.at("next_cursor")) == actual_items);
 }
 
+void chimes() {
+    const auto enroll = FaceCommandKind::kEnroll;
+    assert(face_chime(enroll, FaceCommandState::kFinished, FaceError::kNone, false) ==
+           Chime::kSuccess);
+    for (const auto e : {FaceError::kExpired, FaceError::kDuplicateConflict, FaceError::kFaceBusy,
+                         FaceError::kInvalidCommand, FaceError::kOtaBusy})
+        assert(face_chime(enroll, FaceCommandState::kFailed, e, false) == Chime::kFail);
+    // Đang chờ/chụp chưa kết thúc; lệnh trùng và lệnh không phải enroll luôn im lặng.
+    assert(face_chime(enroll, FaceCommandState::kQueued, FaceError::kNone, false) == Chime::kNone);
+    assert(face_chime(enroll, FaceCommandState::kCapturing, FaceError::kNone, false) ==
+           Chime::kNone);
+    assert(face_chime(enroll, FaceCommandState::kFailed, FaceError::kFaceBusy, true) ==
+           Chime::kNone);
+    assert(face_chime(enroll, FaceCommandState::kFinished, FaceError::kNone, true) == Chime::kNone);
+    assert(face_chime(FaceCommandKind::kWipe, FaceCommandState::kFailed, FaceError::kFaceBusy,
+                      false) == Chime::kNone);
+    // Nhận diện (watch): chỉ phát success khi khớp đúng người; người lạ/mơ hồ im lặng.
+    assert(kit::face_watch_chime(FaceEventKind::kRecognized) == Chime::kSuccess);
+    assert(kit::face_watch_chime(FaceEventKind::kUnknown) == Chime::kNone);
+    assert(kit::face_watch_chime(FaceEventKind::kAmbiguous) == Chime::kNone);
+    assert(kit::face_watch_chime(FaceEventKind::kCommandResult) == Chime::kNone);
+}
+
 void multi_angle(std::string_view device, std::string_view boot, const std::string &multi,
                  int64_t now) {
     const auto parse = [&](std::string_view wire) {
@@ -310,8 +340,8 @@ void multi_angle(std::string_view device, std::string_view boot, const std::stri
     assert(single.enroll_mode == FaceEnrollMode::kSingle && single.id == first.id);
     assert(!first.same_content(single) && first.same_content(parse(multi).command));
     FaceCommandDedupCache cache;
-    assert(cache.reserve(first, now).inserted);
-    assert(cache.reserve(single, now).error == FaceError::kDuplicateConflict);
+    assert(cache.reserve(first, now).outcome == ReserveOutcome::kInserted);
+    assert(cache.reserve(single, now).outcome == ReserveOutcome::kRejected);
 
     FacePresence face;
     face.proto_v = 2;
@@ -427,6 +457,7 @@ int main(int argc, char **argv) {
     assert(count_v2 >= 20 && !multi.empty());
     multi_angle(device, boot, multi, now);
     boundaries(device, boot, enroll, now);
+    chimes();
     assert(face_command(replace(deletion, R"("template_id":4)", R"("template_id":0)"), device, boot,
                         true, now)
                .error == FaceError::kInvalidCommand);
