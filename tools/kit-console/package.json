@@ -19,7 +19,7 @@
     "db:grant-local": "tsx src/grant-runtime.ts"
   },
   "dependencies": {
-    "@fastify/static": "10.1.10",
+    "@fastify/static": "11.0.0",
     "@fastify/websocket": "11.2.0",
     "fastify": "5.12.8",
     "mariadb": "3.5.5",
