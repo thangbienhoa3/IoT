@@ -4,7 +4,7 @@
   "type": "module",
   "engines": {"node": ">=22.13"},
   "scripts": {
-    "test": "node --test kit.test.mjs",
+    "test": "node --test *.test.mjs",
     "cloud": "node cloud.mjs"
   },
   "dependencies": {"mqtt": "4.3.8"}

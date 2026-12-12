@@ -148,7 +148,7 @@ if [[ "$ONLY_MARIADB" -eq 0 ]]; then
     bash "$ROOT/scripts/kit-console.sh" test-core
 
   run_step "02-mqtt-d22" "Kiểm thử simulator MQTT D2.2 và đo RTT" \
-    bash -c 'npm test --prefix "$1/tools/mqtt-d22" && node --test "$1/tools/mqtt-d22/measure-board.test.mjs"' _ "$ROOT"
+    npm test --prefix "$ROOT/tools/mqtt-d22"
 
   run_step "03-web-build" "Typecheck TypeScript và build Vite Web Console" \
     npm run build --prefix "$ROOT/tools/kit-console"
