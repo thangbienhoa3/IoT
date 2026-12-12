@@ -699,3 +699,9 @@ Bước tiếp theo: triển khai D6 (`https://iot.vuquangthang.xyz` qua Mắt B
 - Nâng `ws` từ 8.22.2 lên 8.23.2 sau khi audit báo lỗi mức cao. CI chặn lỗ hổng production từ mức cao của Kit Console.
 - Kiểm tra local với Node 22 và MariaDB 10.6 đạt 96/96 ca Kit Console (11 file), 35/35 ca MQTT D22, build web, portal và host test. Audit còn 1 cảnh báo thấp và 3 trung bình.
 - Bước tiếp theo là đối chiếu kết quả trên runner Ubuntu của PR và theo dõi Dependabot sau khi cấu hình vào nhánh mặc định. Chưa kiểm thử phần cứng trong phiên này.
+
+## 58. Kiểm tra timeout MariaDB trên PR #24 (12/12/2026)
+
+- Trên Ubuntu với MariaDB 10.11.14, ca `execute` vượt ngưỡng 6,5 giây. Đổi tải thử thành 80 lần chờ 100 ms trong cùng một câu SQL. Cả `query` và `execute` phải báo `StorageError` trong khoảng từ 4,5 đến dưới 6,5 giây rồi đọc lại được. Timeout ứng dụng vẫn là 5 giây.
+- Build web và 96/96 test đạt trên macOS với MariaDB 10.6.28. Hai ca timeout chạy riêng đạt trên 10.11.20. Khi chạy cả bộ trên 10.11.20, MariaDB dừng với signal 11 ở truy vấn MQTT trước hai ca này. Đọc lại qua Store có thể dùng phiên mới.
+- Cần xác nhận trên runner Ubuntu của PR và điều tra riêng sự cố MariaDB 10.11.20 trên macOS nếu tái diễn.
