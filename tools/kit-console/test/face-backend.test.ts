@@ -1036,3 +1036,56 @@ test("B5.3-COMPAT-05 tương thích ngược kit 0.2.2 và xóa capability ngay 
   assert.equal(syncAfterRollback.statusCode, 409);
   assert.equal(syncAfterRollback.json().error, "FACE_UNSUPPORTED");
 });
+
+async function enrollWithoutInterval(t: TestContext) {
+  // Đóng băng riêng interval để sweep định kỳ không che lỗi thiếu onResponse.
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const f = await createFaceFixture(t);
+  await f.registerKit("kit-face", f.sessionA.user.id);
+  await f.sendPresence("kit-face", "boot-post", { epoch: 7, generation: 3 });
+  const path = "/api/kits/kit-face";
+  await until(async () =>
+    (await f.api(f.sessionA, "GET", path + "/face")).json().state?.last_known_epoch === 7,
+  );
+  const user = await f.api(f.sessionA, "POST", path + "/users", {
+    display_name: "Người thử",
+  });
+  assert.equal(user.statusCode, 201);
+  const result = await f.api(f.sessionA, "POST", path + "/face/enroll", {
+    user_id: user.json().user_id,
+    expected_epoch: 7,
+    expected_generation: 3,
+    capture_timeout_s: 30,
+  });
+  assert.equal(result.statusCode, 202);
+  return { f, id: result.json().id };
+}
+
+test("POST enroll gửi MQTT trong 500 ms khi chưa tới lượt sweep định kỳ", async (t) => {
+  const { f, id } = await enrollWithoutInterval(t);
+  await until(() => f.receivedCommands.some((c) => c.body.command_id === id), 500);
+});
+
+test("GET face status chỉ đọc: lệnh quá hạn chỉ đổi trạng thái khi sweep", async (t) => {
+  const { f, id } = await enrollWithoutInterval(t);
+  await until(() => f.receivedCommands.some((c) => c.body.command_id === id));
+  const status = async () =>
+    (
+      await f.server.service.store.query<{ status: string }>(
+        "SELECT status FROM face_commands WHERE id=?",
+        [id],
+      )
+    )[0]?.status;
+  // Kit nhận lệnh trước khi server ghi 'sent' (callback PUBACK chạy bất đồng bộ).
+  await until(async () => (await status()) === "sent");
+  const before = "sent";
+
+  // capture_timeout_s 30 + 30 s chờ kết quả → quá result_expires_at.
+  f.advance(61_000);
+  const read = await f.api(f.sessionA, "GET", "/api/kits/kit-face/face");
+  assert.equal(read.statusCode, 200);
+  assert.equal(await status(), before);
+
+  await f.server.service.sweep();
+  assert.equal(await status(), "unconfirmed");
+});

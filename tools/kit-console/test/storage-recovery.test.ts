@@ -290,3 +290,22 @@ test("Health trả 503 khi MariaDB dừng thật và 200 sau khi MariaDB bật l
   assert.equal(recovered.statusCode, 200);
   assert.deepEqual(recovered.json(), { ok: true });
 });
+
+for (const prepared of [false, true]) {
+  test(`Store giới hạn SLEEP qua ${prepared ? "execute" : "query"} và vẫn đọc được`, async (t) => {
+    const database = await testDatabase();
+    const { app, service: { store } } = await createServer({ database });
+    t.after(() => app.close());
+
+    const start = performance.now();
+    await assert.rejects(
+      prepared
+        ? store.query("SELECT SLEEP(?) AS s", [7])
+        : store.query("SELECT SLEEP(7) AS s"),
+      StorageError,
+    );
+    assert(performance.now() - start < 6500);
+    const [row] = await store.query<{ n: number }>("SELECT 1 AS n");
+    assert.equal(row?.n, 1);
+  });
+}

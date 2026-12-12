@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { DoorPresence } from "../src/mqtt-protocol.js";
-import { api, errorText, showTime } from "./api.js";
+import { api, errorText, pollVisible, showTime } from "./api.js";
 
 type DoorStatus =
   | "pending"
@@ -84,38 +84,31 @@ export function DoorPanel({
   const [duration, setDuration] = useState(3);
   const [confirmation, setConfirmation] = useState("");
 
-  useEffect(() => {
-    const abort = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    async function poll() {
-      let interval = 1500;
-      try {
-        const next = await api<DoorHistory>(
-          path + "/commands",
-          endSession,
-          undefined,
-          abort.signal,
-        );
-        if (abort.signal.aborted) return;
-        setHistory(next);
-        setHistoryError("");
-        if (next.commands.some(isActive)) interval = 650;
-        setAwaitingId((id) =>
-          next.commands.some((command) => command.id === id) ? "" : id,
-        );
-      } catch (failure) {
-        if (!abort.signal.aborted) setHistoryError(errorText(failure));
-      } finally {
-        if (!abort.signal.aborted)
-          timer = setTimeout(() => void poll(), interval);
-      }
-    }
-    void poll();
-    return () => {
-      abort.abort();
-      clearTimeout(timer);
-    };
-  }, [path, endSession, refresh]);
+  useEffect(
+    () =>
+      pollVisible(async (signal) => {
+        let interval = 1500;
+        try {
+          const next = await api<DoorHistory>(
+            path + "/commands",
+            endSession,
+            undefined,
+            signal,
+          );
+          if (signal.aborted) return;
+          setHistory(next);
+          setHistoryError("");
+          if (next.commands.some(isActive)) interval = 650;
+          setAwaitingId((id) =>
+            next.commands.some((command) => command.id === id) ? "" : id,
+          );
+        } catch (failure) {
+          if (!signal.aborted) setHistoryError(errorText(failure));
+        }
+        return interval;
+      }),
+    [path, endSession, refresh],
+  );
 
   const reason =
     (busy ? "Đang gửi lệnh mở khóa." : "") ||

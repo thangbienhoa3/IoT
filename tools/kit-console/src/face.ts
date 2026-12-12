@@ -1142,7 +1142,7 @@ export class FaceService {
     this.requireV8();
     identifier(deviceId);
     await this.store.requireOwner(accountId, deviceId);
-    await this.expire();
+    // Chỉ đọc: hết hạn lệnh do sweep (MqttBackend.dispatch) xử lý, chậm tối đa một chu kỳ.
     const [stateRow] = await this.store.query<FaceDeviceStateRow>(
       `SELECT device_id,last_known_epoch,last_known_generation,last_health,last_count,
               rollback_detected_at,rollback_observed_epoch,rollback_observed_generation,
