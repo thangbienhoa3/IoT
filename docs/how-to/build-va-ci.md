@@ -63,6 +63,9 @@ Web cần Node 22.23.5 (baseline CI; package yêu cầu >=22.13):
 npm ci --prefix tools/kit-console
 npm run build --prefix tools/kit-console
 bash scripts/test-kit-mariadb.sh
+npm audit --omit=dev --audit-level=high --prefix tools/kit-console
+npm ci --prefix tools/mqtt-d22
+npm test --prefix tools/mqtt-d22
 ```
 
 Runner MariaDB mặc định dùng Homebrew MariaDB 10.6. Trên Linux đã cài MariaDB, chạy `MARIADB_BIN=/usr/bin bash scripts/test-kit-mariadb.sh`. Script tạo instance tạm riêng, chỉ Unix socket, tự dừng sau test và giữ dữ liệu/log thử nghiệm trong thư mục tạm. Không truyền database thật, không chạy bằng root. Xem vị trí log ở dòng cuối output; test dùng dữ liệu giả.
@@ -72,8 +75,10 @@ Runner MariaDB mặc định dùng Homebrew MariaDB 10.6. Trên Linux đã cài 
 [Workflow CI](../../.github/workflows/ci.yml) chạy trên mọi PR, khi push lên `main` (kiểm lại sau merge và tạo cache cho PR dùng chung) và khi được kích hoạt thủ công. Nhánh chưa có PR sẽ không tự chạy CI; nên mở Draft PR sớm.
 
 - `lint` quét secret trong cây mã nguồn hiện tại bằng Gitleaks, chạy Cppcheck trên mã firmware `main/`, Ruff, ShellCheck (mức cảnh báo trở lên cho `./iot`, `scripts/*.sh`, `tests/host/run.sh`), kiểm tra repository (`check_repository.py`), pinout và registry/CLI `./iot`. ClangFormat 18 chỉ kiểm tra toàn bộ nội dung các file C/C++ được thêm hoặc thay đổi trong PR, bỏ qua font sinh tự động và thư mục build/dependency. File cũ được sửa trong PR có thể cần định dạng lại.
-- `test` kiểm tra URL HTTP(S) dạng literal trong mã web, cài dependency theo lockfile, build Web Console, chạy unit test giao thức `face-protocol.test.ts` (không cần DB) và `portal_test.mjs`, sau đó chạy host test C++17 (`scripts/kit-console.sh test-core` và `tests/host/run.sh`) với UBSan/ASan.
+- `test` kiểm tra URL bên ngoài trong mã web, cài theo lockfile, build Kit Console và chạy toàn bộ `test/*.test.ts` với MariaDB tạm qua Unix socket. Job cũng chạy `tools/mqtt-d22/*.test.mjs`, `portal_test.mjs`, `scripts/kit-console.sh test-core` và `tests/host/run.sh` (gồm `mqtt_test.cpp` với ASan/UBSan). Test lỗi hoặc `npm audit --omit=dev --audit-level=high` phát hiện lỗ hổng production mức cao trở lên trong Kit Console đều làm job thất bại.
 - `firmware-face` luôn chạy trong `ci.yml`, build profile `face` trong `espressif/idf:v5.4.3` với cache `managed_components` và `ccache`. Verifier kiểm tra Kconfig đã sinh khi build rồi đọc linker map và kích thước ảnh app. Step Summary và artifact `verification-face` giữ số liệu IRAM, DIRAM và khoảng trống `ota_0`, kể cả khi vượt ngưỡng. Lỗi Kconfig, lỗi chuẩn bị dependency hoặc lỗi link có thể xảy ra trước khi có số liệu. Việc nghiệm thu runtime dùng [cổng UART cục bộ](../../firmware/kit-console/README.md#kiểm-tra-bộ-nhớ-trên-bo-thật).
+
+Giới hạn thời gian là 15 phút cho `lint`, 20 phút cho `test`, 45 phút cho `firmware-face` và 5 phút cho `ci-ok`. [Dependabot](../../.github/dependabot.yml) kiểm tra hằng tuần và mở PR khi có bản cập nhật GitHub Actions hoặc npm trong `tools/kit-console` và `tools/mqtt-d22`.
 
 Ba job `lint`, `test`, `firmware-face` chạy độc lập. Gitleaks kiểm tra snapshot checkout, nên secret đã bị xóa khỏi snapshot cần được phát hiện bằng lượt quét lịch sử riêng. Cppcheck chạy thiếu cấu hình biên dịch ESP-IDF nên độ bao phủ thấp hơn build thật.
 

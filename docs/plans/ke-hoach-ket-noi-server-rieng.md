@@ -692,3 +692,16 @@ Bước tiếp theo: triển khai D6 (`https://iot.vuquangthang.xyz` qua Mắt B
 - **Kiểm thử phần mềm:** mỗi việc có test viết trước và thấy đỏ: SLEEP qua `query`/`execute`, enroll gửi MQTT trong 500 ms khi không có sweep định kỳ, `test/polling.test.ts`, GET face không đổi `face_commands` trước sweep. `bash scripts/test-kit-mariadb.sh` 96/96 PASS; `npm run build --prefix tools/kit-console` PASS. Chromium headed (profile tạm, API giả, không dữ liệu thật) 3 lần liên tiếp: màn control/face/OTA không phát request `/api` khi ẩn (chờ quá chu kỳ, Face 8,1 giây), tải lại sau 17–61 ms khi hiện, không có request trùng trong 1,2 giây sau đó.
 - **Còn mở:** `GET /api/kits/:id/door/commands` vẫn gọi `expire(device)` (`door.ts`), tức là đọc mà vẫn ghi. Nếu vẫn chậm sau đo thực tế, cân nhắc read pool + transaction `READ ONLY, WITH CONSISTENT SNAPSHOT` cho các GET, giữ mọi quyết định quyền và lệnh trên đường ghi.
 - **Chưa kiểm chứng trên bo thật:** độ trễ gửi lệnh face/display tới ESP32-S3 sau khi giãn sweep, và tải MariaDB thực tế trên máy chủ.
+
+## 57. Mở rộng CI cho Kit Console và MQTT (12/12/2026)
+
+- CI chạy toàn bộ `test/*.test.ts` qua MariaDB tạm, hai file test MQTT D22 và `mqtt_test.cpp` với ASan/UBSan. Mỗi job có giới hạn thời gian. Dependabot kiểm tra GitHub Actions và cả hai dự án npm hằng tuần.
+- Nâng `ws` từ 8.22.2 lên 8.23.2 sau khi audit báo lỗi mức cao. CI chặn lỗ hổng production từ mức cao của Kit Console.
+- Kiểm tra local với Node 22 và MariaDB 10.6 đạt 96/96 ca Kit Console (11 file), 35/35 ca MQTT D22, build web, portal và host test. Audit còn 1 cảnh báo thấp và 3 trung bình.
+- Bước tiếp theo là đối chiếu kết quả trên runner Ubuntu của PR và theo dõi Dependabot sau khi cấu hình vào nhánh mặc định. Chưa kiểm thử phần cứng trong phiên này.
+
+## 58. Kiểm tra timeout MariaDB trên PR #24 (12/12/2026)
+
+- Trên Ubuntu với MariaDB 10.11.14, ca `execute` vượt ngưỡng 6,5 giây. Đổi tải thử thành 80 lần chờ 100 ms trong cùng một câu SQL. Cả `query` và `execute` phải báo `StorageError` trong khoảng từ 4,5 đến dưới 6,5 giây rồi đọc lại được. Timeout ứng dụng vẫn là 5 giây.
+- Build web và 96/96 test đạt trên macOS với MariaDB 10.6.28. Hai ca timeout chạy riêng đạt trên 10.11.20. Khi chạy cả bộ trên 10.11.20, MariaDB dừng với signal 11 ở truy vấn MQTT trước hai ca này. Đọc lại qua Store có thể dùng phiên mới.
+- Cần xác nhận trên runner Ubuntu của PR và điều tra riêng sự cố MariaDB 10.11.20 trên macOS nếu tái diễn.

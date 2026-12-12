@@ -297,14 +297,14 @@ for (const prepared of [false, true]) {
     const { app, service: { store } } = await createServer({ database });
     t.after(() => app.close());
 
+    // MariaDB kiểm tra timeout giữa các hàng, có thể chậm ngắt một SLEEP dài.
+    const sql = `WITH RECURSIVE ticks(n) AS (
+      SELECT 1 UNION ALL SELECT n + 1 FROM ticks WHERE n < 80
+    ) SELECT SUM(SLEEP(${prepared ? "?" : "0.1"})) AS s FROM ticks`;
     const start = performance.now();
-    await assert.rejects(
-      prepared
-        ? store.query("SELECT SLEEP(?) AS s", [7])
-        : store.query("SELECT SLEEP(7) AS s"),
-      StorageError,
-    );
-    assert(performance.now() - start < 6500);
+    await assert.rejects(store.query(sql, prepared ? [0.1] : []), StorageError);
+    const elapsed = performance.now() - start;
+    assert(elapsed >= 4500 && elapsed < 6500, `Timeout sau ${elapsed} ms`);
     const [row] = await store.query<{ n: number }>("SELECT 1 AS n");
     assert.equal(row?.n, 1);
   });

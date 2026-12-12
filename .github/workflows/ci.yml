@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   lint:
+    timeout-minutes: 15
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4.2.2
@@ -61,6 +62,7 @@ jobs:
           python3 -m unittest discover -s scripts -p test_kit_memory.py
 
   test:
+    timeout-minutes: 20
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4.2.2
@@ -78,24 +80,36 @@ jobs:
           else
             test "$?" -eq 1
           fi
-      - name: Build Kit Console và chạy unit test không cần DB
+      - name: Build Kit Console
         working-directory: tools/kit-console
         run: |
           npm ci
           npm run build
-          npx --no-install tsx --test test/face-protocol.test.ts
+      - name: Chạy test MQTT D22
+        working-directory: tools/mqtt-d22
+        run: |
+          npm ci
+          npm test
       - name: Kiểm tra logic Portal (Node)
         run: node "$(./iot path kit_console)/test/portal_test.mjs"
-      - name: Cài thư viện mật mã và CRC cho host test
+      - name: Cài MariaDB và thư viện cho host test
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev zlib1g-dev pkg-config
+          sudo apt-get install -y mariadb-server mariadb-client libssl-dev zlib1g-dev pkg-config
+      - name: Chạy toàn bộ test Kit Console với MariaDB tạm
+        env:
+          MARIADB_BIN: /usr/bin
+        run: bash scripts/test-kit-mariadb.sh
       - name: Chạy C++17 host test với ASan và UBSan
         run: |
           bash scripts/kit-console.sh test-core
           bash tests/host/run.sh
+      - name: Kiểm tra lỗ hổng dependency production của Kit Console
+        working-directory: tools/kit-console
+        run: npm audit --omit=dev --audit-level=high
 
   firmware-face:
+    timeout-minutes: 45
     runs-on: ubuntu-24.04
     container: espressif/idf:v5.4.3
     defaults:
@@ -235,6 +249,7 @@ jobs:
           key: ${{ steps.ccache.outputs.cache-primary-key }}
 
   ci-ok:
+    timeout-minutes: 5
     if: always()
     needs: [lint, test, firmware-face]
     runs-on: ubuntu-24.04
