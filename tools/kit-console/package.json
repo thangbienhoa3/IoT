@@ -25,14 +25,14 @@
     "mariadb": "3.5.5",
     "mqtt": "4.3.8",
     "react": "19.2.0",
-    "react-dom": "19.2.0",
+    "react-dom": "19.3.1",
     "ws": "8.23.2"
   },
   "devDependencies": {
     "@fontsource/noto-sans": "5.2.8",
     "@types/node": "22.19.0",
     "@types/react": "19.2.2",
-    "@types/react-dom": "19.2.2",
+    "@types/react-dom": "19.3.0",
     "@types/ws": "8.18.1",
     "lv_font_conv": "1.5.3",
     "mqtt-packet": "6.10.0",
