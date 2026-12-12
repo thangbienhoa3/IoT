@@ -30,7 +30,7 @@
   },
   "devDependencies": {
     "@fontsource/noto-sans": "5.2.8",
-    "@types/node": "22.19.0",
+    "@types/node": "26.6.11",
     "@types/react": "19.2.2",
     "@types/react-dom": "19.2.2",
     "@types/ws": "8.18.1",
