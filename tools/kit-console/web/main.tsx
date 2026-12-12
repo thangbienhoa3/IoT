@@ -21,7 +21,7 @@ import {
   SendIcon,
   UploadIcon,
 } from "./icons.js";
-import { api, errorText, showTime } from "./api.js";
+import { api, errorText, pollVisible, showTime } from "./api.js";
 import { DoorPanel } from "./door-panel.js";
 import type { DoorPresence } from "../src/mqtt-protocol.js";
 import { FacePanel, type FaceDevice } from "./face-panel.js";
@@ -225,28 +225,26 @@ function OtaPanel({
   const [pollError, setPollError] = useState("");
   const [refresh, setRefresh] = useState(0);
 
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    async function poll() {
-      try {
-        const result = await api<{ jobs: OtaJob[] }>(path, endSession);
-        if (!stopped) {
-          setJobs(result.jobs);
-          setPollError("");
+  useEffect(
+    () =>
+      pollVisible(async (signal) => {
+        try {
+          const result = await api<{ jobs: OtaJob[] }>(
+            path,
+            endSession,
+            undefined,
+            signal,
+          );
+          if (!signal.aborted) {
+            setJobs(result.jobs);
+            setPollError("");
+          }
+        } catch (e) {
+          if (!signal.aborted) setPollError(errorText(e));
         }
-      } catch (e) {
-        if (!stopped) setPollError(errorText(e));
-      } finally {
-        if (!stopped) timer = setTimeout(() => void poll(), 1500);
-      }
-    }
-    void poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [path, endSession, refresh]);
+      }),
+    [path, endSession, refresh],
+  );
 
   useEffect(() => {
     let stopped = false;
@@ -737,34 +735,32 @@ function Dashboard({
     }
   }, [data.devices, selected]);
 
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
-      try {
-        const [snapshot, feed] = await Promise.all([
-          api<Snapshot>("admin/devices", endSession),
-          api<{ events: DeviceEvent[] }>(eventPath, endSession),
-        ]);
-        if (stopped) return;
-        setData(snapshot);
-        setEventFeed({ path: eventPath, events: feed.events });
-        setFresh(true);
-        setPollError("");
-      } catch (failure) {
-        if (stopped) return;
-        setFresh(false);
-        setPollError(errorText(failure));
-      } finally {
-        if (!stopped) timer = setTimeout(() => void refresh(), 1500);
-      }
-    }
-    void refresh();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [endSession, eventPath, refreshVersion]);
+  useEffect(
+    () =>
+      pollVisible(async (signal) => {
+        try {
+          const [snapshot, feed] = await Promise.all([
+            api<Snapshot>("admin/devices", endSession, undefined, signal),
+            api<{ events: DeviceEvent[] }>(
+              eventPath,
+              endSession,
+              undefined,
+              signal,
+            ),
+          ]);
+          if (signal.aborted) return;
+          setData(snapshot);
+          setEventFeed({ path: eventPath, events: feed.events });
+          setFresh(true);
+          setPollError("");
+        } catch (failure) {
+          if (signal.aborted) return;
+          setFresh(false);
+          setPollError(errorText(failure));
+        }
+      }),
+    [endSession, eventPath, refreshVersion],
+  );
 
   async function perform(path: string, body: unknown, okMessage?: string) {
     setBusy(true);

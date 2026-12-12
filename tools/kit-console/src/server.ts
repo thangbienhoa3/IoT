@@ -163,8 +163,36 @@ export async function createServer(options: {
     throw error;
   }
   let interval: ReturnType<typeof setInterval> | undefined;
+  let sweeping = false;
+  let again = false;
+  function sweepNow() {
+    if (!interval) return;
+    if (sweeping) {
+      again = true;
+      return;
+    }
+    sweeping = true;
+    void service
+      .sweep()
+      .catch(() => service.event(null, "STORAGE_ERROR"))
+      .finally(() => {
+        sweeping = false;
+        if (again) {
+          again = false;
+          sweepNow();
+        }
+      });
+  }
+  app.addHook("onResponse", async (request, reply) => {
+    if (
+      request.method === "POST" &&
+      request.url.startsWith("/api/") &&
+      reply.statusCode < 400
+    ) sweepNow();
+  });
   app.addHook("onClose", async () => {
-    if (interval) clearInterval(interval);
+    clearInterval(interval);
+    interval = undefined;
     await service.close();
     await service.store.close();
   });
@@ -592,20 +620,7 @@ export async function createServer(options: {
     );
     const webRoot = options.webRoot ?? resolve(import.meta.dirname, "../dist");
     if (existsSync(webRoot)) await app.register(serveStatic, { root: webRoot });
-    let sweeping = false;
-    interval = setInterval(
-      () => {
-        if (sweeping) return;
-        sweeping = true;
-        void service
-          .sweep()
-          .catch(() => service.event(null, "STORAGE_ERROR"))
-          .finally(() => {
-            sweeping = false;
-          });
-      },
-      options.mqtt ? 100 : 1000,
-    );
+    interval = setInterval(sweepNow, 1000);
     interval.unref();
     return { app, service };
   } catch (error) {

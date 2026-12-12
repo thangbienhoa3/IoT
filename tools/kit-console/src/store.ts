@@ -48,7 +48,7 @@ export class Store {
   ) {}
 
   private static async connect(config: ConnectionConfig): Promise<Session> {
-    const client = await mariadb.createConnection(config);
+    const client = await mariadb.createConnection({ ...config, queryTimeout: 5000 });
     const session = { client, failed: false };
     client.on("error", () => {
       session.failed = true;

@@ -12,7 +12,7 @@ import type {
   FacePoseTag,
   FacePresence,
 } from "../src/mqtt-protocol.js";
-import { api, ApiError, errorText, showTime } from "./api.js";
+import { api, ApiError, errorText, pollVisible, showTime } from "./api.js";
 import { AlertCircleIcon, RefreshIcon } from "./icons.js";
 import { InfoTip, type InfoTipItem } from "./info-tip.js";
 
@@ -394,47 +394,39 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
       (command.id === submitted?.id || activeStatuses.has(command.status)),
   );
 
-  useEffect(() => {
-    const abort = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
-      try {
-        const [statusRes, usersRes, eventsRes] = await Promise.all([
-          api<FaceStatus>(`${path}/face`, endSession, undefined, abort.signal),
-          api<{ users: KitUser[] }>(
-            `${path}/users`,
-            endSession,
-            undefined,
-            abort.signal,
-          ),
-          api<{ events: FaceEvent[] }>(
-            `${path}/face/events`,
-            endSession,
-            undefined,
-            abort.signal,
-          ),
-        ]);
-        if (abort.signal.aborted) return;
-        setData({
-          status: statusRes,
-          users: usersRes.users,
-          events: eventsRes.events,
-          revision: reload,
-        });
-        setLoadError("");
-      } catch (failure) {
-        if (!abort.signal.aborted) setLoadError(errorText(failure));
-      } finally {
-        if (!abort.signal.aborted)
-          timer = setTimeout(() => void refresh(), pollInterval);
-      }
-    }
-    void refresh();
-    return () => {
-      abort.abort();
-      clearTimeout(timer);
-    };
-  }, [path, endSession, reload, pollInterval]);
+  useEffect(
+    () =>
+      pollVisible(async (signal) => {
+        try {
+          const [statusRes, usersRes, eventsRes] = await Promise.all([
+            api<FaceStatus>(`${path}/face`, endSession, undefined, signal),
+            api<{ users: KitUser[] }>(
+              `${path}/users`,
+              endSession,
+              undefined,
+              signal,
+            ),
+            api<{ events: FaceEvent[] }>(
+              `${path}/face/events`,
+              endSession,
+              undefined,
+              signal,
+            ),
+          ]);
+          if (signal.aborted) return;
+          setData({
+            status: statusRes,
+            users: usersRes.users,
+            events: eventsRes.events,
+            revision: reload,
+          });
+          setLoadError("");
+        } catch (failure) {
+          if (!signal.aborted) setLoadError(errorText(failure));
+        }
+      }, pollInterval),
+    [path, endSession, reload, pollInterval],
+  );
 
   const face = status?.presence_face;
   const stamp = face && status ? snapshotStamp(face, status.state) : null;

@@ -67,3 +67,37 @@ export async function api<T>(
     throw new Error("Máy chủ trả về dữ liệu không hợp lệ.");
   });
 }
+
+export function pollVisible(
+  load: (signal: AbortSignal) => Promise<number | void>,
+  interval = 1500,
+) {
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let running = false;
+
+  async function poll() {
+    if (running || abort.signal.aborted) return;
+    running = true;
+    let delay = interval;
+    try {
+      if (!document.hidden) delay = (await load(abort.signal)) ?? interval;
+    } finally {
+      running = false;
+      if (!abort.signal.aborted) timer = setTimeout(poll, delay);
+    }
+  }
+
+  function resume() {
+    if (document.hidden) return;
+    clearTimeout(timer);
+    void poll();
+  }
+  document.addEventListener("visibilitychange", resume);
+  void poll();
+  return () => {
+    document.removeEventListener("visibilitychange", resume);
+    clearTimeout(timer);
+    abort.abort();
+  };
+}
