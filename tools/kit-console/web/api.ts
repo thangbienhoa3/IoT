@@ -67,8 +67,13 @@ export async function api<T>(
   if (response.status === 401) onUnauthorized();
   if (!response.ok) {
     const result = await response.json().catch(() => null);
+    // Fastify trả cả URL và tham số lọc khi phiên bản máy chủ thiếu route.
+    const message = typeof result?.message === "string" ? result.message : "";
+    const missingRoute = response.status === 404 && message.startsWith("Route ");
     throw new ApiError(
-      result?.message ?? "Máy chủ không thể xử lý yêu cầu.",
+      missingRoute
+        ? "Chức năng này chưa có trên máy chủ. Hãy liên hệ quản trị viên để kiểm tra phiên bản."
+        : message || "Máy chủ không thể xử lý yêu cầu.",
       response.status,
       result?.error,
     );

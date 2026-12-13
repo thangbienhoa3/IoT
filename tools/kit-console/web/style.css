@@ -641,9 +641,26 @@ select:focus {
 }
 
 input[type="file"] {
-  padding: 9px 10px;
+  padding: 0;
   cursor: pointer;
   font-size: var(--text-sm);
+  text-overflow: ellipsis;
+}
+
+input[type="file"]::file-selector-button {
+  font: inherit;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  border: 0;
+  margin-right: 10px;
+  padding: 0 12px;
+  height: 100%;
+  cursor: inherit;
+}
+
+input[type="file"]:hover::file-selector-button {
+  background: var(--bg-hover);
 }
 
 textarea {
@@ -814,19 +831,35 @@ textarea {
 .ota-split {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px;
+  gap: 48px;
 }
 
 .ota-col {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
 }
 
-.ota-col + .ota-col {
+.ota-col + .ota-col::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 -24px;
   border-left: 1px solid var(--border-subtle);
-  padding-left: 24px;
 }
 
-.ota-col h3 {
+.ota-col > .btn {
+  margin-top: auto;
+}
+
+.ota-col > .btn:disabled {
+  opacity: 1;
+  background: var(--bg-hover);
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
+}
+
+.ota-col h4 {
   margin: 0 0 14px;
   font-size: var(--text-sm);
   font-weight: 650;
@@ -1418,11 +1451,13 @@ tbody tr:hover {
 @media (max-width: 1024px) {
   .ota-split {
     grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  .ota-col + .ota-col::before {
+    display: none;
   }
   .ota-col + .ota-col {
-    border-left: 0;
     border-top: 1px solid var(--border-subtle);
-    padding-left: 0;
     padding-top: 20px;
   }
   .metric-grid {
@@ -1622,10 +1657,49 @@ tbody tr:hover {
   font-weight: 400;
 }
 
+#panel-access {
+  container-type: inline-size;
+}
+
 .access-filters {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0 12px;
+}
+
+.access-filters .field,
+.ota-col .field {
+  min-width: 0;
+}
+
+.access-filters :is(input, select),
+.ota-col :is(input, select) {
+  height: max(44px, 2.75rem);
+  min-width: 0;
+  padding-block: 0;
+}
+
+.access-error {
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 0;
+  overflow-wrap: anywhere;
+}
+
+.access-error .alert-content {
+  flex: 1 1 24rem;
+}
+
+@container (max-width: 42rem) {
+  .access-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 20rem) {
+  .access-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .pager {
@@ -1884,9 +1958,6 @@ tbody tr:hover {
     text-align: center;
     white-space: normal;
     overflow-wrap: anywhere;
-  }
-  .access-filters {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .overview-split {
     grid-template-columns: 1fr;

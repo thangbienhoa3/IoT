@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { api, atTime, errorText, pollVisible } from "./api.js";
+import { AlertCircleIcon, RefreshIcon } from "./icons.js";
 import { reasons as doorReasons } from "./door-panel.js";
 
 export type AccessType = "recognized" | "unknown" | "ambiguous" | "remote";
@@ -95,6 +96,7 @@ export function AccessPanel({
   const [users, setUsers] = useState<{ user_id: string; display_name: string }[]>([]);
   const [data, setData] = useState<{ key: string; history: History }>();
   const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
 
   const query = new URLSearchParams({
     limit: String(pageSize),
@@ -117,6 +119,7 @@ export function AccessPanel({
   }, [deviceId, endSession]);
 
   useEffect(() => {
+    setError("");
     if (invalidRange) return;
     return pollVisible(async (signal) => {
       try {
@@ -129,7 +132,7 @@ export function AccessPanel({
       }
       return 5000;
     });
-  }, [key, endSession, invalidRange]);
+  }, [key, endSession, invalidRange, retry]);
 
   const history = data?.key === key ? data.history : undefined;
   const filtered = !!(from || to || type || user);
@@ -220,13 +223,31 @@ export function AccessPanel({
       </div>
 
       {invalidRange ? (
-        <p role="alert" className="hint">
-          Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.
+        <p role="alert" className="alert alert-error">
+          Ngày kết thúc không được trước ngày bắt đầu.
         </p>
       ) : error ? (
-        <p role="alert" className="hint">
-          {error}
-        </p>
+        <div className="alert alert-error access-error">
+          <div className="alert-content" role="alert">
+            <AlertCircleIcon />
+            <div>
+              <strong>Không tải được lịch sử ra vào</strong>
+              <p>{error}</p>
+              <p>Trang sẽ tự thử lại sau 5 giây.</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              setData(undefined);
+              setRetry((n) => n + 1);
+            }}
+          >
+            <RefreshIcon width={15} height={15} />
+            Thử lại
+          </button>
+        </div>
       ) : !history ? (
         <div
           className="skeleton-stack"

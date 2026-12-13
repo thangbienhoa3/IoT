@@ -175,6 +175,11 @@ function OtaPanel({
   const versionId = useId();
   const fileId = useId();
   const releaseId = useId();
+  const activationNoteId = useId();
+  const [releaseState, setReleaseState] = useState<
+    "loading" | "loaded" | "error"
+  >("loading");
+  const [jobsLoaded, setJobsLoaded] = useState(false);
 
   const [releases, setReleases] = useState<Release[]>([]);
   const [jobs, setJobs] = useState<OtaJob[]>([]);
@@ -199,6 +204,7 @@ function OtaPanel({
           );
           if (!signal.aborted) {
             setJobs(result.jobs);
+            setJobsLoaded(true);
             setPollError("");
           }
         } catch (e) {
@@ -212,10 +218,16 @@ function OtaPanel({
     let stopped = false;
     void api<{ releases: Release[] }>("admin/ota/releases", endSession)
       .then((result) => {
-        if (!stopped) setReleases(result.releases);
+        if (!stopped) {
+          setReleases(result.releases);
+          setReleaseState("loaded");
+        }
       })
       .catch((e) => {
-        if (!stopped) setError(errorText(e));
+        if (!stopped) {
+          setReleaseState("error");
+          setError(errorText(e));
+        }
       });
     return () => {
       stopped = true;
@@ -265,6 +277,7 @@ function OtaPanel({
         release,
         ...previous.filter((item) => item.id !== release.id),
       ]);
+      setReleaseState("loaded");
       setSelected(release.id);
       setFile(null);
       setSha256("");
@@ -277,16 +290,28 @@ function OtaPanel({
   }
 
   const release = releases.find((item) => item.id === selected);
-  const canStart =
-    !busy &&
-    fresh &&
-    !pollError &&
-    device.paired &&
-    device.presence === "online" &&
-    device.ota_state === "ready" &&
-    !!release &&
-    release.version !== device.app_version &&
-    !jobs.some((job) => !otaTerminal.has(job.status));
+  function activationBlock() {
+    if (!fresh || pollError)
+      return "Chờ đồng bộ lại trạng thái kit trước khi kích hoạt.";
+    if (!device.paired)
+      return "Ghép nối kit trong mục Thiết bị trước khi kích hoạt.";
+    if (device.presence !== "online")
+      return "Chờ kit trực tuyến để kích hoạt bản cập nhật.";
+    if (device.ota_state === "pending_verify")
+      return "Kit đang tự kiểm firmware mới (60 giây).";
+    if (
+      device.ota_state === "busy" ||
+      jobs.some((job) => !otaTerminal.has(job.status))
+    )
+      return "Kit đang trong quá trình cập nhật OTA.";
+    if (device.ota_state !== "ready") return "Kit chưa cho phép kích hoạt OTA.";
+    if (!jobsLoaded) return "Đang kiểm tra các phiên cập nhật…";
+    if (release && release.version === device.app_version)
+      return "Kit đang chạy phiên bản này. Hãy chọn phiên bản khác.";
+    return "";
+  }
+  const blocked = activationBlock();
+  const canStart = !busy && !blocked && !!release;
 
   async function start() {
     if (
@@ -318,20 +343,6 @@ function OtaPanel({
 
   return (
     <>
-      {device.ota_state !== "ready" && (
-        <div className="alert alert-warn">
-          <span className="alert-content">
-            <AlertCircleIcon />
-            <span>
-              {device.ota_state === "pending_verify"
-                ? "Kit đang tự kiểm bản firmware mới (60 giây)."
-                : device.ota_state === "busy"
-                  ? "Kit đang trong quá trình cập nhật OTA."
-                  : "Kit chưa cho phép kích hoạt OTA."}
-            </span>
-          </span>
-        </div>
-      )}
       {error && (
         <div className="alert alert-error" role="alert">
           <span className="alert-content">
@@ -351,23 +362,31 @@ function OtaPanel({
 
       <div className="section-block">
         <div className="section-head">
-          <h3 className="section-title">Triển khai bản cập nhật</h3>
-          <span className="section-count mono">
-            Đang chạy: {device.app_version ?? "chưa rõ"} · Phân vùng:{" "}
-            {device.running_partition ?? "chưa rõ"}
-          </span>
+          <h3 className="section-title">Cập nhật firmware</h3>
+          {(device.app_version || device.running_partition) && (
+            <span className="section-count">
+              {[
+                device.app_version && `Đang chạy: ${device.app_version}`,
+                device.running_partition &&
+                  `Phân vùng: ${device.running_partition}`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          )}
         </div>
 
         <div className="ota-split">
           <form className="ota-col" onSubmit={(event) => void upload(event)}>
-            <h3>Bước 1: Tải và lưu ảnh firmware</h3>
+            <h4>1. Lưu firmware mới</h4>
             <div className="field">
               <label className="field-label" htmlFor={versionId}>
-                Phiên bản nhúng trong ảnh
+                Phiên bản trong tệp firmware
               </label>
               <input
                 id={versionId}
                 required
+                disabled={busy}
                 maxLength={31}
                 placeholder="Ví dụ: 0.2.2"
                 value={version}
@@ -376,7 +395,7 @@ function OtaPanel({
             </div>
             <div className="field">
               <label className="field-label" htmlFor={fileId}>
-                Ảnh ứng dụng ESP32-S3 (.bin)
+                Tệp firmware ESP32-S3 (.bin)
               </label>
               <input
                 id={fileId}
@@ -398,7 +417,9 @@ function OtaPanel({
             )}
             <button
               className="btn btn-secondary btn-full"
-              disabled={busy || !sha256 || !version.trim()}
+              disabled={
+                busy || releaseState === "loading" || !sha256 || !version.trim()
+              }
             >
               <UploadIcon width={15} height={15} />
               Lưu bản firmware
@@ -406,17 +427,26 @@ function OtaPanel({
           </form>
 
           <div className="ota-col">
-            <h3>Bước 2: Chọn bản và kích hoạt</h3>
+            <h4>2. Kích hoạt firmware</h4>
             <div className="field">
               <label className="field-label" htmlFor={releaseId}>
                 Bản firmware đã lưu
               </label>
               <select
                 id={releaseId}
+                disabled={busy || !releases.length}
                 value={selected}
                 onChange={(event) => setSelected(event.target.value)}
               >
-                <option value="">Chọn một phiên bản</option>
+                <option value="">
+                  {releaseState === "loading"
+                    ? "Đang tải danh sách…"
+                    : releaseState === "error"
+                      ? "Không tải được danh sách"
+                      : releases.length
+                        ? "Chọn một phiên bản"
+                        : "Chưa có firmware đã lưu"}
+                </option>
                 {releases.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.version} · {item.size.toLocaleString("vi-VN")} byte
@@ -430,9 +460,22 @@ function OtaPanel({
                 <code>{release.sha256}</code>
               </p>
             )}
+            {blocked && (
+              <div
+                id={activationNoteId}
+                className="alert alert-warn"
+                role="status"
+              >
+                <span className="alert-content">
+                  <AlertCircleIcon />
+                  <span>{blocked}</span>
+                </span>
+              </div>
+            )}
             <button
               type="button"
               className="btn btn-primary btn-full"
+              aria-describedby={blocked ? activationNoteId : undefined}
               disabled={!canStart}
               onClick={() => void start()}
             >
@@ -446,10 +489,18 @@ function OtaPanel({
         <div className="section-head">
           <h3 className="section-title">
             Lịch sử cập nhật firmware
-            <span className="section-count">({jobs.length})</span>
+            {jobsLoaded && (
+              <span className="section-count">({jobs.length})</span>
+            )}
           </h3>
         </div>
-        {jobs.length === 0 ? (
+        {!jobsLoaded ? (
+          !pollError && (
+            <p className="hint" role="status">
+              Đang tải lịch sử cập nhật…
+            </p>
+          )
+        ) : jobs.length === 0 ? (
           <p className="hint">
             Chưa có phiên cập nhật OTA nào cho thiết bị này.
           </p>
