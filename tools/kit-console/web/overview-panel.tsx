@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { api, atTime, errorText, pollVisible } from "./api.js";
+import { AlertCircleIcon } from "./icons.js";
 import {
   type AccessItem,
   ResultBadge,
@@ -132,9 +133,12 @@ export function OverviewPanel({
       </div>
 
       {error && (
-        <p role="alert" className="hint">
-          {error}
-        </p>
+        <div role="alert" className="alert alert-error">
+          <span className="alert-content">
+            <AlertCircleIcon />
+            <span>{error}</span>
+          </span>
+        </div>
       )}
       {!data ? (
         !error && (

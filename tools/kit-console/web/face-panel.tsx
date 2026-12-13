@@ -296,7 +296,7 @@ function FaceTable({
           role="region"
           aria-label={title}
         >
-          <table>
+          <table className="face-table">
             <thead>
               <tr>
                 {headers.map((header) => (
@@ -606,7 +606,6 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
               />
             </div>
             <div className="face-toolbar-right">
-              <InfoTip {...faceTips.sync} />
               <button
                 type="button"
                 className={`btn btn-sm ${syncRequired ? "btn-primary" : "btn-secondary"}`}
@@ -618,6 +617,7 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
                 <RefreshIcon width={14} height={14} />
                 {syncing ? "Đang đối soát kho…" : "Đối soát kho (face.sync)"}
               </button>
+              <InfoTip {...faceTips.sync} />
             </div>
           </div>
 

@@ -9,14 +9,12 @@ export class ApiError extends Error {
 }
 
 // Giờ ngắn "hh:mm:ss dd/mm" cho bảng hẹp; nhận ISO hoặc chuỗi DATETIME UTC của MariaDB.
-export const atTime = (value: string) =>
-  new Date(value.includes("T") ? value : value.replace(" ", "T") + "Z").toLocaleString("vi-VN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    day: "2-digit",
-    month: "2-digit",
-  });
+export const atTime = (value: string) => {
+  const d = new Date(value.includes("T") ? value : value.replace(" ", "T") + "Z");
+  const two = (n: number) => String(n).padStart(2, "0");
+  // ICU vi-VN in ngày-tháng ngắn là "13-12"; tự ghép để khớp "13/12/2026" ở nơi khác.
+  return `${d.toLocaleTimeString("vi-VN", { hour12: false })} ${two(d.getDate())}/${two(d.getMonth() + 1)}`;
+};
 
 export const showTime = (value: string | number) =>
   new Date(

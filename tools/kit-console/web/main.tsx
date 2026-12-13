@@ -877,7 +877,10 @@ function Dashboard({
                   </svg>
                   Thêm
                   {moreTabs.some((tab) => tab.alert) && (
-                    <span className="tab-alert-mark" aria-label="Có cảnh báo" />
+                    <span
+                      className={`tab-alert-mark${moreTabs.some((tab) => tab.alert === "danger") ? "" : " warn"}`}
+                      aria-label="Có cảnh báo"
+                    />
                   )}
                 </button>
                 <div popover="auto" ref={more} id="more-tabs">
@@ -894,7 +897,7 @@ function Dashboard({
                       {tab.label}
                       {tab.alert && (
                         <span
-                          className="tab-alert-mark"
+                          className={`tab-alert-mark${tab.alert === "warn" ? " warn" : ""}`}
                           aria-label="Có cảnh báo"
                         />
                       )}
