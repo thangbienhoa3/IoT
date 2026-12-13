@@ -2,6 +2,14 @@
 
 Server dùng MariaDB >=10.6 qua driver `mariadb` 3.5.5, Node.js >=22.13, TypeScript/Fastify, React/Vite. Dùng chung các bảng project `users`, `devices`, `access_permissions`, `access_events`, `device_commands`; ID thiết bị là ID kit trực tiếp, LCD chỉ là loại lệnh kiểm thử trong bảng chung. Firmware/API/WS v1 không đổi, Wi-Fi/token vẫn ở NVS; không đưa mật khẩu Wi-Fi vào backend.
 
+## Dùng Web Console
+
+Chọn kit ở đầu trang và kiểm tra mã cùng trạng thái kết nối. Mã dài tự xuống dòng. Trên điện thoại, mở **Thêm** để vào **Khuôn mặt**, **Cập nhật OTA** (nếu có) hoặc **Thiết bị**. Nút **Thêm** giữ nguyên tên khi chuyển mục. Trình duyệt chưa hỗ trợ Popover API dùng các tab ở đầu trang.
+
+- **Tổng quan** có bảng số liệu theo giờ hoặc ngày bên dưới biểu đồ khi có sự kiện. Khi màn hình hẹp hoặc chữ lớn, biểu đồ chỉ hiện một số nhãn thời gian. Dùng Enter hoặc chạm để mở bảng xem đủ các mốc.
+- **Thiết bị** hiển thị IP, giao thức, firmware, phân vùng, Boot ID và lần liên lạc cuối nếu có dữ liệu. Các thao tác ghép nối cũng nằm ở đây.
+- Giao diện dùng phông chữ hệ thống, không cần tải font từ Internet.
+
 ## Chạy local
 
 Từ gốc project, sau khi cài Node/dependency và MariaDB:

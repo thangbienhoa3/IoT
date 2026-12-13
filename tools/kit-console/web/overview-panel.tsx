@@ -22,7 +22,11 @@ type Stats = {
   bucket: "hour" | "day";
   series: Point[];
   totals: Omit<Point, "t">;
-  top_users: { user_id: string | null; display_name: string | null; count: number }[];
+  top_users: {
+    user_id: string | null;
+    display_name: string | null;
+    count: number;
+  }[];
 };
 
 const ranges: [Range, string][] = [
@@ -44,6 +48,17 @@ function tick(p: Point, bucket: Stats["bucket"]) {
   return bucket === "hour"
     ? `${d.getHours()} giờ`
     : d.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit" });
+}
+
+// Hai đầu trục luôn hiện. CSS bật thêm mốc khi đủ chỗ.
+function tickDensity(index: number, count: number) {
+  if (index === Math.floor(count / 2)) return "middle";
+  if (
+    count > 7 &&
+    (index === Math.floor(count / 4) || index === Math.floor((3 * count) / 4))
+  )
+    return "quarter";
+  return "other";
 }
 
 export function OverviewPanel({
@@ -89,14 +104,14 @@ export function OverviewPanel({
   const data = stats?.key === key ? stats.value : undefined;
   const max = Math.max(
     1,
-    ...(data?.series.map((p) => stack.reduce((n, s) => n + value(p, s.key), 0)) ?? []),
+    ...(data?.series.map((p) =>
+      stack.reduce((n, s) => n + value(p, s.key), 0),
+    ) ?? []),
   );
-  // Nhãn trục thưa để không chồng chữ ở 375 px: 24 giờ → mỗi 6 giờ, 30 ngày → mỗi 7 ngày.
-  const every = !data || data.series.length <= 7 ? 1 : data.bucket === "hour" ? 6 : 7;
   const rangeLabel = ranges.find(([r]) => r === range)![1].toLowerCase();
 
   return (
-    <section aria-labelledby={heading}>
+    <section className="overview" aria-labelledby={heading}>
       <div className="section-head">
         <h3 id={heading} className="section-title">
           Tổng quan ra vào
@@ -163,66 +178,127 @@ export function OverviewPanel({
               <h4 id={chartHeading} className="subhead">
                 Tần suất ra vào {rangeLabel}
                 <span className="sub-text">
-                  {data.bucket === "hour" ? "Số lượt theo giờ" : "Số lượt theo ngày"}
+                  {data.bucket === "hour"
+                    ? "Số lượt theo giờ"
+                    : "Số lượt theo ngày"}
                 </span>
               </h4>
-              {stack.every((s) => data.series.every((p) => !value(p, s.key))) ? (
+              {stack.every((s) =>
+                data.series.every((p) => !value(p, s.key)),
+              ) ? (
                 <p className="hint">
-                  Chưa có sự kiện ra vào nào {range === "today" ? "hôm nay" : `trong ${rangeLabel}`}.
+                  Chưa có sự kiện ra vào nào{" "}
+                  {range === "today" ? "hôm nay" : `trong ${rangeLabel}`}.
                 </p>
               ) : (
                 <>
-              <ul className="chart-legend" aria-hidden="true">
-                {stack.map((s) => (
-                  <li key={s.key}>
-                    <span className={`legend-swatch ${s.cls}`} />
-                    {s.label}
-                  </li>
-                ))}
-              </ul>
-              <div className="chart" role="img" aria-labelledby={chartHeading}
-                aria-describedby={`${chartHeading}-desc`}>
-                <span className="chart-max tabular" aria-hidden="true">{max}</span>
-                <div className="chart-plot">
-                  {data.series.map((p, i) => {
-                    const total = stack.reduce((n, s) => n + value(p, s.key), 0);
-                    const title = `${tick(p, data.bucket)}: ${stack
-                      .map((s) => `${s.label} ${value(p, s.key)}`)
-                      .join(", ")}`;
-                    return (
-                      <div key={p.t} className="chart-col" title={title}>
-                        <div className="chart-bar" style={{ height: `${(total / max) * 100}%` }}>
-                          {stack.map((s) =>
-                            value(p, s.key) ? (
-                              <span
-                                key={s.key}
-                                className={`chart-seg ${s.cls}`}
-                                style={{ flexGrow: value(p, s.key) }}
-                              />
-                            ) : null,
-                          )}
-                        </div>
-                        <span className="chart-tick" aria-hidden="true">
-                          {i % every === 0 ? tick(p, data.bucket) : ""}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+                  <ul className="chart-legend" aria-hidden="true">
+                    {stack.map((s) => (
+                      <li key={s.key}>
+                        <span className={`legend-swatch ${s.cls}`} />
+                        {s.label}
+                      </li>
+                    ))}
+                  </ul>
+                  <div
+                    className="chart"
+                    role="img"
+                    aria-labelledby={chartHeading}
+                    aria-describedby={`${chartHeading}-desc`}
+                  >
+                    <span className="chart-max tabular" aria-hidden="true">
+                      {max}
+                    </span>
+                    <div className="chart-plot" data-range={range}>
+                      {data.series.map((p, i) => {
+                        const total = stack.reduce(
+                          (n, s) => n + value(p, s.key),
+                          0,
+                        );
+                        const label = tick(p, data.bucket);
+                        const title = `${label}: ${stack
+                          .map((s) => `${s.label} ${value(p, s.key)}`)
+                          .join(", ")}`;
+                        return (
+                          <div key={p.t} className="chart-col" title={title}>
+                            <div
+                              className="chart-bar"
+                              style={{ height: `${(total / max) * 100}%` }}
+                            >
+                              {stack.map((s) =>
+                                value(p, s.key) ? (
+                                  <span
+                                    key={s.key}
+                                    className={`chart-seg ${s.cls}`}
+                                    style={{ flexGrow: value(p, s.key) }}
+                                  />
+                                ) : null,
+                              )}
+                            </div>
+                            <span
+                              className="chart-tick"
+                              aria-hidden="true"
+                              data-density={tickDensity(i, data.series.length)}
+                            >
+                              {label}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <details className="chart-data">
+                    <summary>
+                      Xem số liệu theo {data.bucket === "hour" ? "giờ" : "ngày"}
+                    </summary>
+                    <div
+                      className="table-wrap table-wrap-scroll"
+                      tabIndex={0}
+                      role="region"
+                      aria-labelledby={chartHeading}
+                    >
+                      <table className="tabular">
+                        <thead>
+                          <tr>
+                            <th scope="col">
+                              {data.bucket === "hour" ? "Giờ" : "Ngày"}
+                            </th>
+                            {stack.map((s) => (
+                              <th scope="col" key={s.key}>
+                                {s.label}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {data.series.map((p) => (
+                            <tr key={p.t}>
+                              <th scope="row">{tick(p, data.bucket)}</th>
+                              {stack.map((s) => (
+                                <td key={s.key}>{value(p, s.key)}</td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </details>
                 </>
               )}
               <p id={`${chartHeading}-desc`} className="sr-only">
                 Tổng {data.totals.recognized} lượt nhận diện đúng,{" "}
-                {data.totals.unknown + data.totals.ambiguous} lượt người lạ hoặc không chắc chắn,{" "}
-                {data.totals.remote} lượt mở từ xa. Xem bảng chi tiết ở tab Lịch sử ra vào.
+                {data.totals.unknown + data.totals.ambiguous} lượt người lạ hoặc
+                không chắc chắn, {data.totals.remote} lượt mở từ xa. Mở bảng số
+                liệu dưới biểu đồ để xem từng mốc thời gian.
               </p>
             </div>
 
             <div className="overview-side">
               <h4 className="subhead">Ra vào nhiều nhất</h4>
               {data.top_users.length === 0 ? (
-                <p className="hint">Chưa có lượt nhận diện đúng {rangeLabel}.</p>
+                <p className="hint">
+                  Chưa có lượt nhận diện đúng {rangeLabel}.
+                </p>
               ) : (
                 <ol className="rank-list">
                   {data.top_users.map((u) => (
@@ -246,7 +322,11 @@ export function OverviewPanel({
                   <span className="tabular recent-time">{atTime(item.at)}</span>
                   <span className="recent-what">
                     {typeLabels[item.type]} · {who(item)}
-                    {item.reason && <span className="sub-text">{reasonText(item.reason)}</span>}
+                    {item.reason && (
+                      <span className="sub-text">
+                        {reasonText(item.reason)}
+                      </span>
+                    )}
                   </span>
                   <ResultBadge item={item} />
                 </li>
