@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { DoorPresence } from "../src/mqtt-protocol.js";
-import { api, errorText, pollVisible, showTime } from "./api.js";
+import { api, atTime, errorText, pollVisible } from "./api.js";
 
 type DoorStatus =
   | "pending"
@@ -16,6 +16,7 @@ type DoorCommand = {
   status: DoorStatus;
   error_code: string | null;
   issued_at: string;
+  trigger_source?: "manual" | "face_auto";
 };
 type DoorHistory = { commands: DoorCommand[]; block_reason: string | null };
 
@@ -28,7 +29,7 @@ const statusLabels: Record<DoorStatus, string> = {
   unconfirmed: "Chưa xác nhận",
   timed_out: "Hết thời gian chờ",
 };
-const reasons: Record<string, string> = {
+export const reasons: Record<string, string> = {
   MQTT_OFFLINE: "Kit cần heartbeat MQTT mới để nhận lệnh.",
   MQTT_KIT_UNCLAIMED: "Cần ghép nối kit trước khi mở khóa.",
   DOOR_DISABLED: "Kit chưa bật ngõ ra khóa cửa.",
@@ -44,6 +45,14 @@ const reasons: Record<string, string> = {
   duplicate_conflict: "Mã lệnh đã được sử dụng.",
   unsupported_type: "Kit không hỗ trợ loại lệnh này.",
   busy: "Bộ đệm lệnh của kit đang đầy.",
+  // Lệnh tự mở cửa bị hủy ở bước kiểm tra lại ngay trước khi gửi.
+  PERMISSION_DENIED: "Quyền mở cửa đã bị thu hồi trước khi gửi lệnh.",
+  PERMISSION_EXPIRED: "Quyền mở cửa đã hết hạn trước khi gửi lệnh.",
+  EVENT_STALE: "Sự kiện quá 10 giây trước khi gửi lệnh.",
+  FACE_STORE_UNTRUSTED: "Kho khuôn mặt trên kit thay đổi trước khi gửi lệnh.",
+  BOOT_MISMATCH: "Kit vừa khởi động lại trước khi gửi lệnh.",
+  COMMAND_EXPIRED: "Lệnh hết hạn trước khi gửi.",
+  DISPATCH_ERROR: "Lỗi cơ sở dữ liệu trước khi gửi, lệnh chưa được gửi.",
 };
 
 const isActive = (command: DoorCommand) =>
@@ -157,7 +166,7 @@ export function DoorPanel({
     <section className="door-panel" aria-labelledby={heading}>
       <div className="section-head">
         <h3 id={heading} className="section-title">
-          Cửa
+          Mở cửa từ xa
         </h3>
         <button
           ref={opener}
@@ -191,20 +200,25 @@ export function DoorPanel({
       )}
       {!!history?.commands.length && (
         <div className="table-wrap">
-          <table aria-label="Lịch sử mở khóa từ xa">
+          <table className="stack-table" aria-label="Lịch sử lệnh mở khóa">
             <thead>
               <tr>
                 <th scope="col">Thời điểm</th>
-                <th scope="col">Thời lượng</th>
+                <th scope="col">Nguồn</th>
                 <th scope="col">Kết quả</th>
               </tr>
             </thead>
             <tbody>
               {history.commands.map((command) => (
                 <tr key={command.id}>
-                  <td>{showTime(command.issued_at)}</td>
+                  <td className="tabular">{atTime(command.issued_at)}</td>
                   <td>
-                    {(command.duration_ms / 1000).toLocaleString("vi-VN")} giây
+                    {command.trigger_source === "face_auto"
+                      ? "Khuôn mặt"
+                      : "Từ xa"}
+                    <div className="sub-text">
+                      Mở {(command.duration_ms / 1000).toLocaleString("vi-VN")} giây
+                    </div>
                   </td>
                   <td>
                     <span

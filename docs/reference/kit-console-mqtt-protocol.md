@@ -300,4 +300,6 @@ Presence online có thể mang `"door":{"proto_v":1,"enabled":true,"state":"lock
 
 Kết quả dùng envelope B5 với `type: "door.unlock"`. `triggered` xác nhận đã bật ngõ ra và `completed` xác nhận ngõ ra đã trở lại mức khóa. Cả hai mang `error_code: null`. Không có cảm biến xác nhận trạng thái vật lý của cửa. `failed` mang một trong các mã `invalid_command`, `wrong_boot_id`, `clock_unsynced`, `expired`, `duplicate_conflict`, `unsupported_type`, `busy`, `DOOR_DISABLED`, `DOOR_BUSY`, `DOOR_COOLDOWN`, `OTA_BUSY`, `OTA_PENDING_VERIFY`. Sau khi khóa lại, Kit nghỉ 2 giây trước lần kích kế tiếp. Bắt đầu OTA ép ngõ ra về mức khóa.
 
+**Tự mở cửa bằng khuôn mặt (từ 13/12/2026, schema v9):** không thêm message mới trên dây. Khi nhận `face.recognized` mới, máy chủ tự quyết định và, nếu cho phép, gửi đúng lệnh `door.unlock` như trên. Kit không phân biệt lệnh thủ công với lệnh tự động; nguồn lệnh chỉ lưu ở `door_commands.trigger_source` trên máy chủ. Mất kết nối máy chủ thì cửa không tự mở.
+
 Backend publish một lần sau COMMIT, đối chiếu ID lệnh và boot ID của kết quả, và chuyển lệnh chưa xác nhận sang `unconfirmed` sau hạn lệnh cộng 10 giây. Kết quả đến muộn có thể cập nhật lịch sử. Fixture giữ nguyên JSON trên dây để kiểm thử C++ và TypeScript. [Fixture MQTT Door v1](../../tests/fixtures/mqtt-door-v1.json)

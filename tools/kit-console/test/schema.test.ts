@@ -220,7 +220,7 @@ test("MA08 nâng v1→v8 giữ dữ liệu và constraints, từ chối khi runt
           "SELECT version FROM schema_migrations ORDER BY version",
         )
       ).map((v: { version: number }) => v.version),
-      [1, 2, 3, 4, 5, 6, 7, 8],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9],
     );
     await assert.rejects(applyUpgrade(owner), /SCHEMA_VERSION_MISMATCH/);
     await assert.rejects(
@@ -286,7 +286,7 @@ test("MA09 nâng v2→v8 giữ outbox/lịch sử, runtime chỉ SELECT/INSERT d
     );
     const v7 = await Store.open(database);
     try {
-      assert.equal(v7.schemaVersion, 8);
+      assert.equal(v7.schemaVersion, 9);
       await v7.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
         VALUES('upgrade-event','evt-1','boot-1','device.test','{"source":"uart","seq":1}')`);
       await assert.rejects(
@@ -338,9 +338,13 @@ test("MA10 migration 007 giữ dữ liệu v6, ràng buộc và phân quyền nh
     const columns = await owner.query("SHOW COLUMNS FROM access_events");
     await applyUpgrade(owner);
     assert.deepEqual(await owner.query("SELECT * FROM devices"), before);
+    // 009 chỉ thêm cột vào cuối access_events; cột cũ giữ nguyên.
     assert.deepEqual(
-      await owner.query("SHOW COLUMNS FROM access_events"),
-      columns,
+      (await owner.query("SHOW COLUMNS FROM access_events")).slice(
+        0,
+        columns.length,
+      ),
+      [...columns],
     );
     await grantRuntime(
       owner,
@@ -349,7 +353,7 @@ test("MA10 migration 007 giữ dữ liệu v6, ràng buộc và phân quyền nh
     );
     const store = await Store.open(database);
     try {
-      assert.equal(store.schemaVersion, 8);
+      assert.equal(store.schemaVersion, 9);
       const insert = `INSERT INTO door_commands
         (id,device_id,account_id,target_boot_id,duration_ms,issued_at,command_expires_at,result_expires_at)
         VALUES('door-schema',?,?,?,?,'2026-12-08 07:00:00','2026-12-08 07:00:10','2026-12-08 07:00:20')`;
@@ -422,7 +426,7 @@ test("MA11 migration 008 thêm pose_tag/enroll_mode, nới timeout 90 s và gi�
           "SELECT version FROM schema_migrations ORDER BY version",
         )
       ).map((v: { version: number }) => v.version),
-      [1, 2, 3, 4, 5, 6, 7, 8],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9],
     );
     assert.deepEqual(
       await owner.query(
@@ -456,7 +460,7 @@ test("MA11 migration 008 thêm pose_tag/enroll_mode, nới timeout 90 s và gi�
     );
     const store = await Store.open(database);
     try {
-      assert.equal(store.schemaVersion, 8);
+      assert.equal(store.schemaVersion, 9);
       const command = `INSERT INTO face_commands(id,device_id,account_id,user_id,command_type,target_boot_id,capture_timeout_s,enroll_mode,issued_at,command_expires_at,result_expires_at)
         VALUES(?,'face-v8',?,?,'face.enroll','boot-1',?,?,'2026-12-09 07:00:00','2026-12-09 07:01:00','2026-12-09 07:05:00')`;
       for (const [id, timeout, mode] of [
@@ -508,6 +512,82 @@ test("MA11 migration 008 thêm pose_tag/enroll_mode, nới timeout 90 s và gi�
           { template_id: 1, pose_tag: "front" },
           { template_id: 2, pose_tag: "up" },
         ],
+      );
+    } finally {
+      await store.close();
+    }
+  } finally {
+    await owner.end();
+  }
+});
+
+test("MA12 migration 009 giữ lệnh cửa v8 thành manual, cấp quyền cột tự mở cửa", async () => {
+  const account = "00000000-0000-4000-8000-000000000009";
+  const database = await testDatabase(
+    async (db) => {
+      await db.query("INSERT INTO devices(id,name) VALUES('door-v9','Kit')");
+      await db.query(
+        "INSERT INTO admin_accounts(id,username,password_hash) VALUES(?,'door-v9','synthetic')",
+        [account],
+      );
+      await db.query(
+        `INSERT INTO door_commands(id,device_id,account_id,target_boot_id,duration_ms,status,issued_at,command_expires_at,result_expires_at)
+         VALUES('door-old','door-v9',?,'boot-1',500,'completed','2026-12-08 07:00:00','2026-12-08 07:00:10','2026-12-08 07:00:20')`,
+        [account],
+      );
+    },
+    { schemaVersion: 8 },
+  );
+  const owner = await mariadb.createConnection({
+    ...databaseConfig(ownerUrl(database)),
+    multipleStatements: true,
+  });
+  try {
+    await applyUpgrade(owner);
+    assert.deepEqual(
+      await owner.query(
+        "SELECT id,account_id,status,trigger_source,face_event_id FROM door_commands",
+      ),
+      [
+        {
+          id: "door-old",
+          account_id: account,
+          status: "completed",
+          trigger_source: "manual",
+          face_event_id: null,
+        },
+      ],
+    );
+    await assert.rejects(applyUpgrade(owner), /SCHEMA_VERSION_MISMATCH/);
+    await grantRuntime(
+      owner,
+      String(databaseConfig(database).database),
+      "kit_test_app",
+    );
+    const store = await Store.open(database);
+    try {
+      assert.equal(store.schemaVersion, 9);
+      await store.query(
+        "INSERT INTO device_door_settings(device_id,auto_unlock_enabled,auto_unlock_duration_ms,updated_by_account_id) VALUES('door-v9',1,1500,?)",
+        [account],
+      );
+      for (const sql of [
+        "UPDATE device_door_settings SET auto_unlock_duration_ms=499",
+        "UPDATE device_door_settings SET auto_unlock_enabled=2",
+        "UPDATE device_door_settings SET device_id='x'",
+        "DELETE FROM device_door_settings",
+        "UPDATE door_commands SET trigger_source='face_auto'",
+        "UPDATE access_events SET deny_reason='x'",
+      ])
+        await assert.rejects(store.query(sql), /STORAGE_UNAVAILABLE/, sql);
+      await store.query(
+        "INSERT INTO access_events(id,device_id,method,result,face_event_id,door_command_id,deny_reason) VALUES(UUID(),'door-v9','face','granted','ev-1','door-old',NULL)",
+      );
+      await assert.rejects(
+        store.query(
+          "INSERT INTO access_events(id,device_id,method,result,face_event_id) VALUES(UUID(),'door-v9','face','denied','ev-1')",
+        ),
+        /STORAGE_UNAVAILABLE/,
       );
     } finally {
       await store.close();

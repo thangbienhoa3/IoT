@@ -8,6 +8,16 @@ export class ApiError extends Error {
   }
 }
 
+// Giờ ngắn "hh:mm:ss dd/mm" cho bảng hẹp; nhận ISO hoặc chuỗi DATETIME UTC của MariaDB.
+export const atTime = (value: string) =>
+  new Date(value.includes("T") ? value : value.replace(" ", "T") + "Z").toLocaleString("vi-VN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    day: "2-digit",
+    month: "2-digit",
+  });
+
 export const showTime = (value: string | number) =>
   new Date(
     typeof value === "string" && !value.includes("T")
@@ -24,6 +34,7 @@ export async function api<T>(
   options?: {
     body: unknown;
     csrf?: string;
+    method?: "PUT";
     binary?: { version: string; sha256: string; file: File };
   },
   signal?: AbortSignal,
@@ -33,7 +44,7 @@ export async function api<T>(
     response = await fetch(`/api/${path}`, {
       credentials: "same-origin",
       signal,
-      method: options ? "POST" : "GET",
+      method: options ? (options.method ?? "POST") : "GET",
       headers: options
         ? {
             ...(options.binary

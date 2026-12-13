@@ -12,6 +12,7 @@ import {
   type FaceCommandType,
   type FaceHealth,
   type FacePresence,
+  type FaceRecognitionEvent,
   type FaceResultMessage,
   type MqttEventMessage,
 } from "./mqtt-protocol.ts";
@@ -231,14 +232,17 @@ export class FaceService {
     if (rollback) this.onEvent(deviceId, "STORE_ROLLBACK_DETECTED");
   }
 
-  async recordEvent(
+  // decide chạy trong cùng transaction với face_events của face.recognized mới; lỗi thì cả sự kiện rollback.
+  async recordEvent<D = null>(
     event: MqttEventMessage,
     receivedAt: number,
+    decide?: (event: FaceRecognitionEvent) => Promise<D>,
   ): Promise<{
     outcome: "accepted" | "duplicate" | "conflict" | "rejected";
     restartSync?: boolean;
     nextSyncCursor?: number | null;
     rollbackDetected?: boolean;
+    decision?: D;
   }> {
     if (this.store.schemaVersion < 8) {
       if (event.type !== "device.test") return { outcome: "rejected" };
@@ -258,6 +262,7 @@ export class FaceService {
       restartSync: boolean;
       nextSyncCursor?: number;
       rollbackDetected: boolean;
+      decision?: D;
     }>(async () => {
       const device = await this.store.get(event.device_id);
       if (
@@ -358,6 +363,7 @@ export class FaceService {
       let restartSync = false;
       let nextSyncCursor: number | undefined;
       let rollbackDetected = false;
+      let decision: D | undefined;
 
       if (event.type === "device.test") {
         const occurred =
@@ -408,6 +414,7 @@ export class FaceService {
             new Date(receivedAt),
           ],
         );
+        if (decide && event.type === "face.recognized") decision = await decide(event);
       }
 
       return {
@@ -416,10 +423,11 @@ export class FaceService {
         restartSync,
         nextSyncCursor,
         rollbackDetected,
+        decision,
       };
     });
 
-    const { outcome, bufferAction, restartSync, nextSyncCursor, rollbackDetected } = txResult;
+    const { outcome, bufferAction, restartSync, nextSyncCursor, rollbackDetected, decision } = txResult;
     // Chỉ cập nhật buffer RAM sau khi transaction MariaDB đã COMMIT thành công.
     if (outcome === "accepted") {
       if (bufferAction.kind === "set") {
@@ -433,7 +441,7 @@ export class FaceService {
     if (outcome === "conflict")
       this.onEvent(event.device_id, "MQTT_EVENT_CONFLICT");
 
-    return { outcome, restartSync, nextSyncCursor: nextSyncCursor ?? null, rollbackDetected };
+    return { outcome, restartSync, nextSyncCursor: nextSyncCursor ?? null, rollbackDetected, decision };
   }
 
   private async upsertFaceTemplateInTx(
