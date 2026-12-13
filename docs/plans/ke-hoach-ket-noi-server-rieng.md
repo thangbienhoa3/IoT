@@ -814,3 +814,22 @@ Kết quả trên MariaDB 10.6.28: `bash scripts/test-face-security.sh` **103/10
 - **Đổi mã lỗi:** lệnh hết hạn trước publish ghi `COMMAND_EXPIRED` thay cho `expired` (mã `expired` do kit gửi về vẫn giữ nhãn cũ). Giao thức MQTT trên dây không đổi.
 - **Còn lại:** nếu lần ghi `dispatched_at` đã áp dụng trong DB nhưng kết nối lỗi trước khi trả kết quả, và DB vẫn lỗi khi đánh `failed`, lệnh hết hạn thành `unconfirmed` dù chưa gửi. Đây là hướng an toàn (không báo sai là đã thất bại khi chưa chắc). Web chưa hiển thị danh sách `events` của snapshot; chủ kit hiện chỉ xem được qua API.
 - **Chưa kiểm chứng:** broker thật, T1–T4 trên bo thật, chống giả mạo ảnh/video. Không commit, không migration DB thật, không nạp firmware.
+
+### 13/12/2026 — Giao diện Kit Console trên desktop và điện thoại
+
+- Thay danh sách bên trái bằng bộ chọn kit, chuyển thông số sang Thiết bị và thêm thanh điều hướng dưới ở màn hình ≤ 768 px có hỗ trợ Popover API. Tổng quan có bảng theo giờ/ngày dùng chung dữ liệu với biểu đồ. Theo lựa chọn của người dùng, đã khôi phục nền xám xanh, khung trắng, điểm nhấn xanh lá và phông hệ thống. Giữ viền ô nhập có độ tương phản cao và điều hướng bằng bàn phím.
+- Đã chạy `npm run build --prefix tools/kit-console` và kiểm tra đăng nhập, sáu mục, đổi kit, ẩn OTA khi không áp dụng và mở bảng 24 giờ bằng Enter trên Chromium dùng API giả ở 320, 390, 768, 820 và 1440 px. Không thấy tràn ngang toàn trang. Tại 390 px, nội dung tab bắt đầu ở 139 px sau khi khôi phục kiểu cũ, so với khoảng 517 px khi còn danh sách kit riêng. Impeccable không báo lỗi khi quét mã trong `tools/kit-console/web`.
+- Bước tiếp theo là kiểm tra trên điện thoại thật và trình đọc màn hình, thử với dữ liệu thực trong LAN khi mất WAN. Phiên này chưa kiểm tra phần cứng, không đổi API, firmware, pinout hay cơ sở dữ liệu.
+
+### 13/12/2026 — Sửa ba lỗi sau audit giao diện
+
+- Giảm số nhãn trục thời gian theo chiều rộng biểu đồ và cỡ chữ, giữ đủ cột và dòng dữ liệu. Mã kit đang chọn tự xuống dòng. Nút **Thêm** luôn giữ tên và có dấu mở menu.
+- Build và quét Impeccable trên web thành công. Đã thử sáu mục, đổi kit và bảng 24 giờ, 7 ngày, 30 ngày trên Chromium với API giả ở 320, 390, 768, 820 và 1440 px. Khi tăng cỡ chữ gốc lên 200% ở 320 và 390 px, hai biểu đồ theo ngày không tràn ngang, các nhãn cách nhau ít nhất 20 px và mã kit thử nghiệm dài hiện đủ. Thử mở, đóng menu bằng Enter và Escape trên bố cục điện thoại.
+- Bước tiếp theo là kiểm tra trên điện thoại thật và với trình đọc màn hình. Chưa kiểm chứng trên phần cứng hay hệ thống đang vận hành.
+
+### 13/12/2026 — Lịch sử ra vào và Cập nhật OTA
+
+- Bộ lọc có cùng chiều cao, tự chuyển thành một cột khi thiếu chỗ. Khi thiếu route Fastify, web ẩn đường dẫn, giữ bộ lọc và cho phép thử lại. Lỗi nghiệp vụ có mã 404 vẫn giữ thông báo của máy chủ.
+- Hai cột OTA có cùng chiều rộng và căn đáy nút trên desktop. Web phân biệt đang tải, chưa có dữ liệu và lỗi. Có thể chuẩn bị tệp khi kit ngoại tuyến. Phần kích hoạt hiển thị lý do bị chặn và chờ lần tải danh sách phiên cập nhật đầu tiên thành công.
+- Build web đạt, 2/2 kiểm thử polling và xử lý lỗi đạt, 103/103 kiểm thử bằng MariaDB tạm đạt. Chromium với API giả ở 320, 390, 768, 820 và 1440 px đã kiểm tra thử lại, giữ bộ lọc, trạng thái ngoại tuyến và hiển thị SHA-256. Tại 1440 px hai nút rộng 587 px và thẳng hàng.
+- Tiến trình backend được kiểm tra khởi động trước khi thêm API lịch sử. Cần đối chiếu schema và phiên bản backend khi triển khai rồi kiểm tra lịch sử bằng tài khoản có quyền. Chưa khởi động lại dịch vụ, chạy migration trên dữ liệu thật hay kích hoạt OTA.

@@ -4,6 +4,7 @@ import {
   useId,
   useRef,
   useState,
+  useSyncExternalStore,
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -174,6 +175,11 @@ function OtaPanel({
   const versionId = useId();
   const fileId = useId();
   const releaseId = useId();
+  const activationNoteId = useId();
+  const [releaseState, setReleaseState] = useState<
+    "loading" | "loaded" | "error"
+  >("loading");
+  const [jobsLoaded, setJobsLoaded] = useState(false);
 
   const [releases, setReleases] = useState<Release[]>([]);
   const [jobs, setJobs] = useState<OtaJob[]>([]);
@@ -198,6 +204,7 @@ function OtaPanel({
           );
           if (!signal.aborted) {
             setJobs(result.jobs);
+            setJobsLoaded(true);
             setPollError("");
           }
         } catch (e) {
@@ -211,10 +218,16 @@ function OtaPanel({
     let stopped = false;
     void api<{ releases: Release[] }>("admin/ota/releases", endSession)
       .then((result) => {
-        if (!stopped) setReleases(result.releases);
+        if (!stopped) {
+          setReleases(result.releases);
+          setReleaseState("loaded");
+        }
       })
       .catch((e) => {
-        if (!stopped) setError(errorText(e));
+        if (!stopped) {
+          setReleaseState("error");
+          setError(errorText(e));
+        }
       });
     return () => {
       stopped = true;
@@ -264,6 +277,7 @@ function OtaPanel({
         release,
         ...previous.filter((item) => item.id !== release.id),
       ]);
+      setReleaseState("loaded");
       setSelected(release.id);
       setFile(null);
       setSha256("");
@@ -276,16 +290,28 @@ function OtaPanel({
   }
 
   const release = releases.find((item) => item.id === selected);
-  const canStart =
-    !busy &&
-    fresh &&
-    !pollError &&
-    device.paired &&
-    device.presence === "online" &&
-    device.ota_state === "ready" &&
-    !!release &&
-    release.version !== device.app_version &&
-    !jobs.some((job) => !otaTerminal.has(job.status));
+  function activationBlock() {
+    if (!fresh || pollError)
+      return "Chờ đồng bộ lại trạng thái kit trước khi kích hoạt.";
+    if (!device.paired)
+      return "Ghép nối kit trong mục Thiết bị trước khi kích hoạt.";
+    if (device.presence !== "online")
+      return "Chờ kit trực tuyến để kích hoạt bản cập nhật.";
+    if (device.ota_state === "pending_verify")
+      return "Kit đang tự kiểm firmware mới (60 giây).";
+    if (
+      device.ota_state === "busy" ||
+      jobs.some((job) => !otaTerminal.has(job.status))
+    )
+      return "Kit đang trong quá trình cập nhật OTA.";
+    if (device.ota_state !== "ready") return "Kit chưa cho phép kích hoạt OTA.";
+    if (!jobsLoaded) return "Đang kiểm tra các phiên cập nhật…";
+    if (release && release.version === device.app_version)
+      return "Kit đang chạy phiên bản này. Hãy chọn phiên bản khác.";
+    return "";
+  }
+  const blocked = activationBlock();
+  const canStart = !busy && !blocked && !!release;
 
   async function start() {
     if (
@@ -317,20 +343,6 @@ function OtaPanel({
 
   return (
     <>
-      {device.ota_state !== "ready" && (
-        <div className="alert alert-warn">
-          <span className="alert-content">
-            <AlertCircleIcon />
-            <span>
-              {device.ota_state === "pending_verify"
-                ? "Kit đang tự kiểm bản firmware mới (60 giây)."
-                : device.ota_state === "busy"
-                  ? "Kit đang trong quá trình cập nhật OTA."
-                  : "Kit chưa cho phép kích hoạt OTA."}
-            </span>
-          </span>
-        </div>
-      )}
       {error && (
         <div className="alert alert-error" role="alert">
           <span className="alert-content">
@@ -350,23 +362,31 @@ function OtaPanel({
 
       <div className="section-block">
         <div className="section-head">
-          <h3 className="section-title">Triển khai bản cập nhật</h3>
-          <span className="section-count mono">
-            Đang chạy: {device.app_version ?? "chưa rõ"} · Phân vùng:{" "}
-            {device.running_partition ?? "chưa rõ"}
-          </span>
+          <h3 className="section-title">Cập nhật firmware</h3>
+          {(device.app_version || device.running_partition) && (
+            <span className="section-count">
+              {[
+                device.app_version && `Đang chạy: ${device.app_version}`,
+                device.running_partition &&
+                  `Phân vùng: ${device.running_partition}`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          )}
         </div>
 
         <div className="ota-split">
           <form className="ota-col" onSubmit={(event) => void upload(event)}>
-            <h3>Bước 1: Tải và lưu ảnh firmware</h3>
+            <h4>1. Lưu firmware mới</h4>
             <div className="field">
               <label className="field-label" htmlFor={versionId}>
-                Phiên bản nhúng trong ảnh
+                Phiên bản trong tệp firmware
               </label>
               <input
                 id={versionId}
                 required
+                disabled={busy}
                 maxLength={31}
                 placeholder="Ví dụ: 0.2.2"
                 value={version}
@@ -375,7 +395,7 @@ function OtaPanel({
             </div>
             <div className="field">
               <label className="field-label" htmlFor={fileId}>
-                Ảnh ứng dụng ESP32-S3 (.bin)
+                Tệp firmware ESP32-S3 (.bin)
               </label>
               <input
                 id={fileId}
@@ -397,7 +417,9 @@ function OtaPanel({
             )}
             <button
               className="btn btn-secondary btn-full"
-              disabled={busy || !sha256 || !version.trim()}
+              disabled={
+                busy || releaseState === "loading" || !sha256 || !version.trim()
+              }
             >
               <UploadIcon width={15} height={15} />
               Lưu bản firmware
@@ -405,17 +427,26 @@ function OtaPanel({
           </form>
 
           <div className="ota-col">
-            <h3>Bước 2: Chọn bản và kích hoạt</h3>
+            <h4>2. Kích hoạt firmware</h4>
             <div className="field">
               <label className="field-label" htmlFor={releaseId}>
                 Bản firmware đã lưu
               </label>
               <select
                 id={releaseId}
+                disabled={busy || !releases.length}
                 value={selected}
                 onChange={(event) => setSelected(event.target.value)}
               >
-                <option value="">Chọn một phiên bản</option>
+                <option value="">
+                  {releaseState === "loading"
+                    ? "Đang tải danh sách…"
+                    : releaseState === "error"
+                      ? "Không tải được danh sách"
+                      : releases.length
+                        ? "Chọn một phiên bản"
+                        : "Chưa có firmware đã lưu"}
+                </option>
                 {releases.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.version} · {item.size.toLocaleString("vi-VN")} byte
@@ -429,9 +460,22 @@ function OtaPanel({
                 <code>{release.sha256}</code>
               </p>
             )}
+            {blocked && (
+              <div
+                id={activationNoteId}
+                className="alert alert-warn"
+                role="status"
+              >
+                <span className="alert-content">
+                  <AlertCircleIcon />
+                  <span>{blocked}</span>
+                </span>
+              </div>
+            )}
             <button
               type="button"
               className="btn btn-primary btn-full"
+              aria-describedby={blocked ? activationNoteId : undefined}
               disabled={!canStart}
               onClick={() => void start()}
             >
@@ -445,11 +489,21 @@ function OtaPanel({
         <div className="section-head">
           <h3 className="section-title">
             Lịch sử cập nhật firmware
-            <span className="section-count">({jobs.length})</span>
+            {jobsLoaded && (
+              <span className="section-count">({jobs.length})</span>
+            )}
           </h3>
         </div>
-        {jobs.length === 0 ? (
-          <p className="hint">Chưa có phiên cập nhật OTA nào cho thiết bị này.</p>
+        {!jobsLoaded ? (
+          !pollError && (
+            <p className="hint" role="status">
+              Đang tải lịch sử cập nhật…
+            </p>
+          )
+        ) : jobs.length === 0 ? (
+          <p className="hint">
+            Chưa có phiên cập nhật OTA nào cho thiết bị này.
+          </p>
         ) : (
           <ul className="ota-jobs" aria-label="Lịch sử cập nhật firmware">
             {jobs.map((job) => (
@@ -491,6 +545,12 @@ function OtaPanel({
   );
 }
 
+const compactNav = window.matchMedia("(max-width: 768px)");
+function watchLayout(update: () => void) {
+  compactNav.addEventListener("change", update);
+  return () => compactNav.removeEventListener("change", update);
+}
+
 function Dashboard({
   session,
   endSession,
@@ -498,6 +558,11 @@ function Dashboard({
   session: Session;
   endSession: () => void;
 }) {
+  const compact = useSyncExternalStore(
+    watchLayout,
+    () => compactNav.matches && "showPopover" in HTMLElement.prototype,
+  );
+  const more = useRef<HTMLDivElement>(null);
   const pairInputId = useId();
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
@@ -617,7 +682,21 @@ function Dashboard({
     },
   ];
 
-  function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+  const mainTabs = tabs.filter(({ id }) =>
+    ["overview", "access", "door"].includes(id),
+  );
+  const moreTabs = tabs.filter((tab) => !mainTabs.includes(tab));
+  const currentMore = moreTabs.find((tab) => tab.id === effectiveTab);
+  function openMobileTab(id: WorkspaceTab) {
+    more.current?.hidePopover();
+    setActiveTab(id);
+    window.scrollTo(0, 0);
+  }
+
+  function onTabKeyDown(
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) {
     let nextIndex: number | null = null;
     if (event.key === "ArrowRight") nextIndex = (index + 1) % tabs.length;
     else if (event.key === "ArrowLeft")
@@ -634,6 +713,35 @@ function Dashboard({
       }
     }
   }
+
+  const kitPicker = (
+    <div className="kit-choice">
+      <span aria-hidden="true">{device?.id ?? "Chọn kit"}</span>
+      <select
+        aria-label="Chọn kit"
+        value={device?.id ?? ""}
+        onChange={(event) => {
+          setSelected(event.target.value);
+          setCode("");
+          setNotice("");
+        }}
+      >
+        {!device && (
+          <option disabled value="">
+            Chọn kit
+          </option>
+        )}
+        {data.devices.map((kit) => (
+          <option key={kit.id} value={kit.id}>
+            {kit.id}
+            {kit.id !== device?.id &&
+              " · " +
+                (kit.paired ? presenceLabels[kit.presence] : "Chờ ghép nối")}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
 
   return (
     <>
@@ -668,10 +776,11 @@ function Dashboard({
               type="button"
               className="btn btn-secondary btn-sm"
               disabled={busy}
+              aria-label="Đăng xuất"
               onClick={() => void perform("auth/logout", {})}
             >
               <LogOutIcon width={15} height={15} />
-              Đăng xuất
+              <span>Đăng xuất</span>
             </button>
           </div>
         </div>
@@ -703,96 +812,186 @@ function Dashboard({
           </div>
         )}
 
-        <div className="workspace">
-          <aside className="surface" aria-labelledby="devices-heading">
-            <div className="rail-header">
-              <h2 id="devices-heading" className="rail-title">
-                Thiết bị
+        {!device && data.devices.length ? (
+          <>
+            <p role="status">Chọn kit để tiếp tục.</p>
+            <div className="kit-picker">{kitPicker}</div>
+          </>
+        ) : !device ? (
+          <div className="empty-state" role="status">
+            <CpuIcon />
+            <p>
+              {!fresh
+                ? pollError
+                  ? "Chưa tải được danh sách kit."
+                  : "Đang tải danh sách kit…"
+                : "Tài khoản chưa có kit đã đăng ký."}
+            </p>
+          </div>
+        ) : (
+          <section className="surface" aria-labelledby="control-heading">
+            <div className="kit-picker">
+              <h2 id="control-heading" className="sr-only">
+                Điều khiển {device.id}
               </h2>
-              <span className="rail-count">{data.devices.length} kit</span>
-            </div>
-
-            {!fresh && !data.devices.length ? (
-              <div
-                className="skeleton-stack"
-                role="status"
-                aria-busy="true"
-                aria-label="Đang tải danh sách kit"
+              {kitPicker}
+              <span
+                className={`badge badge-${device.paired ? device.presence : "stale"}`}
               >
-                <div className="skeleton" />
-                <div className="skeleton" />
-              </div>
-            ) : !data.devices.length ? (
-              <div className="empty-state">
-                <CpuIcon />
-                <p>Tài khoản chưa có kit đã đăng ký.</p>
-              </div>
-            ) : (
-              <div className="device-list">
-                {data.devices.map((kit) => {
-                  const statusClass = kit.paired ? kit.presence : "stale";
-                  const statusLabel = kit.paired
-                    ? presenceLabels[kit.presence]
-                    : "Chờ ghép nối";
-                  const isActive = selected === kit.id;
-                  return (
+                <span className="badge-dot" aria-hidden="true" />
+                {device.paired
+                  ? presenceLabels[device.presence]
+                  : "Chờ ghép nối"}
+              </span>
+            </div>
+            {compact ? (
+              <nav className="mobile-nav" aria-label="Thao tác thiết bị">
+                {mainTabs.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-current={effectiveTab === tab.id ? "page" : undefined}
+                    onClick={() => openMobileTab(tab.id)}
+                  >
+                    {tab.icon}
+                    {tab.id === "access" ? "Lịch sử" : tab.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  popoverTarget="more-tabs"
+                  aria-current={currentMore ? "true" : undefined}
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 16 16"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M3 10l5-5 5 5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                    />
+                  </svg>
+                  Thêm
+                  {moreTabs.some((tab) => tab.alert) && (
+                    <span
+                      className={`tab-alert-mark${moreTabs.some((tab) => tab.alert === "danger") ? "" : " warn"}`}
+                      aria-label="Có cảnh báo"
+                    />
+                  )}
+                </button>
+                <div popover="auto" ref={more} id="more-tabs">
+                  {moreTabs.map((tab) => (
                     <button
                       type="button"
-                      className={isActive ? "device-row active" : "device-row"}
-                      key={kit.id}
-                      aria-current={isActive ? "true" : undefined}
-                      onClick={() => {
-                        setSelected(kit.id);
-                        setCode("");
-                        setNotice("");
-                      }}
+                      key={tab.id}
+                      onClick={() => openMobileTab(tab.id)}
+                      aria-current={
+                        tab.id === effectiveTab ? "page" : undefined
+                      }
                     >
-                      <div className="device-row-top">
-                        <span className="device-id">{kit.id}</span>
-                        <span className={`badge badge-${statusClass}`}>
-                          <span className="badge-dot" aria-hidden="true" />
-                          {statusLabel}
-                        </span>
-                      </div>
-                      <div className="device-row-meta mono">
-                        {kit.transport === "mqtt" ? "MQTT/TLS" : "WebSocket"} ·{" "}
-                        {kit.ip || "chưa có IP"} ·{" "}
-                        {kit.app_version || kit.firmware || "chưa rõ FW"}
-                      </div>
-                      <div className="device-row-meta">
-                        Liên lạc cuối:{" "}
-                        {kit.last_seen ? showTime(kit.last_seen) : "chưa có"}
-                      </div>
+                      {tab.icon}
+                      {tab.label}
+                      {tab.alert && (
+                        <span
+                          className={`tab-alert-mark${tab.alert === "warn" ? " warn" : ""}`}
+                          aria-label="Có cảnh báo"
+                        />
+                      )}
                     </button>
-                  );
-                })}
+                  ))}
+                </div>
+              </nav>
+            ) : (
+              <div
+                className="tab-bar"
+                role="tablist"
+                aria-label="Khu vực thao tác thiết bị"
+              >
+                {tabs.map((tab, index) => (
+                  <button
+                    key={tab.id}
+                    ref={(el) => {
+                      tabRefs.current[tab.id] = el;
+                    }}
+                    id={`tab-${tab.id}`}
+                    type="button"
+                    role="tab"
+                    className="tab-btn"
+                    aria-selected={effectiveTab === tab.id}
+                    aria-controls={
+                      effectiveTab === tab.id ? `panel-${tab.id}` : undefined
+                    }
+                    tabIndex={effectiveTab === tab.id ? 0 : -1}
+                    onClick={() => setActiveTab(tab.id)}
+                    onKeyDown={(e) => onTabKeyDown(e, index)}
+                  >
+                    {tab.icon}
+                    <span>{tab.label}</span>
+                    {tab.alert && (
+                      <span
+                        className={`tab-alert-mark${tab.alert === "warn" ? " warn" : ""}`}
+                        aria-label="Có cảnh báo cần xử lý"
+                      />
+                    )}
+                  </button>
+                ))}
               </div>
             )}
-          </aside>
+            <div
+              id={`panel-${effectiveTab}`}
+              role={compact ? "region" : "tabpanel"}
+              aria-labelledby={compact ? undefined : `tab-${effectiveTab}`}
+              aria-label={
+                compact
+                  ? tabs.find((tab) => tab.id === effectiveTab)?.label
+                  : undefined
+              }
+              className="tab-panel"
+            >
+              {compact && currentMore?.id === "face" && (
+                <h3 className="section-title">{currentMore.label}</h3>
+              )}
+              {effectiveTab === "overview" && (
+                <OverviewPanel
+                  key={device.id}
+                  deviceId={device.id}
+                  endSession={endSession}
+                />
+              )}
 
-          <section
-            className="surface"
-            aria-labelledby={device ? "control-heading" : undefined}
-          >
-            {device ? (
-              <>
-                <div className="workspace-header">
-                  <div className="workspace-title-row">
-                    <h2 id="control-heading" className="workspace-title mono">
-                      {device.id}
-                    </h2>
-                    <span
-                      className={`badge badge-${
-                        device.paired ? device.presence : "stale"
-                      }`}
-                    >
-                      <span className="badge-dot" aria-hidden="true" />
-                      {device.paired
-                        ? presenceLabels[device.presence]
-                        : "Chờ ghép nối"}
-                    </span>
-                  </div>
+              {effectiveTab === "access" && (
+                <AccessPanel
+                  key={device.id}
+                  deviceId={device.id}
+                  endSession={endSession}
+                />
+              )}
 
+              {effectiveTab === "door" && (
+                <>
+                  <AutoUnlockPanel
+                    key={`auto-${device.id}`}
+                    deviceId={device.id}
+                    csrf={session.csrf_token}
+                    endSession={endSession}
+                  />
+                  <DoorPanel
+                    key={device.id}
+                    device={device}
+                    fresh={fresh}
+                    csrf={session.csrf_token}
+                    endSession={endSession}
+                  />
+                </>
+              )}
+
+              {effectiveTab === "device" && (
+                <>
+                  <h3 className="section-title">Thông tin thiết bị</h3>
                   <dl className="meta-strip">
                     <div className="meta-pair">
                       <dt>Giao thức</dt>
@@ -834,190 +1033,105 @@ function Dashboard({
                         <dd className="mono">{device.boot_id}</dd>
                       </div>
                     )}
+                    <div className="meta-pair">
+                      <dt>Liên lạc cuối</dt>
+                      <dd>
+                        {device.last_seen
+                          ? showTime(device.last_seen)
+                          : "Chưa có"}
+                      </dd>
+                    </div>
                   </dl>
-                </div>
-
-                <div
-                  className="tab-bar"
-                  role="tablist"
-                  aria-label="Khu vực thao tác thiết bị"
-                >
-                  {tabs.map((tab, index) => (
-                    <button
-                      key={tab.id}
-                      ref={(el) => {
-                        tabRefs.current[tab.id] = el;
+                  {!device.paired ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!busy)
+                          void perform(
+                            "admin/pair",
+                            { device_id: device.id, code },
+                            `Đã ghép nối thành công với ${device.id}.`,
+                          );
                       }}
-                      id={`tab-${tab.id}`}
-                      type="button"
-                      role="tab"
-                      className="tab-btn"
-                      aria-selected={effectiveTab === tab.id}
-                      aria-controls={`panel-${tab.id}`}
-                      tabIndex={effectiveTab === tab.id ? 0 : -1}
-                      onClick={() => setActiveTab(tab.id)}
-                      onKeyDown={(e) => onTabKeyDown(e, index)}
                     >
-                      {tab.icon}
-                      <span>{tab.label}</span>
-                      {tab.alert && (
-                        <span
-                          className={`tab-alert-mark${tab.alert === "warn" ? " warn" : ""}`}
-                          aria-label="Có cảnh báo cần xử lý"
+                      <div className="field">
+                        <label className="field-label" htmlFor={pairInputId}>
+                          Mã ghép nối 8 chữ số trên LCD
+                        </label>
+                        <input
+                          id={pairInputId}
+                          className="otp-input"
+                          value={code}
+                          onChange={(e) => setCode(e.target.value)}
+                          pattern="[0-9]{8}"
+                          maxLength={8}
+                          placeholder="00000000"
+                          required
+                          inputMode="numeric"
                         />
-                      )}
-                    </button>
-                  ))}
-                </div>
-
-                <div
-                  id={`panel-${effectiveTab}`}
-                  role="tabpanel"
-                  aria-labelledby={`tab-${effectiveTab}`}
-                  className="tab-panel"
-                >
-                  {effectiveTab === "overview" && (
-                    <OverviewPanel
-                      key={device.id}
-                      deviceId={device.id}
-                      endSession={endSession}
-                    />
-                  )}
-
-                  {effectiveTab === "access" && (
-                    <AccessPanel
-                      key={device.id}
-                      deviceId={device.id}
-                      endSession={endSession}
-                    />
-                  )}
-
-                  {effectiveTab === "door" && (
-                    <>
-                      <AutoUnlockPanel
-                        key={`auto-${device.id}`}
-                        deviceId={device.id}
-                        csrf={session.csrf_token}
-                        endSession={endSession}
-                      />
-                      <DoorPanel
-                        key={device.id}
-                        device={device}
-                        fresh={fresh}
-                        csrf={session.csrf_token}
-                        endSession={endSession}
-                      />
-                    </>
-                  )}
-
-                  {effectiveTab === "device" && (
-                    <>
-                      {!device.paired ? (
-                        <form
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            if (!busy)
-                              void perform(
-                                "admin/pair",
-                                { device_id: device.id, code },
-                                `Đã ghép nối thành công với ${device.id}.`,
-                              );
-                          }}
-                        >
-                          <div className="field">
-                            <label
-                              className="field-label"
-                              htmlFor={pairInputId}
-                            >
-                              Mã ghép nối 8 chữ số trên LCD
-                            </label>
-                            <input
-                              id={pairInputId}
-                              className="otp-input"
-                              value={code}
-                              onChange={(e) => setCode(e.target.value)}
-                              pattern="[0-9]{8}"
-                              maxLength={8}
-                              placeholder="00000000"
-                              required
-                              inputMode="numeric"
-                            />
-                          </div>
-                          <button
-                            className="btn btn-primary"
-                            disabled={busy}
-                          >
-                            Ghép nối kit
-                          </button>
-                        </form>
-                      ) : (
-                        <p className="hint">
-                          Kit đã ghép nối và được quản lý bởi tài khoản này.
-                        </p>
-                      )}
-                      <div className="danger-strip">
-                        <div className="danger-strip-text">
-                          <h3>Đặt lại ghép nối thiết bị</h3>
-                          <p>
-                            Thu hồi token và yêu cầu ghép nối lại qua portal
-                            trên kit.
-                          </p>
-                        </div>
-                        <button
-                          className="btn btn-danger-ghost btn-sm"
-                          type="button"
-                          disabled={busy}
-                          onClick={() => {
-                            if (
-                              confirm(
-                                "Xóa đăng ký kit? Sau đó mở portal trên kit và chọn ghép nối lại.",
-                              )
-                            )
-                              void perform(
-                                `admin/devices/${device.id}/reset`,
-                                {},
-                                `Đã xóa đăng ký cho ${device.id}.`,
-                              );
-                          }}
-                        >
-                          Xóa đăng ký / ghép nối lại
-                        </button>
                       </div>
-                    </>
+                      <button className="btn btn-primary" disabled={busy}>
+                        Ghép nối kit
+                      </button>
+                    </form>
+                  ) : (
+                    <p className="hint">
+                      Kit đã ghép nối và được quản lý bởi tài khoản này.
+                    </p>
                   )}
+                  <div className="danger-strip">
+                    <div className="danger-strip-text">
+                      <h3>Đặt lại ghép nối thiết bị</h3>
+                      <p>
+                        Thu hồi token và yêu cầu ghép nối lại qua portal trên
+                        kit.
+                      </p>
+                    </div>
+                    <button
+                      className="btn btn-danger-ghost btn-sm"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        if (
+                          confirm(
+                            "Xóa đăng ký kit? Sau đó mở portal trên kit và chọn ghép nối lại.",
+                          )
+                        )
+                          void perform(
+                            `admin/devices/${device.id}/reset`,
+                            {},
+                            `Đã xóa đăng ký cho ${device.id}.`,
+                          );
+                      }}
+                    >
+                      Xóa đăng ký / ghép nối lại
+                    </button>
+                  </div>
+                </>
+              )}
 
-                  {effectiveTab === "face" && (
-                    <FacePanel
-                      key={device.id}
-                      device={device}
-                      fresh={fresh}
-                      csrf={session.csrf_token}
-                      endSession={endSession}
-                    />
-                  )}
+              {effectiveTab === "face" && (
+                <FacePanel
+                  key={device.id}
+                  device={device}
+                  fresh={fresh}
+                  csrf={session.csrf_token}
+                  endSession={endSession}
+                />
+              )}
 
-                  {effectiveTab === "ota" && otaAvailable && (
-                    <OtaPanel
-                      key={device.id}
-                      device={device}
-                      session={session}
-                      endSession={endSession}
-                      fresh={fresh}
-                    />
-                  )}
-
-                </div>
-              </>
-            ) : (
-              <div className="tab-panel">
-                <div className="empty-state">
-                  <CpuIcon />
-                  <p>Chọn một thiết bị ở danh sách bên trái để điều khiển.</p>
-                </div>
-              </div>
-            )}
+              {effectiveTab === "ota" && otaAvailable && (
+                <OtaPanel
+                  key={device.id}
+                  device={device}
+                  session={session}
+                  endSession={endSession}
+                  fresh={fresh}
+                />
+              )}
+            </div>
           </section>
-        </div>
+        )}
       </main>
     </>
   );

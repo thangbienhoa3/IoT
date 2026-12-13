@@ -9,14 +9,12 @@ export class ApiError extends Error {
 }
 
 // Giờ ngắn "hh:mm:ss dd/mm" cho bảng hẹp; nhận ISO hoặc chuỗi DATETIME UTC của MariaDB.
-export const atTime = (value: string) =>
-  new Date(value.includes("T") ? value : value.replace(" ", "T") + "Z").toLocaleString("vi-VN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    day: "2-digit",
-    month: "2-digit",
-  });
+export const atTime = (value: string) => {
+  const d = new Date(value.includes("T") ? value : value.replace(" ", "T") + "Z");
+  const two = (n: number) => String(n).padStart(2, "0");
+  // ICU vi-VN in ngày-tháng ngắn là "13-12"; tự ghép để khớp "13/12/2026" ở nơi khác.
+  return `${d.toLocaleTimeString("vi-VN", { hour12: false })} ${two(d.getDate())}/${two(d.getMonth() + 1)}`;
+};
 
 export const showTime = (value: string | number) =>
   new Date(
@@ -67,8 +65,13 @@ export async function api<T>(
   if (response.status === 401) onUnauthorized();
   if (!response.ok) {
     const result = await response.json().catch(() => null);
+    // Fastify trả cả URL và tham số lọc khi phiên bản máy chủ thiếu route.
+    const message = typeof result?.message === "string" ? result.message : "";
+    const missingRoute = response.status === 404 && message.startsWith("Route ");
     throw new ApiError(
-      result?.message ?? "Máy chủ không thể xử lý yêu cầu.",
+      missingRoute
+        ? "Chức năng này chưa có trên máy chủ. Hãy liên hệ quản trị viên để kiểm tra phiên bản."
+        : message || "Máy chủ không thể xử lý yêu cầu.",
       response.status,
       result?.error,
     );

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { api, errorText } from "./api.js";
+import { AlertCircleIcon } from "./icons.js";
 
 type Settings = { auto_unlock_enabled: boolean; auto_unlock_duration_ms: number };
 type Permission = {
@@ -99,7 +100,14 @@ export function AutoUnlockPanel({
         Khi bật, kit nhận diện đúng người đã được cấp quyền sẽ mở cửa qua máy chủ. Nhận
         diện khuôn mặt chưa chống được ảnh hoặc video giả; mất mạng thì cửa không tự mở.
       </p>
-      {error && <p role="alert" className="hint">{error}</p>}
+      {error && (
+        <div role="alert" className="alert alert-error">
+          <span className="alert-content">
+            <AlertCircleIcon />
+            <span>{error}</span>
+          </span>
+        </div>
+      )}
       {notice && <p role="status" className="hint">{notice}</p>}
       {!draft || !people ? (
         !error && (
@@ -155,8 +163,8 @@ export function AutoUnlockPanel({
                       <li key={p.user_id}>
                         <div className="perm-who">
                           <strong>{p.display_name}</strong>
-                          {p.user_status !== "active" && <span className="sub-text">Người dùng đang bị khóa</span>}
                           <span className={`badge badge-${tone}`}>{label}</span>
+                          {p.user_status !== "active" && <span className="sub-text">Người dùng đang bị khóa</span>}
                           {(p.valid_from || p.valid_until) && (
                             <span className="sub-text">
                               {p.valid_from ? `Từ ${new Date(p.valid_from).toLocaleString("vi-VN")}` : ""}
