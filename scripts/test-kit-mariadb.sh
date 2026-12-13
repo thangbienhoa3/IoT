@@ -2,6 +2,14 @@
 set -euo pipefail
 umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+case "${1:-}" in
+  "") runner=(npm test) ;;
+  --face-security)
+    runner=(node --import tsx --test --test-reporter=tap
+      test/auto-unlock.test.ts test/access.test.ts test/face-security.test.ts)
+    ;;
+  *) echo "Cách dùng: bash scripts/test-kit-mariadb.sh [--face-security]" >&2; exit 2 ;;
+esac
 MDBIN="${MARIADB_BIN:-/opt/homebrew/opt/mariadb@10.6/bin}"
 INSTALL_DB="$MDBIN/mariadb-install-db"
 if [[ ! -x "$INSTALL_DB" ]]; then
@@ -24,5 +32,6 @@ for _attempt in {1..100}; do
   sleep 0.1
 done
 "$MDBIN/mariadb" --no-defaults --socket="$SESSION/server.sock" -u root -e "CREATE USER 'kit_test_app'@'localhost'; CREATE USER 'kit_test_reader'@'localhost';"
+cd "$ROOT/tools/kit-console"
 KIT_TEST_DB_SOCKET="$SESSION/server.sock" KIT_TEST_MARIADB_INSTALL_DB="$INSTALL_DB" \
-  KIT_TEST_MARIADBD="$MARIADBD" npm test --prefix "$ROOT/tools/kit-console" 2>&1 | tee "$SESSION/test.log"
+  KIT_TEST_MARIADBD="$MARIADBD" "${runner[@]}" 2>&1 | tee "$SESSION/test.log"

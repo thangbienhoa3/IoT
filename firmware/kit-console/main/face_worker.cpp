@@ -849,7 +849,7 @@ void Worker::watch(uint64_t now) {
     if ((matched || ambiguous) && match.has_second_user)
         event.margin = std::clamp(match.margin, 0.0f, 2.0f);
     append(event, clock);
-    speaker::play(kit::face_watch_chime(event.kind));
+    speaker::play(kit::face_watch_chime(event.kind, door_output::snapshot().presence.enabled));
     char text[sizeof(notice_.text)]{};
     if (matched)
         format_face_match(text, sizeof(text), match.user_id, labels_.find(match.user_id));

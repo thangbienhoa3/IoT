@@ -322,10 +322,15 @@ void chimes() {
     assert(face_chime(FaceCommandKind::kWipe, FaceCommandState::kFailed, FaceError::kFaceBusy,
                       false) == Chime::kNone);
     // Nhận diện (watch): chỉ phát success khi khớp đúng người; người lạ/mơ hồ im lặng.
-    assert(kit::face_watch_chime(FaceEventKind::kRecognized) == Chime::kSuccess);
-    assert(kit::face_watch_chime(FaceEventKind::kUnknown) == Chime::kNone);
-    assert(kit::face_watch_chime(FaceEventKind::kAmbiguous) == Chime::kNone);
-    assert(kit::face_watch_chime(FaceEventKind::kCommandResult) == Chime::kNone);
+    // Cửa tắt: khớp mặt kêu success ngay. Cửa bật: im, chuông do kết quả door.unlock phát
+    // (tránh kêu 2 lần hoặc kêu nhầm khi Backend từ chối quyền).
+    assert(kit::face_watch_chime(FaceEventKind::kRecognized, false) == Chime::kSuccess);
+    assert(kit::face_watch_chime(FaceEventKind::kRecognized, true) == Chime::kNone);
+    for (bool door : {false, true}) {
+        assert(kit::face_watch_chime(FaceEventKind::kUnknown, door) == Chime::kNone);
+        assert(kit::face_watch_chime(FaceEventKind::kAmbiguous, door) == Chime::kNone);
+        assert(kit::face_watch_chime(FaceEventKind::kCommandResult, door) == Chime::kNone);
+    }
 }
 
 void multi_angle(std::string_view device, std::string_view boot, const std::string &multi,

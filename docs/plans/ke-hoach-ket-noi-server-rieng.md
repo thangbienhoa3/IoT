@@ -705,3 +705,112 @@ Bước tiếp theo: triển khai D6 (`https://iot.vuquangthang.xyz` qua Mắt B
 - Trên Ubuntu với MariaDB 10.11.14, ca `execute` vượt ngưỡng 6,5 giây. Đổi tải thử thành 80 lần chờ 100 ms trong cùng một câu SQL. Cả `query` và `execute` phải báo `StorageError` trong khoảng từ 4,5 đến dưới 6,5 giây rồi đọc lại được. Timeout ứng dụng vẫn là 5 giây.
 - Build web và 96/96 test đạt trên macOS với MariaDB 10.6.28. Hai ca timeout chạy riêng đạt trên 10.11.20. Khi chạy cả bộ trên 10.11.20, MariaDB dừng với signal 11 ở truy vấn MQTT trước hai ca này. Đọc lại qua Store có thể dùng phiên mới.
 - Cần xác nhận trên runner Ubuntu của PR và điều tra riêng sự cố MariaDB 10.11.20 trên macOS nếu tái diễn.
+
+## 59. Tự mở cửa bằng khuôn mặt và bố cục web mới — Phần mềm (13/12/2026)
+
+- **Migration 009** (`database/mariadb/009_face_auto_unlock.sql`): bảng `device_door_settings` (mặc định tắt, giữ mở 500–5000 ms). `door_commands` thêm `trigger_source` (`manual`/`face_auto`) và `face_event_id`; `account_id` cho phép NULL, ràng buộc CHECK theo nguồn. `access_events` thêm `face_event_id`, `door_command_id`, `deny_reason`. Không xóa hay đổi kiểu cột cũ; lệnh cũ thành `manual`.
+- **Backend:** mỗi `face.recognized` mới (không phải bản gửi lại) đi qua `autoUnlockDeny` (`src/auto-unlock.ts`, 13 lý do từ chối). Mỗi lần đều ghi `access_events`; nếu cho phép thì ghi `door_commands` trong cùng transaction và publish `door.unlock` sau commit. Chỉ chạy khi máy chủ online, không có đường mở cửa offline. Không đổi giao thức MQTT trên dây.
+- **API mới:** `GET/PUT /api/kits/:id/door/settings`, `GET /api/kits/:id/permissions`, `PUT /api/kits/:id/permissions/:userId`, `GET /api/kits/:id/access/history`, `GET /api/kits/:id/access/stats?range=today|7d|30d` (`src/access.ts`, gom nhóm theo giờ Việt Nam).
+- **Web:** 6 tab: Tổng quan (KPI, biểu đồ cột chồng, người ra vào nhiều nhất, sự kiện gần nhất), Lịch sử ra vào (lọc ngày/loại/người, phân trang), Khuôn mặt, Cửa (cấu hình tự mở, cấp/thu hồi quyền theo khung giờ, mở từ xa), Cập nhật OTA, Thiết bị (ghép nối, đặt lại). Bỏ form gửi chữ LCD, bảng lệnh LCD và nhật ký `device.test`. Thống kê theo từng kit đang chọn.
+- **Firmware:** `face_watch_chime(kind, door_enabled)`: khi có khóa cửa, nhận diện đúng không phát chuông, kết quả cửa phát chuông. `sdkconfig.face.defaults` đặt `CONFIG_KIT_DOOR_LOCK_GPIO=14`.
+- **Kiểm chứng:** test MariaDB Kit Console đạt (gồm 29 ca bảng quyết định tự mở cửa và AU/AH), `tests/host/run.sh` đạt, build firmware profile `face` đạt (app trống 457.072 B). Chụp web 375/1440 px trên dữ liệu giả lập.
+- **Chưa làm:** chạy migration 009 trên DB production, nạp firmware và nghiệm thu T1–T4 trên bo thật. Hai việc đầu cần người dùng cho phép.
+
+## 60. Kiểm thử hồi quy tự mở cửa trước khi sửa lỗi (13/12/2026)
+
+Chạy `bash scripts/test-face-security.sh` từ gốc repository với Node 22.13+, dependencies Kit Console và MariaDB 10.6 (đặt `MARIADB_BIN` nếu cần). Script dùng MariaDB tạm qua socket Unix, tắt TCP, giữ log và dữ liệu thử ở thư mục tạm được in cuối lần chạy. Mỗi ca FS dùng DB riêng, MQTT mô phỏng trong tiến trình và đồng hồ điều khiển được. Không cần kit, tài khoản thật hay ảnh mặt.
+
+Kết quả trước sửa trên MariaDB 10.6.28 là **41/50 đạt, 9 thất bại**, mã thoát 1. Cả 36 ca cũ trong nhóm đều đạt. Các ca mới trong `tools/kit-console/test/face-security.test.ts` đi qua bộ phân tích bản tin và hàng đợi KitService.
+
+| Nhóm | Đạt/tổng | Hành vi cần bảo đảm |
+|---|---:|---|
+| FS01 | 1/1 | Cùng sự kiện gửi hai lần được ACK hai lần và chỉ phát một lệnh. |
+| FS02 | 0/2 | Kho generation 4 phải từ chối cả 3 và 5 cùng epoch với FACE_STORE_UNTRUSTED. |
+| FS03 | 2/5 | Sau truy vấn quyền, cho phép ở 999 ms, từ chối ở 1.000 và 1.500 ms khi quyền hết sau 1 giây. Với quyền vô hạn, cho phép sự kiện 10.000 ms và từ chối ở 10.001 ms. |
+| FS04 | 0/1 | Ghi access_events lỗi thì chưa ACK, không lưu hay phát lệnh. Gửi lại ngay sau phục hồi phải xử lý đúng một lần. |
+| FS05 | 0/1 | Sau triggered mà mất kết quả cuối, lịch sử phải giữ unconfirmed. Kiểm tra thêm nhãn Chưa xác nhận trên web sau khi sửa. |
+| FS06 | 0/1 | Nếu quyền hết khi COMMIT trả về, không phát lệnh và kết thúc lệnh đã lưu để tránh treo cửa bận. |
+| FS07 | 1/1 | Sự kiện đã bị từ chối vì thu hồi quyền không được mở lại khi quyền được cấp lại. |
+| FS08 | 1/1 | Bỏ qua bản tin retained, sai kit hoặc cùng ID khác nội dung. |
+| FS09 | 0/1 | Sau lỗi ghi nhật ký, gửi lại ở 10.001 ms phải ghi đúng một quyết định EVENT_STALE, không mở cửa. |
+
+Bước tiếp theo là sửa kiểm tra kho và thời hạn trong `door.ts`, xử lý giao dịch và ACK trong `face.ts` cùng `mqtt-backend.ts`, sau đó sửa trạng thái lịch sử trong `access.ts` và web. Chạy lại bộ riêng đến khi đạt 50/50, không bỏ qua ca lỗi, rồi chạy `bash scripts/test-kit-mariadb.sh` và `npm run build --prefix tools/kit-console`. Bộ đầy đủ cũng tự lấy các ca FS. Chưa kiểm tra chống giả mạo ảnh/video, broker thật hoặc T1–T4. Chưa nâng DB vận hành hay nạp firmware.
+
+## 61. Sửa lỗi hồi quy bảo mật tự mở cửa FS02–FS09 (13/12/2026)
+
+Kết quả sau sửa: `bash scripts/test-face-security.sh` **50/50**, `bash scripts/test-kit-mariadb.sh` **147/147** (MariaDB 10.6.28), `npm run build --prefix tools/kit-console` thành công. Không sửa, bỏ hay skip ca nào trong `test/face-security.test.ts`.
+
+| Ca | Nguyên nhân gốc | Cách sửa |
+|---|---|---|
+| FS02 | Điều kiện kho tin cậy chỉ so `store_epoch`; ghi chú cũ cố ý bỏ `generation` vì sợ presence cập nhật trễ. Sự kiện generation 3 (kho cũ) hay 5 (kho chưa xác nhận) vẫn mở cửa. | So cả `last_known_epoch` và `last_known_generation` với payload. Lệch thì từ chối `FACE_STORE_UNTRUSTED`. |
+| FS03 | `now` lấy một lần ở đầu transaction. Truy vấn SQL chậm làm quyết định dùng giờ cũ: quyền đã hết hoặc sự kiện đã quá 10 giây vẫn được mở. | Đọc lại đồng hồ sau khi truy vấn xong dữ liệu rồi mới gọi `autoUnlockDeny`. |
+| FS04 | Ghi `face_events` (transaction 1) rồi ACK, sau đó mới quyết định (transaction 2). Ghi `access_events` lỗi thì sự kiện đã lưu và ACK nhưng thiếu quyết định; gửi lại thành `duplicate`, không bao giờ được xét. | `FaceService.recordEvent` nhận hàm `decide` chạy trong cùng transaction. Lỗi thì rollback toàn bộ, không ACK. |
+| FS09 | Cùng nguyên nhân FS04: lần gửi lại ở 10.001 ms bị coi là trùng, không ghi quyết định `EVENT_STALE`. | Như FS04. Lần gửi lại là sự kiện mới, bị chặn `EVENT_STALE`. |
+| FS06 | Publish ngay sau COMMIT, không kiểm tra lại. Quyền hết trong lúc COMMIT vẫn phát lệnh. | `DoorService.dispatchFaceCommand` đọc lại quyền và đồng hồ trước publish. Không hợp lệ thì lệnh thành `failed` với lý do, không treo `pending`/`DOOR_BUSY`. |
+| FS03 (3 ca từ chối) | Như FS03 ở trên. | Như trên. |
+| FS05 | `access.ts` gộp `unconfirmed` vào `failed` nên lịch sử báo "Mở cửa lỗi" dù kit có thể đã mở. | Thêm kết quả `unconfirmed` ở backend và nhãn **Chưa xác nhận** trên web. Tab Cửa thêm lý do hủy trước khi gửi. |
+
+- **Thứ tự mới trong `mqtt-backend.ts`:** COMMIT (sự kiện + quyết định + lệnh) → kiểm tra lại và publish `door.unlock` → gửi `event-acks`. Giao thức MQTT trên dây không đổi.
+- **Đánh đổi:** nếu presence hoặc kết quả lệnh Face cập nhật generation trễ hơn sự kiện nhận diện, cửa từ chối (`FACE_STORE_UNTRUSTED`) thay vì mở. Đây là hướng an toàn. Cần quan sát trên bo thật xem có gây từ chối sai sau khi đăng ký mặt không.
+- **Chưa kiểm chứng:** chống giả mạo ảnh/video, broker thật, T1–T4 trên bo thật. Chưa nâng DB vận hành, chưa nạp firmware.
+
+### 61.1. Sửa 3 phát hiện review sau FS (13/12/2026)
+
+Kết quả: `bash scripts/test-face-security.sh` **52/52** (50 ca FS + AU06, AU07 mới trong `test/access.test.ts`), `bash scripts/test-kit-mariadb.sh` **149/149**, build web thành công.
+
+| Mã | Nguyên nhân gốc | Cách sửa |
+|---|---|---|
+| P1-01 | `insertCommand` luôn đặt hạn lệnh = giây phát + 10 s, không xét `valid_until`. Kit chỉ kiểm hạn lệnh (`door_output.cpp`, `time() >= expires`) nên vẫn mở khi quyền đã hết nếu lệnh đến trễ. | Hạn lệnh tự động = `floor_giây(min(issued + 10 s, valid_until))`. Sau làm tròn mà đã hết hạn thì ghi từ chối `PERMISSION_EXPIRED`, không tạo lệnh. Trước publish, nếu `valid_until` bị rút ngắn xuống dưới hạn lệnh đã tính thì hủy lệnh (`PERMISSION_EXPIRED`). |
+| P1-02 | Bước kiểm tra lại trước publish chỉ đọc quyền và đồng hồ. Presence báo generation mới sau khi quyết định vẫn phát `door.unlock`. Quyết định cũng chỉ đọc `device_face_state` (cập nhật qua hàng đợi, có thể trễ hơn presence trong bộ nhớ). | Hàm chung `faceStoreTrusted` yêu cầu cả presence trong bộ nhớ và `device_face_state` khớp epoch/generation, healthy, không rollback, không lệnh Face chưa xác nhận. Dùng khi quyết định và trước publish; lệch thì `failed FACE_STORE_UNTRUSTED`. |
+| P2-01 | `dispatched_at` ghi trong `insertCommand`, trước COMMIT và trước kiểm tra lại, nên lệnh bị hủy vẫn có mốc dispatch. | Lệnh tự động chỉ ghi `dispatched_at` sau khi qua kiểm tra lại; broker từ chối thì đặt lại `NULL`. Lệnh thủ công giữ ghi trong transaction để ca "DB rollback trước publish" vẫn không để lại dòng. |
+
+- **Không cắt hạn lệnh theo hạn sự kiện:** FS03 yêu cầu sự kiện đúng 10 giây vẫn được mở; cắt theo `occurred_at + 10 s` sẽ cho lệnh sống 0 giây. Độ mới sự kiện vẫn được xét khi quyết định và trước publish; sau publish, lệnh sống tối đa 10 s theo TTL.
+- **Đánh đổi mới:** kit đang dùng tính năng Face phải gửi `face` trong presence. Presence thiếu `face` thì không tự mở cửa (an toàn).
+
+## 62. Mở rộng kiểm thử bảo mật trước khi gửi lệnh cửa (13/12/2026)
+
+Chạy `bash scripts/test-face-security.sh`. Bộ kiểm thử dùng MariaDB tạm, giả lập MQTT và điều khiển đồng hồ trong tiến trình. Bổ sung 48 ca AU08–AU16 trong `tools/kit-console/test/face-security.test.ts` bên cạnh 52 ca trước. Giữ nguyên mã ứng dụng và các điều kiện kiểm tra FS01–FS09.
+
+| Nhóm | Số ca | Nội dung |
+|---|---:|---|
+| AU08 | 7 | Đổi generation, epoch, trạng thái kho hoặc bỏ trường face trong lúc ghi dispatched_at. |
+| AU09 | 4 | Nhận diện đúng 10 giây, trễ thêm 1 hoặc 50 ms, quyền hết khi ghi xong. |
+| AU10 | 10 | Callback lỗi, PUBACK trễ hoặc mất, kết quả từ kit đến trước callback hoặc sau timeout. |
+| AU11 | 7 | Mất kết nối, khởi động lại, ngõ ra tắt, cửa bận, OTA và bản tin retained cũ. |
+| AU12 | 2 | Kết quả sai boot, sai mã lệnh, retained và nhiều sự kiện đến liên tiếp. |
+| AU13 | 5 | Khóa người dùng, khóa thành viên, quyền chưa bắt đầu, rollback và kho lỗi. |
+| AU14 | 6 | Người lạ, mơ hồ, bản tin thiếu danh tính, sai template, seq hoặc generation. |
+| AU15 | 4 | Hạn mức dùng chung với mở thủ công và biên thời gian 999/1.000 ms. |
+| AU16 | 3 | Lỗi tạo lệnh, rollback và gửi lại, presence hết hiệu lực, boot cũ. |
+
+AU08, AU09 và AU11 thay đổi trạng thái sau khi MariaDB xử lý câu UPDATE dispatched_at, trước khi trả quyền điều khiển cho luồng gửi. Nếu thay đổi cách ghi SQL, cần điều chỉnh điểm mô phỏng để vẫn kiểm tra được thay đổi trong lần chờ cuối. AU10 mô phỏng lỗi khi chưa biết kit đã nhận lệnh hay chưa. Giữ khả năng đối soát kết quả muộn và ghi nhận lỗi qua trạng thái, mã lỗi hoặc sự kiện vận hành.
+
+Kết quả trên MariaDB 10.6.28 trước khi sửa ứng dụng là **90/100 đạt**, không bỏ qua ca nào. AU08 thất bại 7 ca vì vẫn gửi lệnh sau khi kho mặt đổi. AU09 thất bại 2 ca vì vẫn gửi sau khi trễ thêm 1 hoặc 50 ms. AU10 thất bại 1 ca vì callback lỗi không để lại dấu vết. Bước tiếp theo là kiểm tra đồng bộ presence và thời gian sau lần chờ cuối ngay trước publish, xử lý lỗi callback có ghi nhận và chạy lại cả bộ. Chưa nghiệm thu broker thật, T1–T4 hoặc chống giả mạo ảnh/video.
+
+## 63. Sửa AU08–AU10: kiểm tra lại sau lần chờ cuối trước khi gửi lệnh cửa (13/12/2026)
+
+Kết quả sau sửa trên MariaDB 10.6.28: `bash scripts/test-face-security.sh` **100/100**, `bash scripts/test-kit-mariadb.sh` **197/197**, `npm run build --prefix tools/kit-console` thành công. Không sửa assertion, không xóa hay skip ca nào. Giao thức MQTT trên dây không đổi. Không đổi schema, không chạy migration trên DB thật, không nạp firmware.
+
+| Ca | Nguyên nhân gốc | Cách sửa |
+|---|---|---|
+| AU08 (7 ca) | `dispatchFaceCommand` kiểm tra quyền, kho mặt và đồng hồ, **rồi** mới `await` ghi `dispatched_at` và publish. Presence báo kho đổi (generation, epoch, health, mất `face`) trong lần chờ đó không được xét lại. `publishDoor` chỉ kiểm tra online, boot, ngõ ra và OTA, không kiểm tra kho mặt. | Tách phần presence trong RAM của `faceStoreTrusted` thành hàm đồng bộ `liveFaceTrusted`. Gom các điều kiện thành `recheck(now)` và gọi lại ngay sau `UPDATE dispatched_at`. Từ đó đến `publish` không còn `await`. Không đạt thì lệnh thành `failed` với lý do, `dispatched_at=NULL`, `finished_at`. |
+| AU09 (2 ca) | Cùng nguyên nhân: đồng hồ đọc trước lần ghi. Sự kiện đúng 10 giây qua được kiểm tra, ghi DB thêm 1–50 ms đã quá hạn nhưng vẫn phát. | `recheck` đọc lại `now()` sau lần ghi, xét lại `EVENT_STALE`, hạn quyền và hạn lệnh. |
+| AU10 (1 ca) | Callback `client.publish` gặp `error` thì `return` im lặng: không trạng thái, không mã lỗi, không sự kiện. | Ghi sự kiện vận hành `DOOR_PUBLISH_FAILED`. Giữ lệnh `pending` (không đánh `failed`, không suy đoán cửa đã đóng). Hết `result_expires_at` thì thành `unconfirmed`, và kết quả đến muộn vẫn đối soát được như trước. |
+
+- **Không mở trùng:** không có cơ chế tự gửi lại lệnh. Gửi lại sự kiện là `duplicate`, nên không tạo hay phát lệnh mới. Lệnh đã hủy không sống lại (đã có ca kiểm tra trong AU08/AU09).
+- **Phạm vi:** quyền và trạng thái DB của kho mặt vẫn đọc một lần trước khi ghi. Sau lần ghi chỉ xét lại phần đồng bộ (presence trong RAM, đồng hồ, quyền đã đọc). Thay đổi quyền trong DB đúng vào lúc ghi `dispatched_at` vẫn dựa vào hạn lệnh đã tính theo `valid_until`.
+- **Chưa kiểm chứng:** broker thật, T1–T4 trên bo thật, chống giả mạo ảnh/video.
+
+### 63.1. Sửa 3 phát hiện review sau AU08–AU10 (13/12/2026)
+
+Kết quả trên MariaDB 10.6.28: `bash scripts/test-face-security.sh` **103/103** (thêm AU17 ×2, AU18; AU11 siết lại để kiểm tra đúng mã lỗi), `bash scripts/test-kit-mariadb.sh` **200/200**, `npm run build --prefix tools/kit-console` thành công. Trước khi sửa code, 9 ca mới hoặc siết lại đều thất bại. Không nới assertion cũ nào. Stub `MqttBackend` trong `test/access.test.ts` được cập nhật theo kiểu trả về mới (`publishDoor` trả lý do thay vì boolean, thêm `doorBlock`); assertion của AU05 giữ nguyên.
+
+| Mã | Nguyên nhân gốc | Cách sửa |
+|---|---|---|
+| P2-01 | `dispatchFaceCommand` ném lỗi (SQL lỗi sau COMMIT) thì `mqtt-backend.ts` chỉ ghi `DOOR_AUTO_ERROR`. Lệnh còn `pending` chặn `DOOR_BUSY`, rồi `expire()` biến mọi lệnh `pending` thành `unconfirmed`, kể cả lệnh chưa từng gửi. | Bọc bước kiểm tra lại và publish: lỗi ném ra nghĩa là `publishDoor` chưa giao lệnh, nên đánh `failed DISPATCH_ERROR`, `dispatched_at=NULL`, `finished_at` ngay. Nếu DB vẫn lỗi, `expire()` đối soát: lệnh hết hạn mà `dispatched_at IS NULL` thành `failed DISPATCH_ERROR`, còn đã giao thì vẫn `unconfirmed`. |
+| P2-02 | Callback `MqttBackend` chỉ nhận tên sự kiện, nên `KitService` ghi `device_id=null`. `snapshot()` lọc theo kit sở hữu nên chủ kit không thấy. | Callback nhận thêm `device`; `DOOR_PUBLISH_FAILED` và `DOOR_AUTO_ERROR` gắn mã kit. AU18 kiểm tra chủ kit thấy, tài khoản khác không thấy, và kết quả đến muộn vẫn đối soát được. |
+| P3-01 | `publishDoor` trả `false` cho mọi lý do và `publish()` luôn ghi `MQTT_OFFLINE`. Ngoài ra bước kiểm tra lại xét kho mặt trước kết nối, nên kit mất kết nối bị ghi `FACE_STORE_UNTRUSTED`. | Thêm `MqttBackend.doorBlock()` (đồng bộ) trả đúng lý do: `MQTT_OFFLINE`, `BOOT_MISMATCH`, `COMMAND_EXPIRED`, `DOOR_DISABLED`, `DOOR_BUSY`, `OTA_BUSY`, `OTA_PENDING_VERIFY`. `publishDoor` và bước kiểm tra lại dùng chung hàm này, xét kết nối trước kho mặt. Mở thủ công trả đúng mã đó qua API. Thêm thông báo cho `BOOT_MISMATCH`, `COMMAND_EXPIRED` ở server và nhãn `DISPATCH_ERROR` trên tab Cửa. |
+
+- **Đổi mã lỗi:** lệnh hết hạn trước publish ghi `COMMAND_EXPIRED` thay cho `expired` (mã `expired` do kit gửi về vẫn giữ nhãn cũ). Giao thức MQTT trên dây không đổi.
+- **Còn lại:** nếu lần ghi `dispatched_at` đã áp dụng trong DB nhưng kết nối lỗi trước khi trả kết quả, và DB vẫn lỗi khi đánh `failed`, lệnh hết hạn thành `unconfirmed` dù chưa gửi. Đây là hướng an toàn (không báo sai là đã thất bại khi chưa chắc). Web chưa hiển thị danh sách `events` của snapshot; chủ kit hiện chỉ xem được qua API.
+- **Chưa kiểm chứng:** broker thật, T1–T4 trên bo thật, chống giả mạo ảnh/video. Không commit, không migration DB thật, không nạp firmware.

@@ -59,9 +59,15 @@ const errorMessages: Record<string, string> = {
   DOOR_DISABLED: "Kit chưa bật ngõ ra khóa cửa.",
   DOOR_BUSY: "Kit đang mở khóa hoặc có lệnh mở khóa chưa kết thúc.",
   DOOR_RATE_LIMITED: "Đã đạt 6 lượt mở khóa trong một phút. Hãy thử lại sau.",
+  BOOT_MISMATCH: "Kit vừa khởi động lại trước khi gửi lệnh. Hãy thử lại.",
+  COMMAND_EXPIRED: "Lệnh mở khóa đã hết hạn trước khi gửi. Hãy thử lại.",
   DOOR_DURATION_INVALID:
     "Thời lượng phải là số nguyên từ 500 đến 5.000 mili giây.",
   DOOR_CONFIRMATION_REQUIRED: "Cần nhập đúng MO-CUA để xác nhận mở khóa.",
+  DOOR_AUTO_SCHEMA_REQUIRED:
+    "Cơ sở dữ liệu cần nâng lên phiên bản 9 cho tự mở cửa và lịch sử ra vào.",
+  PERMISSION_WINDOW_INVALID:
+    "Khung giờ phải là thời điểm ISO-8601 UTC và giờ kết thúc phải sau giờ bắt đầu.",
   FACE_SCHEMA_REQUIRED:
     "Cơ sở dữ liệu chưa được nâng cấp lên phiên bản 8 cho Face AI.",
   FACE_UNSUPPORTED:
@@ -144,6 +150,15 @@ export async function createServer(options: {
     logger: false,
     bodyLimit: 4096,
     trustProxy: options.trustProxy ?? false,
+  });
+  // Web chỉ tải tài nguyên cùng origin (không CDN); data: cho font/ảnh nhỏ Vite có thể inline.
+  app.addHook("onRequest", async (_req, reply) => {
+    reply.header(
+      "Content-Security-Policy",
+      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    );
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("Referrer-Policy", "no-referrer");
   });
   const store = await Store.open(options.database, {
     now: options.now,
@@ -255,6 +270,9 @@ export async function createServer(options: {
         DOOR_DISABLED: 409,
         DOOR_BUSY: 409,
         DOOR_RATE_LIMITED: 429,
+        BOOT_MISMATCH: 409,
+        COMMAND_EXPIRED: 409,
+        DOOR_AUTO_SCHEMA_REQUIRED: 503,
         FACE_SCHEMA_REQUIRED: 503,
         FACE_UNSUPPORTED: 409,
         UNSUPPORTED_ENROLL_MODE: 400,
@@ -481,6 +499,54 @@ export async function createServer(options: {
             req.query.limit,
             service.mqtt,
           ),
+        ),
+    );
+    app.get<{ Params: { id: string } }>(
+      "/api/kits/:id/door/settings",
+      async (req) =>
+        service.run(() => service.door.settings(accountId(req), req.params.id)),
+    );
+    app.put<{ Params: { id: string } }>(
+      "/api/kits/:id/door/settings",
+      async (req) =>
+        service.run(() =>
+          service.door.updateSettings(accountId(req), req.params.id, req.body),
+        ),
+    );
+    app.get<{ Params: { id: string } }>(
+      "/api/kits/:id/permissions",
+      async (req) =>
+        service.run(async () => ({
+          permissions: await service.door.permissions(
+            accountId(req),
+            req.params.id,
+          ),
+        })),
+    );
+    app.put<{ Params: { id: string; userId: string } }>(
+      "/api/kits/:id/permissions/:userId",
+      async (req) =>
+        service.run(() =>
+          service.door.setPermission(
+            accountId(req),
+            req.params.id,
+            req.params.userId,
+            req.body,
+          ),
+        ),
+    );
+    app.get<{ Params: { id: string }; Querystring: Record<string, unknown> }>(
+      "/api/kits/:id/access/history",
+      async (req) =>
+        service.run(() =>
+          service.access.history(accountId(req), req.params.id, req.query),
+        ),
+    );
+    app.get<{ Params: { id: string }; Querystring: { range?: string } }>(
+      "/api/kits/:id/access/stats",
+      async (req) =>
+        service.run(() =>
+          service.access.stats(accountId(req), req.params.id, req.query.range),
         ),
     );
     app.get<{ Params: { id: string } }>("/api/kits/:id/face", async (req) =>

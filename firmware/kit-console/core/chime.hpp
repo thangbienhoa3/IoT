@@ -32,8 +32,10 @@ inline Chime face_chime(mqtt::FaceCommandKind kind, mqtt::FaceCommandState state
     return Chime::kFail;
 }
 
-// Nhận diện khuôn mặt (watch): chỉ phát success khi khớp đúng người; người lạ/mơ hồ im lặng.
-inline Chime face_watch_chime(mqtt::FaceEventKind kind) {
-    return kind == mqtt::FaceEventKind::kRecognized ? Chime::kSuccess : Chime::kNone;
+// Nhận diện khuôn mặt (watch): người lạ/mơ hồ im lặng. Khớp đúng người chỉ kêu success khi
+// kit không bật ngõ ra cửa; khi bật, chuông nhường cho kết quả door.unlock từ Backend.
+inline Chime face_watch_chime(mqtt::FaceEventKind kind, bool door_enabled) {
+    return kind == mqtt::FaceEventKind::kRecognized && !door_enabled ? Chime::kSuccess
+                                                                     : Chime::kNone;
 }
 } // namespace kit

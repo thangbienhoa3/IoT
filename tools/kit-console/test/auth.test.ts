@@ -80,23 +80,23 @@ for (const version of [1, 2, 3, 4] as const) {
     if (version >= 2) tables.push("mqtt_command_outbox");
     if (version >= 3) tables.push("device_events");
     if (version === 4) tables.push("admin_accounts", "device_owners");
-    const before = await Promise.all(
-      tables.map((table) => owner.query(`SELECT * FROM ${table}`)),
-    );
+    // 009 thêm cột vào access_events; so sánh trên các cột đã có trước nâng cấp.
+    const read = (table: string) =>
+      owner.query(
+        table === "access_events"
+          ? "SELECT id,device_id,user_id,method,result,occurred_at,received_at FROM access_events"
+          : `SELECT * FROM ${table}`,
+      );
+    const before = await Promise.all(tables.map(read));
     await applyUpgrade(owner);
     const versions = await owner.query(
       "SELECT version FROM schema_migrations ORDER BY version",
     );
     assert.deepEqual(
       versions.map((row: { version: number }) => row.version),
-      [1, 2, 3, 4, 5, 6, 7, 8],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9],
     );
-    assert.deepEqual(
-      await Promise.all(
-        tables.map((table) => owner.query(`SELECT * FROM ${table}`)),
-      ),
-      before,
-    );
+    assert.deepEqual(await Promise.all(tables.map(read)), before);
     await seedAccount(owner);
     const [{ id: accountId }] = await owner.query(
       "SELECT id FROM admin_accounts WHERE username='test_admin'",
@@ -251,6 +251,11 @@ test("D5 cookie HTTPS, no-store, CSRF/origin, logout, hạn phiên và tài kho�
   assert.equal(anonymous.statusCode, 401);
   assert.equal(anonymous.json().error, "UNAUTHORIZED");
   assert.equal(anonymous.headers["cache-control"], "no-store");
+  assert.match(
+    String(anonymous.headers["content-security-policy"]),
+    /script-src 'self';.*frame-ancestors 'none'/,
+  );
+  assert.equal(anonymous.headers["x-content-type-options"], "nosniff");
   assert.equal((await app.inject("/api/auth/me")).statusCode, 401);
   const first = await login(app);
   for (const attr of [

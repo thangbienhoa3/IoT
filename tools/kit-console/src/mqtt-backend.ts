@@ -49,7 +49,8 @@ export class MqttBackend {
     private store: Store,
     private config: MqttConfig,
     private enqueue: <T>(operation: () => Promise<T>) => Promise<T>,
-    private event: (event: string) => void,
+    // device: gắn sự kiện vào kit để chủ kit xem được qua snapshot; bỏ trống là sự kiện chung của backend.
+    private event: (event: string, device?: string) => void,
     private now = Date.now,
     private monotonic = () => performance.now(),
   ) {
@@ -121,10 +122,17 @@ export class MqttBackend {
             if (epoch !== this.epoch || this.stopped) return;
             let ackAllowed = false;
             let nextSyncCursor: number | null = null;
+            let autoCommand: Awaited<ReturnType<DoorService["decideFaceRecognizedInTx"]>> = null;
             if (this.face) {
-              const res = await this.face.recordEvent(event, receivedAt);
+              const door = this.door;
+              const res = await this.face.recordEvent(
+                event,
+                receivedAt,
+                door && ((e) => door.decideFaceRecognizedInTx(e, this.state(device))),
+              );
               if (res.outcome === "accepted" || res.outcome === "duplicate") {
                 ackAllowed = true;
+                autoCommand = res.decision ?? null;
               } else if (res.outcome === "rejected") {
                 this.event("MQTT_EVENT_REJECTED");
                 return;
@@ -150,6 +158,12 @@ export class MqttBackend {
               }
               ackAllowed = true;
             }
+            // Quyết định đã COMMIT cùng sự kiện; publish (sau kiểm tra lại) trước ACK để mọi nhánh return
+            // bên dưới không bỏ sót lệnh. Gửi lại là duplicate nên không phát lệnh lần hai.
+            if (this.door && autoCommand)
+              await this.door
+                .dispatchFaceCommand(device, autoCommand, this)
+                .catch(() => this.event("DOOR_AUTO_ERROR", device));
             // Chỉ gửi event-acks sau khi transaction MariaDB đã COMMIT thành công.
             if (
               !ackAllowed ||
@@ -601,6 +615,20 @@ export class MqttBackend {
       );
     }
   }
+  // Lý do không được gửi door.unlock lúc này (null = được gửi). Đồng bộ, chỉ đọc presence trong RAM.
+  doorBlock(device: string, boot: string, expires: number) {
+    const live = this.state(device);
+    if (!this.client || !live.online) return "MQTT_OFFLINE";
+    if (live.boot_id !== boot) return "BOOT_MISMATCH";
+    if (this.now() >= expires) return "COMMAND_EXPIRED";
+    if (!live.door?.enabled) return "DOOR_DISABLED";
+    if (live.door.state !== "locked") return "DOOR_BUSY";
+    if (live.ota?.ota_state === "busy") return "OTA_BUSY";
+    if (live.ota?.ota_state === "pending_verify") return "OTA_PENDING_VERIFY";
+    return null;
+  }
+
+  // Trả lý do từ chối, hoặc null khi đã giao lệnh cho client MQTT.
   publishDoor(
     device: string,
     id: string,
@@ -608,20 +636,10 @@ export class MqttBackend {
     expires: number,
     payload: string,
   ) {
-    const client = this.client;
-    const live = this.state(device);
+    const blocked = this.doorBlock(device, boot, expires);
+    if (blocked) return blocked;
+    const client = this.client!;
     const now = this.now();
-    if (
-      !client ||
-      !live.online ||
-      live.boot_id !== boot ||
-      now >= expires ||
-      !live.door?.enabled ||
-      live.door.state !== "locked" ||
-      live.ota?.ota_state === "busy" ||
-      live.ota?.ota_state === "pending_verify"
-    )
-      return false;
     const epoch = this.epoch;
     this.pendingAcks.set(id, now + 10000);
     client.publish(
@@ -630,13 +648,16 @@ export class MqttBackend {
       { qos: 1, retain: false },
       (error) => {
         this.pendingAcks.delete(id);
-        if (error || epoch !== this.epoch || this.stopped) return;
+        if (epoch !== this.epoch || this.stopped) return;
+        // Không biết kit đã nhận hay chưa: giữ lệnh pending để hết hạn thành unconfirmed
+        // và kết quả đến muộn vẫn đối soát được; chỉ ghi nhận lỗi, không suy đoán cửa đã đóng.
+        if (error) return this.event("DOOR_PUBLISH_FAILED", device);
         void this.enqueue(async () => this.door?.markSent(id)).catch(() =>
           this.event("MQTT_STORAGE_ERROR"),
         );
       },
     );
-    return true;
+    return null;
   }
 
   private async dispatchFace() {

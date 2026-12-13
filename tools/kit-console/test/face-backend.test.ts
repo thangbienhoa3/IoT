@@ -556,7 +556,7 @@ test("B5.3-DB-01 nâng cấp v5→v7 giữ dữ liệu cũ, chịu DDL bị ng�
     const versions = (
       await owner.query("SELECT version FROM schema_migrations ORDER BY version")
     ).map((r: { version: number }) => r.version);
-    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
     assert.deepEqual(
       await owner.query("SELECT * FROM device_events"),
       oldEvents,
@@ -567,7 +567,7 @@ test("B5.3-DB-01 nâng cấp v5→v7 giữ dữ liệu cũ, chịu DDL bị ng�
 
   const store = await Store.open(database);
   try {
-    assert.equal(store.schemaVersion, 8);
+    assert.equal(store.schemaVersion, 9);
     // Tài khoản runtime có thể INSERT + soft-delete bằng UPDATE trên face_templates.
     await store.query(
       `INSERT INTO face_templates(device_id,store_epoch,template_id,user_id,status)

@@ -1,0 +1,309 @@
+import { useEffect, useId, useState } from "react";
+import { api, atTime, errorText, pollVisible } from "./api.js";
+import { reasons as doorReasons } from "./door-panel.js";
+
+export type AccessType = "recognized" | "unknown" | "ambiguous" | "remote";
+export type AccessResult =
+  | "opened"
+  | "pending"
+  | "failed"
+  | "unconfirmed"
+  | "denied"
+  | "rejected"
+  | "recorded";
+export type AccessItem = {
+  at: string;
+  type: AccessType;
+  user_id: string | null;
+  display_name: string | null;
+  actor: string | null;
+  result: AccessResult;
+  reason: string | null;
+  score: number | null;
+  ref_id: string;
+};
+type History = { items: AccessItem[]; has_more: boolean };
+
+export const typeLabels: Record<AccessType, string> = {
+  recognized: "Nhận diện đúng",
+  unknown: "Người lạ",
+  ambiguous: "Không chắc chắn",
+  remote: "Mở từ xa",
+};
+const resultLabels: Record<AccessResult, [string, string]> = {
+  opened: ["Đã mở cửa", "completed"],
+  pending: ["Đang mở", "info"],
+  failed: ["Mở cửa lỗi", "failed"],
+  unconfirmed: ["Chưa xác nhận", "warn"],
+  denied: ["Không mở", "warn"],
+  rejected: ["Từ chối", "neutral"],
+  recorded: ["Đã ghi nhận", "neutral"],
+};
+const denyReasons: Record<string, string> = {
+  AUTO_UNLOCK_DISABLED: "Tự mở cửa đang tắt",
+  CLOCK_UNSYNCED: "Đồng hồ kit chưa đồng bộ",
+  EVENT_STALE: "Sự kiện đến trễ quá 10 giây",
+  DEVICE_OFFLINE: "Kit mất kết nối",
+  BOOT_MISMATCH: "Kit vừa khởi động lại",
+  FACE_STORE_UNTRUSTED: "Kho khuôn mặt chưa đối soát",
+  USER_DISABLED: "Người dùng đang bị khóa",
+  PERMISSION_DENIED: "Chưa được cấp quyền mở cửa",
+  PERMISSION_EXPIRED: "Ngoài khung giờ được phép",
+};
+export const reasonText = (code: string | null) =>
+  code ? (denyReasons[code] ?? doorReasons[code] ?? code) : "";
+
+
+export function ResultBadge({ item }: { item: AccessItem }) {
+  const [label, tone] = resultLabels[item.result];
+  return <span className={`badge badge-${tone}`}>{label}</span>;
+}
+
+export const who = (item: AccessItem) =>
+  item.type === "remote"
+    ? `Quản trị: ${item.actor ?? "tài khoản đã xóa"}`
+    : item.type === "recognized"
+      ? (item.display_name ?? "Người đã xóa")
+      : "Không xác định";
+
+// Ngày theo giờ máy người xem (VN) → mốc ISO UTC cho API.
+const dayStart = (value: string) => new Date(`${value}T00:00:00`).toISOString();
+const nextDay = (value: string) => {
+  const d = new Date(`${value}T00:00:00`);
+  d.setDate(d.getDate() + 1);
+  return d.toISOString();
+};
+const pageSize = 50;
+
+export function AccessPanel({
+  deviceId,
+  endSession,
+}: {
+  deviceId: string;
+  endSession: () => void;
+}) {
+  const heading = useId();
+  const fromId = useId();
+  const toId = useId();
+  const typeId = useId();
+  const userId = useId();
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [type, setType] = useState("");
+  const [user, setUser] = useState("");
+  const [page, setPage] = useState(0);
+  const [users, setUsers] = useState<{ user_id: string; display_name: string }[]>([]);
+  const [data, setData] = useState<{ key: string; history: History }>();
+  const [error, setError] = useState("");
+
+  const query = new URLSearchParams({
+    limit: String(pageSize),
+    offset: String(page * pageSize),
+  });
+  if (from) query.set("from", dayStart(from));
+  if (to) query.set("to", nextDay(to));
+  if (type) query.set("type", type);
+  if (user) query.set("user_id", user);
+  const key = `kits/${deviceId}/access/history?${query}`;
+  const invalidRange = !!from && !!to && from > to;
+
+  useEffect(() => {
+    void api<{ users: { user_id: string; display_name: string }[] }>(
+      `kits/${deviceId}/users`,
+      endSession,
+    )
+      .then((r) => setUsers(r.users))
+      .catch(() => setUsers([]));
+  }, [deviceId, endSession]);
+
+  useEffect(() => {
+    if (invalidRange) return;
+    return pollVisible(async (signal) => {
+      try {
+        const history = await api<History>(key, endSession, undefined, signal);
+        if (signal.aborted) return;
+        setData({ key, history });
+        setError("");
+      } catch (failure) {
+        if (!signal.aborted) setError(errorText(failure));
+      }
+      return 5000;
+    });
+  }, [key, endSession, invalidRange]);
+
+  const history = data?.key === key ? data.history : undefined;
+  const filtered = !!(from || to || type || user);
+  const change = (set: (v: string) => void) => (v: string) => {
+    set(v);
+    setPage(0);
+  };
+
+  return (
+    <section aria-labelledby={heading}>
+      <div className="section-head">
+        <h3 id={heading} className="section-title">
+          Lịch sử ra vào
+        </h3>
+        {filtered && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              setFrom("");
+              setTo("");
+              setType("");
+              setUser("");
+              setPage(0);
+            }}
+          >
+            Xóa bộ lọc
+          </button>
+        )}
+      </div>
+      <div className="access-filters">
+        <div className="field">
+          <label className="field-label" htmlFor={fromId}>
+            Từ ngày
+          </label>
+          <input
+            id={fromId}
+            type="date"
+            value={from}
+            onChange={(e) => change(setFrom)(e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor={toId}>
+            Đến ngày
+          </label>
+          <input
+            id={toId}
+            type="date"
+            value={to}
+            onChange={(e) => change(setTo)(e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor={typeId}>
+            Loại sự kiện
+          </label>
+          <select
+            id={typeId}
+            value={type}
+            onChange={(e) => change(setType)(e.target.value)}
+          >
+            <option value="">Tất cả</option>
+            {(Object.keys(typeLabels) as AccessType[]).map((t) => (
+              <option key={t} value={t}>
+                {typeLabels[t]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor={userId}>
+            Người
+          </label>
+          <select
+            id={userId}
+            value={user}
+            onChange={(e) => change(setUser)(e.target.value)}
+          >
+            <option value="">Tất cả</option>
+            {users.map((u) => (
+              <option key={u.user_id} value={u.user_id}>
+                {u.display_name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {invalidRange ? (
+        <p role="alert" className="hint">
+          Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.
+        </p>
+      ) : error ? (
+        <p role="alert" className="hint">
+          {error}
+        </p>
+      ) : !history ? (
+        <div
+          className="skeleton-stack"
+          role="status"
+          aria-busy="true"
+          aria-label="Đang tải lịch sử ra vào"
+        >
+          <div className="skeleton" />
+          <div className="skeleton" />
+        </div>
+      ) : history.items.length === 0 ? (
+        <div className="empty-state">
+          <p>
+            {filtered
+              ? "Không có sự kiện nào khớp bộ lọc."
+              : "Chưa có lượt ra vào nào. Đứng trước camera của kit hoặc mở cửa từ xa để tạo sự kiện đầu tiên."}
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="table-wrap">
+            <table className="stack-table" aria-labelledby={heading}>
+              <thead>
+                <tr>
+                  <th scope="col">Thời điểm</th>
+                  <th scope="col">Sự kiện</th>
+                  <th scope="col">Người</th>
+                  <th scope="col">Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>
+                {history.items.map((item) => (
+                  <tr key={item.ref_id}>
+                    <td className="tabular">{atTime(item.at)}</td>
+                    <td>
+                      {typeLabels[item.type]}
+                      {item.score !== null && (
+                        <span className="sub-text">
+                          Độ khớp {item.score.toFixed(2)}
+                        </span>
+                      )}
+                    </td>
+                    <td>{who(item)}</td>
+                    <td>
+                      <ResultBadge item={item} />
+                      {item.reason && (
+                        <span className="sub-text">
+                          {reasonText(item.reason)}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="pager">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={page === 0}
+              onClick={() => setPage(page - 1)}
+            >
+              Trang trước
+            </button>
+            <span className="sub-text">Trang {page + 1}</span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={!history.has_more}
+              onClick={() => setPage(page + 1)}
+            >
+              Trang sau
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

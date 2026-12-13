@@ -82,6 +82,12 @@ export async function grantRuntime(
         "id,device_id,account_id,target_boot_id,duration_ms,status,issued_at,command_expires_at,result_expires_at",
       update: "status,error_code,dispatched_at,triggered_at,finished_at",
     },
+    device_door_settings: {
+      insert:
+        "device_id,auto_unlock_enabled,auto_unlock_duration_ms,updated_by_account_id",
+      update:
+        "auto_unlock_enabled,auto_unlock_duration_ms,updated_by_account_id",
+    },
     schema_migrations: {},
   };
   const v8Columns: Record<string, { insert?: string; update?: string }> = {
@@ -90,6 +96,10 @@ export async function grantRuntime(
       insert: "enroll_mode",
       update: "result_template_count",
     },
+  };
+  const v9Columns: Record<string, { insert?: string; update?: string }> = {
+    door_commands: { insert: "trigger_source,face_event_id" },
+    access_events: { insert: "face_event_id,door_command_id,deny_reason" },
   };
   const versions = await client.query(
     "SELECT version FROM schema_migrations ORDER BY version",
@@ -131,11 +141,17 @@ export async function grantRuntime(
       !versions.some((v: { version: number }) => v.version === 7)
     )
       continue;
+    if (table === "device_door_settings" && !hasVersion(9)) continue;
     const tableName = `${target}.${client.escapeId(table)}`;
     // Cột đa góc chỉ tồn tại từ schema 8; DB v6/v7 vẫn cấp được quyền cũ.
     const v8 = v8Columns[table] && hasVersion(8) ? v8Columns[table] : {};
-    const insert = [permissions.insert, v8.insert].filter(Boolean).join(",");
-    const update = [permissions.update, v8.update].filter(Boolean).join(",");
+    const v9 = v9Columns[table] && hasVersion(9) ? v9Columns[table] : {};
+    const insert = [permissions.insert, v8.insert, v9.insert]
+      .filter(Boolean)
+      .join(",");
+    const update = [permissions.update, v8.update, v9.update]
+      .filter(Boolean)
+      .join(",");
     await client.query(`GRANT SELECT ON ${tableName} TO ${account}`);
     if (insert)
       await client.query(

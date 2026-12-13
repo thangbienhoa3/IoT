@@ -106,3 +106,10 @@ export const InfoIcon = (p: IconProps) => (
     <line x1="12" y1="8" x2="12.01" y2="8" />
   </Svg>
 );
+
+export const DoorIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M5 21V4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17M3 21h18" />
+    <path d="M15 12h.01" />
+  </Svg>
+);
