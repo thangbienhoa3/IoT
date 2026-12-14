@@ -146,7 +146,8 @@ export async function grantRuntime(
     // Cột đa góc chỉ tồn tại từ schema 8; DB v6/v7 vẫn cấp được quyền cũ.
     const v8 = v8Columns[table] && hasVersion(8) ? v8Columns[table] : {};
     const v9 = v9Columns[table] && hasVersion(9) ? v9Columns[table] : {};
-    const insert = [permissions.insert, v8.insert, v9.insert]
+    const action = table === "door_commands" && hasVersion(10) ? "action" : "";
+    const insert = [permissions.insert, v8.insert, v9.insert, action]
       .filter(Boolean)
       .join(",");
     const update = [permissions.update, v8.update, v9.update]

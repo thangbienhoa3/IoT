@@ -4,7 +4,6 @@ import { AlertCircleIcon } from "./icons.js";
 
 type Settings = {
   auto_unlock_enabled: boolean;
-  auto_unlock_duration_ms: number;
 };
 type Permission = {
   user_id: string;
@@ -25,9 +24,7 @@ export function AutoUnlockPanel({
 }) {
   const heading = useId();
   const toggleId = useId();
-  const durationId = useId();
   const [settings, setSettings] = useState<Settings>();
-  const [changes, setChanges] = useState<Partial<Settings>>({});
   const [people, setPeople] = useState<Permission[]>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -70,7 +67,6 @@ export function AutoUnlockPanel({
       });
       if ("auto_unlock_enabled" in saved) {
         setSettings(saved);
-        setChanges({});
         setNotice("Đã lưu cấu hình tự mở cửa.");
       } else {
         setPeople((list) =>
@@ -82,16 +78,6 @@ export function AutoUnlockPanel({
     } finally {
       setBusy(false);
     }
-  }
-
-  const draft = settings && { ...settings, ...changes };
-  const blocked = outputDisabled && changes.auto_unlock_enabled === true;
-  const dirty = Object.keys(changes).length > 0;
-  function change<K extends keyof Settings>(key: K, value: Settings[K]) {
-    setNotice("");
-    const next = { ...changes, [key]: value };
-    if (value === settings?.[key]) delete next[key];
-    setChanges(next);
   }
 
   return (
@@ -111,7 +97,7 @@ export function AutoUnlockPanel({
           </span>
         </div>
       )}
-      {!draft || !people ? (
+      {!settings || !people ? (
         !error &&
         !loadError && (
           <div
@@ -125,66 +111,32 @@ export function AutoUnlockPanel({
         )
       ) : (
         <>
-          <form
-            className="auto-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (dirty && !blocked) void put(settingsPath, changes);
-            }}
-          >
+          <div className="auto-form">
             <label className="event-filter" htmlFor={toggleId}>
               <input
                 id={toggleId}
                 type="checkbox"
-                checked={draft.auto_unlock_enabled}
+                checked={settings.auto_unlock_enabled}
                 disabled={
-                  busy ||
-                  (outputDisabled &&
-                    !draft.auto_unlock_enabled &&
-                    !settings?.auto_unlock_enabled)
+                  busy || (outputDisabled && !settings.auto_unlock_enabled)
                 }
                 onChange={(e) =>
-                  change("auto_unlock_enabled", e.target.checked)
+                  void put(settingsPath, {
+                    auto_unlock_enabled: e.target.checked,
+                  })
                 }
               />
               Bật tự mở cửa
             </label>
-            <div className="field">
-              <label className="field-label" htmlFor={durationId}>
-                Giữ mở khóa (
-                {(draft.auto_unlock_duration_ms / 1000).toLocaleString("vi-VN")}{" "}
-                giây)
-              </label>
-              <input
-                id={durationId}
-                type="range"
-                min={500}
-                max={5000}
-                step={500}
-                value={draft.auto_unlock_duration_ms}
-                aria-valuetext={`${(draft.auto_unlock_duration_ms / 1000).toLocaleString("vi-VN")} giây`}
-                disabled={busy}
-                onChange={(e) =>
-                  change("auto_unlock_duration_ms", e.target.valueAsNumber)
-                }
-              />
-            </div>
-            <button
-              className="btn btn-secondary"
-              disabled={!dirty || busy || blocked}
-            >
-              Lưu cấu hình
-            </button>
-          </form>
-
+          </div>
           {outputDisabled && (
             <p className="hint">
               Ngõ ra khóa cửa trên kit đang tắt. Kit chưa thể tự mở cửa.
             </p>
           )}
-          {(dirty || notice) && (
+          {notice && (
             <p role="status" className="hint">
-              {dirty ? "Chưa lưu thay đổi." : notice}
+              {notice}
             </p>
           )}
           <h4 className="subhead">Quyền mở cửa theo người dùng</h4>

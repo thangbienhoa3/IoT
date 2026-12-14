@@ -1,10 +1,8 @@
 #pragma once
 
-#include <algorithm>
 #include <cstdint>
 
 namespace kit::door {
-inline constexpr unsigned kMinUnlockMs = 500, kMaxUnlockMs = 5000;
 
 enum class Error : uint8_t {
     kNone,
@@ -33,41 +31,31 @@ class Lock {
             return Error::kOtaBusy;
         if (pending_verify)
             return Error::kOtaPendingVerify;
-        if (unlocked())
-            return Error::kDoorBusy;
         return now < cooldown_until_ ? Error::kCooldown : Error::kNone;
     }
 
-    Action unlock(uint64_t now, unsigned duration_ms) {
-        deadline_ = now + std::clamp(duration_ms, kMinUnlockMs, kMaxUnlockMs);
+    Action unlock() {
+        if (unlocked_)
+            return Action::kNone;
+        unlocked_ = true;
         ++triggers;
         return Action::kUnlock;
     }
 
-    Action timer(uint64_t now) {
-        return unlocked() && now >= deadline_ ? force_lock(now) : Action::kNone;
-    }
-
-    Action tick(uint64_t now) {
-        if (!unlocked() || now < deadline_ + 200)
+    Action lock(uint64_t now) {
+        if (!unlocked_)
             return Action::kNone;
-        ++late_locks;
-        return force_lock(now);
-    }
-
-    Action force_lock(uint64_t now) {
-        if (!unlocked())
-            return Action::kNone;
-        deadline_ = 0;
+        unlocked_ = false;
         cooldown_until_ = now + 2000;
         return Action::kLock;
     }
 
-    bool unlocked() const { return deadline_ != 0; }
+    bool unlocked() const { return unlocked_; }
 
-    unsigned triggers = 0, late_locks = 0;
+    unsigned triggers = 0;
 
   private:
-    uint64_t deadline_ = 0, cooldown_until_ = 0;
+    bool unlocked_ = false;
+    uint64_t cooldown_until_ = 0;
 };
 } // namespace kit::door

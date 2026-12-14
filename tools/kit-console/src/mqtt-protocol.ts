@@ -322,21 +322,27 @@ export function parseFacePresence(value: unknown): FacePresence {
 }
 
 export interface DoorPresence {
-  proto_v: 1;
+  proto_v: 1 | 2;
   enabled: boolean;
   state: "locked" | "unlocked";
+  open_command_id?: string;
 }
 
 function parseDoorPresence(value: unknown): DoorPresence {
   if (
     !isPlainObject(value) ||
-    !hasExactKeys(value, ["proto_v", "enabled", "state"]) ||
-    value.proto_v !== 1 ||
+    !hasExactKeys(value, value.proto_v === 2 && value.state === "unlocked" && "open_command_id" in value
+      ? ["proto_v", "enabled", "state", "open_command_id"]
+      : ["proto_v", "enabled", "state"]) ||
+    (value.proto_v !== 1 && value.proto_v !== 2) ||
     typeof value.enabled !== "boolean" ||
     (value.state !== "locked" && value.state !== "unlocked")
   )
     throw new Error("MQTT_INVALID_MESSAGE");
-  return { proto_v: 1, enabled: value.enabled, state: value.state };
+  return {
+    proto_v: value.proto_v, enabled: value.enabled, state: value.state,
+    ...("open_command_id" in value ? { open_command_id: identifier(value.open_command_id) } : {}),
+  };
 }
 
 export interface ParsedPresence {
@@ -731,19 +737,10 @@ export const doorResultErrors = new Set([
 export type DoorError =
   typeof doorResultErrors extends Set<infer Error> ? Error : never;
 
-export function validDoorDuration(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= 500 &&
-    value <= 5000
-  );
-}
-
 type DoorWireCommand = {
   faceEventId?: string;
   commandId: string;
-  durationMs: number;
+  lock: boolean;
   issuedMs: number;
   expiresMs: number;
 };
@@ -757,13 +754,13 @@ export function parseDoorCommand(
 ):
   | ({ ok: true } & DoorWireCommand)
   | ({ ok: false; error: "expired" } & DoorWireCommand)
-  | { ok: false; error: Exclude<DoorError, "expired">; commandId: string }
+  | { ok: false; error: Exclude<DoorError, "expired">; commandId: string; lock: boolean }
   | { ok: false; error: "drop" } {
   let parsed: ReturnType<typeof parseStrictJsonObject>;
   const integerTokens = new Map<string, string | undefined>();
   try {
     parsed = parseStrictJsonObject(bytes, 1024, (key, value, context) => {
-      if (key === "v" || key === "duration_ms")
+      if (key === "v")
         integerTokens.set(key, context?.source);
       return value;
     });
@@ -783,10 +780,11 @@ export function parseDoorCommand(
   } catch {
     return { ok: false, error: "drop" };
   }
+  const lock = value.type === "door.lock";
   const reject = (error: Exclude<DoorError, "expired">) => ({
     ok: false as const,
     error,
-    commandId,
+    commandId, lock,
   });
   const issuedMs = requiredStamp(value.issued_at);
   const expiresMs = requiredStamp(value.command_expires_at);
@@ -808,20 +806,15 @@ export function parseDoorCommand(
   } catch {
     return reject("invalid_command");
   }
-  if (value.type !== "door.unlock") return reject("unsupported_type");
-  const durationMs = payload.duration_ms;
-  if (
-    !hasExactKeys(payload, "face_event_id" in payload ? ["duration_ms", "face_event_id"] : ["duration_ms"]) ||
-    !validDoorDuration(durationMs) ||
-    integerTokens.get("duration_ms") !== String(durationMs)
-  )
+  if (!lock && value.type !== "door.unlock") return reject("unsupported_type");
+  if (!hasExactKeys(payload, !lock && "face_event_id" in payload ? ["face_event_id"] : []))
     return reject("invalid_command");
   if (value.target_boot_id !== boot) return reject("wrong_boot_id");
   if (!synced) return reject("clock_unsynced");
   if (issuedMs > nowMs + 2000) return reject("invalid_command");
   const command = {
     commandId,
-    durationMs,
+    lock,
     issuedMs,
     expiresMs,
     ...("face_event_id" in payload
@@ -847,7 +840,9 @@ export function parseDoorResult(bytes: Buffer, device: string) {
   const { status, error_code, timestamp } = value;
   if (
     value.v !== 1 ||
-    value.type !== "door.unlock" ||
+    (value.type !== "door.unlock" && value.type !== "door.lock") ||
+    (status === "completed" && value.type !== "door.lock") ||
+    (status === "triggered" && value.type !== "door.unlock") ||
     value.device_id !== device ||
     !validStamp(timestamp) ||
     (status !== "triggered" && status !== "completed" && status !== "failed") ||
@@ -860,6 +855,7 @@ export function parseDoorResult(bytes: Buffer, device: string) {
     commandId: identifier(value.command_id),
     bootId: identifier(value.boot_id),
     status,
+    action: value.type === "door.lock" ? "lock" : "unlock",
     error: error_code as DoorError | null,
   };
 }

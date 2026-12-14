@@ -76,7 +76,7 @@ class FirmwareRegistryTests(unittest.TestCase):
         cli = [sys.executable, str(output / "firmware.py")]
         for logical_id, verifier, profiles in (
             ("face_recognition", "verify-face-ai.py", ("b2", "b3", "b4")),
-            ("kit_console", "verify-kit-console.py", ("mqtt", "face")),
+            ("kit_console", "verify-kit-console.py", ("mqtt", "face", "secure")),
         ):
             for profile in profiles:
                 with self.subTest(logical_id=logical_id, profile=profile):

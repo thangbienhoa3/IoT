@@ -1,10 +1,21 @@
 # Kế hoạch: mã hóa dữ liệu kit và thông báo từ chối mở cửa trên LCD
 
-Ngày lập: 14/12/2026. Trạng thái: **đã nạp Face thường, chưa nạp bản bảo mật**. Bản HTML để đọc: `.local/ke-hoach-bao-mat-va-tu-choi/index.html` (không commit).
+Ngày lập: 14/12/2026. Trạng thái: **đã chuyển bo sang Nấc 1**. Bản HTML để đọc: `.local/ke-hoach-bao-mat-va-tu-choi/index.html` (không commit).
 
-**Cập nhật sau nạp 14/12.** Face thường đã chạy trên `ota_0`, heartbeat trực tiếp báo `healthy` và `access_notice=1` sau reset RTS. Giữ kho v1. Chưa thử nhận diện người thật, LCD, chuông hay mức 2.
+**Trước khi chuyển Nấc 1 hôm 14/12.** Face thường đã chạy trên `ota_0`, heartbeat trực tiếp báo `healthy` và `access_notice=1` sau reset RTS. Giữ kho v1. Chưa thử nhận diện người thật, LCD, chuông hay mức 2.
 
-## Tiến độ 14/12/2026
+## Triển khai Nấc 1 ngày 14/12/2026
+
+Dùng profile `secure` của `kit_console` trên bo đã chuyển đổi. Giữ bảng phân vùng, bootloader, Secure Boot và Flash Encryption như cũ. NVS dùng AES-XTS của ESP-IDF 5.4.3. Kho v2 mã hóa từng mẫu bằng AES-256-GCM với khóa dẫn xuất theo miền riêng. Khóa HMAC cũ xác thực metadata và outbox được giữ trong NVS mã hóa để mở được dữ liệu v1 khi chuyển đổi. Nấc 1 không mã hóa toàn bộ flash, không ngăn chạy firmware lạ và không bảo vệ các bản sao lưu cũ trên máy.
+
+Quy trình một lần cho bo đã dùng Face v1, chỉ khi có phê duyệt riêng như trong AGENTS.md và nguồn ổn định.
+
+1. Dùng Python của ESP-IDF. Chạy `python scripts/provision-kit-hmac.py` để thử eFuse ảo. Với đúng cổng và MAC đã đối chiếu, thêm `--port "$KIT_SERIAL_PORT" --mac "$KIT_MAC" --dry-run`. Kiểm tra hai backup 0600, SHA-256, layout, ota_0 valid và KEY0 trống. Bảo vệ thư mục backup như thông tin đăng nhập.
+2. Chỉ khi chuyển lần đầu, đặt biến môi trường `KIT_NVS_MIGRATION_SHA256` bằng digest do dry-run trả về cho lệnh `python3 scripts/firmware.py build kit_console --profile secure`. Không lưu digest vào Git. Chạy lại script cấp khóa với cùng cổng và MAC, thay `--dry-run` bằng `--confirm-key0` khi được duyệt. Script đối chiếu bản build, sao lưu lại và ghi khóa ngẫu nhiên 32 byte một lần, giới hạn tệp tạm trong .local và xóa khi đóng. Không chạy lại nếu đã cấp khóa.
+3. Nạp theo AGENTS.md bằng script app-only có MQTT. Firmware chỉ đọc khóa phần cứng đã khóa đọc/ghi và mục đích. Firmware đối chiếu digest, kiểm tra CRC và thử giải mã ngược các entry trong RAM trước khi ghi, kiểm tra lại từng sector NVS. Không xóa phân vùng khi lỗi. Nếu mất nguồn giữa các lần ghi có thể cần phục hồi riêng từ backup. Giữ lại cấu hình, chuyển kho mặt bằng wipe v1 khi metadata hợp lệ và yêu cầu đăng ký lại.
+4. Kiểm tra UART và heartbeat sau reset. Các lần build tiếp theo bỏ biến digest, chỉ dùng profile secure. Không OTA bản cũ vì có nguy cơ mất cấu hình. Firmware không tự ghi eFuse. Các lệnh nạp không tự xác minh chữ ký ở Nấc 1.
+
+## Mốc trước khi triển khai Nấc 1 ngày 14/12/2026
 
 - Đã triển khai N1–N6. Xem [giao thức](../reference/kit-console-mqtt-protocol.md) và [kiểm thử](../tests/kich-ban-kiem-thu-bao-mat-va-tu-choi.md). Cập nhật backend trước kit.
 - Bản Face thông thường giữ kho v1. Bản thử `CONFIG_KIT_FACE_STORE_V2=y` kiểm tra vector AES-256-GCM và yêu cầu HMAC_UP đã khóa đọc/ghi. Thiếu khóa thì từ chối dùng kho. Tính năng này không ghi eFuse.
@@ -172,7 +183,7 @@ Quyền riêng tư: màn hình đã hiện tên khi khớp mặt; thông báo kh
 
 ## Các lựa chọn đã chốt
 
-1. Mục tiêu là Nấc 2 và vẫn nạp được qua USB–UART. Chưa duyệt ghi eFuse hay vùng flash bảo vệ.
+1. Mục tiêu là Nấc 2 và vẫn nạp được qua USB–UART. Đã duyệt riêng KEY0 và NVS cho Nấc 1. Chưa duyệt Nấc 2.
 2. Khi chuyển sang face_store v2, xóa trắng kho mặt và đăng ký lại. Không chuyển mẫu cũ, không xóa NVS trong bước này.
 3. Lỗi hệ thống hoặc mã lỗi lạ hiện “Chưa mở được cửa”.
 4. Khi chờ xét quyền, chỉ hiện “Đang kiểm tra quyền...”, chưa bật tích xanh hay phát chuông.
@@ -181,4 +192,4 @@ Quyền riêng tư: màn hình đã hiện tên khi khớp mặt; thông báo kh
 
 - Cần nghiệm thu dung lượng với khóa và cấu hình phát hành thực tế.
 - Độ trễ thực tế từ `face.recognized` đến `event-ack` qua EMQX cloud (ngưỡng timeout 3 s là giả định).
-- Mọi hành vi trên bo thật; kế hoạch chỉ dựa trên đọc mã và tài liệu ESP-IDF v5.4.
+- Nhận diện và đăng ký lại mẫu thật sau chuyển đổi, thử mất nguồn khi chuyển NVS và thử nghiệm Nấc 2 trên bo.

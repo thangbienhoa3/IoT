@@ -72,5 +72,6 @@ CONFIG_FLASH_HUMAN_FACE_DETECT_MSRMNP_S8_V1=y
 CONFIG_HUMAN_FACE_DETECT_MSRMNP_S8_V1=y
 CONFIG_HUMAN_FACE_DETECT_MODEL_IN_FLASH_RODATA=y
 
-# Ngõ ra khóa cửa GPIO14 (Active High, đã nghiệm thu Bậc A 09/12) để tự mở cửa bằng khuôn mặt.
+# Fail-safe, giả định mức cao cấp điện giữ khóa. Đo lại bằng LED trước khi đấu tải.
+CONFIG_KIT_DOOR_LOCK_ACTIVE_HIGH=n
 CONFIG_KIT_DOOR_LOCK_GPIO=14

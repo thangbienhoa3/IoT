@@ -197,8 +197,6 @@ bool start(const kit::mqtt::Config &config, const std::string &boot_id) {
         ESP_LOGW(tag, "Đổi đích MQTT: bỏ %u results chờ của cấu hình cũ",
                  static_cast<unsigned>(rt->pending_results.size()));
         door_output::force_lock();
-        door_output::Report completed;
-        door_output::completed(completed);
         rt->pending_results.discard();
 #ifndef CONFIG_KIT_FACE_AI
         pending_events.discard();
@@ -409,12 +407,10 @@ const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, ui
     rt->pending_results.expire(now_ms);
     const auto report_door = [&](const door_output::Report &report) {
         rt->pending_results.push(kit::mqtt::door_result(device_id, boot, report.id, report.status,
-                                                        report.error, clock_synced(), utc_now()),
+                                                        report.error, clock_synced(), utc_now(),
+                                                        report.lock),
                                  now_ms);
     };
-    door_output::Report completed;
-    if (!rt->pending_results.full() && door_output::completed(completed))
-        report_door(completed);
     // Đối chiếu ACK ứng dụng trước TTL; PUBACK không xóa pending_events.
     for (unsigned n = 0; n < queue_depth && xQueueReceive(event_acks, &rt->incoming, 0) == pdTRUE;
          ++n) {

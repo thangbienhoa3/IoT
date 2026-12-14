@@ -23,7 +23,7 @@ Chạy bằng `bash scripts/auto-test.sh --mode local` (tách bước MariaDB đ
 | `04-bundle-scan` | Quét rò rỉ `password_hash`, `token_hash`, credential MQTT, `localStorage` trong `dist/` | **PASS** | 0 s |
 | `05-mariadb-suite` | Bộ test tích hợp MariaDB tạm + TLS MQTT + Auth + OTA + E2E `verify-cli` | **PASS (62/62)** | 35 s |
 
-Log lưu ngoài Git tại `.local/kit-console/auto-test-2026-11-27T08-58-36Z/` và `.local/kit-console/auto-test-2026-11-27T08-58-56Z/`.
+Log lưu ngoài Git tại `.local/kit-console/lich-su/auto-test/auto-test-2026-11-27T08-58-36Z/` và `.local/kit-console/lich-su/auto-test/auto-test-2026-11-27T08-58-56Z/`.
 
 ## 3. Nghiệm thu OTA qua Wi-Fi thật (`0.2.0` → `0.2.1`)
 
@@ -33,7 +33,7 @@ Log lưu ngoài Git tại `.local/kit-console/auto-test-2026-11-27T08-58-36Z/` v
 
 ## 4. Nghiệm thu tự động trực tiếp trên bo thật sau OTA (`--mode live`)
 
-Chạy lệnh `bash scripts/auto-test.sh --mode live --url https://iot.vuquangthang.xyz --device kit-01 --user thang` lúc `2026-11-27T09:57:37Z` → `09:57:53Z` (báo cáo thô lưu ngoài Git tại `.local/kit-console/verify-2026-11-27T09-53-46/`):
+Chạy lệnh `bash scripts/auto-test.sh --mode live --url https://iot.vuquangthang.xyz --device kit-01 --user thang` lúc `2026-11-27T09:57:37Z` → `09:57:53Z` (báo cáo thô lưu ngoài Git tại `.local/kit-console/lich-su/nghiem-thu/verify-2026-11-27T09-53-46/`):
 
 - **Tổng kết:** **17/17 PASS**, 0 thất bại, 0 bỏ qua.
 - **Trạng thái thiết bị (`DEV-01`):** `presence=online`, `online=true`, `transport=mqtt`, **`app_version=0.2.1`**, `ota_state=ready`.

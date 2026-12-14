@@ -134,7 +134,7 @@ async function fixture(t: TestContext) {
   const presence = {
     ...base,
     status: "online",
-    door: { proto_v: 1, enabled: true, state: "locked" },
+    door: { proto_v: 2, enabled: true, state: "locked" },
     face: {
       proto_v: 1,
       health: "healthy",
@@ -314,7 +314,7 @@ test("FS04 Lỗi ghi kiểm toán phải rollback, giữ ACK và xử lý đư�
   await f.granted();
 });
 
-test("FS05 Hết hạn chờ kết quả sau khi kích khóa phải là chưa xác nhận", async (t) => {
+test("FS05 Lệnh đã kích khóa giữ nguyên kết quả sau hạn", async (t) => {
   const f = await fixture(t);
   await f.send();
   await f.granted();
@@ -324,10 +324,10 @@ test("FS05 Hết hạn chờ kết quả sau khi kích khóa phải là chưa x�
   f.advance(21000);
   await f.service.door.expire();
   const [cmd] = await f.db.query("SELECT status FROM door_commands");
-  assert.equal(cmd.status, "unconfirmed");
+  assert.equal(cmd.status, "triggered");
   const history = await f.service.access.history(f.account, device, {});
   assert.equal(history.items.length, 1);
-  assert.equal(history.items[0]!.result, "unconfirmed");
+  assert.equal(history.items[0]!.result, "opened");
 });
 
 test("FS06 Quyền hết trong lúc COMMIT, không được phát lệnh đã lưu", async (t) => {
@@ -532,7 +532,7 @@ test("AU10 Callback báo lỗi phải để lại dấu vết, không suy đoán
   );
 });
 
-for (const status of ["triggered", "completed", "failed"] as const) {
+for (const status of ["triggered", "failed"] as const) {
   for (const error of [false, true]) {
     test(
       "AU10 Kit báo " +
@@ -569,10 +569,10 @@ for (const callback of ["lỗi", "mất", "trễ"]) {
       await f.service.door.expire();
       if (callback === "trễ") await f.finishPublish();
       assert.equal((await f.command()).status, "unconfirmed");
-      await f.result("completed");
+      await f.result("triggered");
       await f.result("triggered");
       await f.result("failed");
-      assert.equal((await f.command()).status, "completed");
+      assert.equal((await f.command()).status, "triggered");
       assert.equal(f.commands().length, 1);
     },
   );
@@ -583,12 +583,12 @@ for (const [name, patch, reason] of [
   ["khởi động lại", { boot_id: "boot-new" }, "BOOT_MISMATCH"],
   [
     "tắt ngõ ra",
-    { door: { proto_v: 1, enabled: false, state: "locked" } },
+    { door: { proto_v: 2, enabled: false, state: "locked" } },
     "DOOR_DISABLED",
   ],
   [
     "cửa đã mở",
-    { door: { proto_v: 1, enabled: true, state: "unlocked" } },
+    { door: { proto_v: 2, enabled: true, state: "unlocked" } },
     "DOOR_BUSY",
   ],
   [
@@ -641,11 +641,11 @@ test("AU12 Kết quả sai boot, sai ID hoặc retained không được đổi t
     [{ command_id: "other" }, false],
     [{}, true],
   ] as const) {
-    await f.result("completed", patch, retain);
+    await f.result("triggered", patch, retain);
     assert.equal((await f.command()).status, "sent");
   }
-  await f.result("completed");
-  assert.equal((await f.command()).status, "completed");
+  await f.result("triggered");
+  assert.equal((await f.command()).status, "triggered");
 });
 
 test("AU12 Nhiều bản tin cùng lượt, một lệnh và một quyết định mỗi sự kiện", async (t) => {
@@ -916,8 +916,8 @@ test("AU18 Chủ kit thấy DOOR_PUBLISH_FAILED qua API, tài khoản khác khô
   );
   // Vẫn giữ đối soát kết quả đến muộn.
   assert.equal((await f.command()).status, "pending");
-  await f.result("completed");
-  assert.equal((await f.command()).status, "completed");
+  await f.result("triggered");
+  assert.equal((await f.command()).status, "triggered");
 });
 
 test("TB-S01/S02/S09 ACK theo năng lực, gửi sau lệnh, duplicate không mở lại", async (t) => {
@@ -966,7 +966,6 @@ for (const [reason, sql] of Object.entries({
   USER_DISABLED: "UPDATE users SET status='disabled'",
   AUTO_UNLOCK_DISABLED: "UPDATE device_door_settings SET auto_unlock_enabled=0",
   DOOR_DISABLED: "",
-  DOOR_BUSY: "",
 
 }))
   test("TB-S13 ACK khớp audit cả khi gửi lại " + reason, async (t) => {
@@ -975,9 +974,9 @@ for (const [reason, sql] of Object.entries({
       ...f.presence,
       face: { ...f.presence.face, access_notice: 1 },
       door: {
-        proto_v: 1,
+        proto_v: 2,
         enabled: reason !== "DOOR_DISABLED",
-        state: reason === "DOOR_BUSY" ? "unlocked" : "locked",
+        state: "locked",
       },
     });
     if (sql) await f.db.query(sql);
@@ -991,6 +990,21 @@ for (const [reason, sql] of Object.entries({
     }
     assert.equal(f.commands().length, 0);
   });
+
+test("DL-15 Cửa đang mở vẫn ghi granted và gửi ACK, không tạo thêm lệnh", async (t) => {
+  const f = await fixture(t);
+  await f.receive("presence", {
+    ...f.presence,
+    face: { ...f.presence.face, access_notice: 1 },
+    door: { proto_v: 2, enabled: true, state: "unlocked" },
+  });
+  await f.send();
+  await f.send();
+  assert.equal(f.commands().length, 0);
+  assert.deepEqual(f.acks().map(p => p.body.access), ["granted", "granted"]);
+  assert.deepEqual(await f.db.query("SELECT result,door_command_id FROM access_events"),
+    [{ result: "granted", door_command_id: null }]);
+});
 
 test("MH-S01 epoch mới rỗng giữ dấu mẫu cũ và chặn sự kiện cũ", async (t) => {
   const f = await fixture(t);

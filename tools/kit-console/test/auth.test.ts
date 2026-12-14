@@ -94,7 +94,7 @@ for (const version of [1, 2, 3, 4] as const) {
     );
     assert.deepEqual(
       versions.map((row: { version: number }) => row.version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
     );
     assert.deepEqual(await Promise.all(tables.map(read)), before);
     await seedAccount(owner);

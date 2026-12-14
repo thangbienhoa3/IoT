@@ -1833,9 +1833,20 @@ tbody tr:hover {
   background: rgb(15 23 42 / 55%);
 }
 
-.door-dialog input[type="range"] {
-  padding-inline: 0;
-  accent-color: var(--accent);
+.door-state {
+  margin: 0;
+  font-size: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.door-warning {
+  color: var(--warn-fg);
+  background: var(--warn-soft);
+}
+
+.door-actions {
+  display: flex;
+  gap: 10px;
 }
 
 /* Tổng quan & lịch sử ra vào */
@@ -2221,19 +2232,10 @@ tbody tr:hover {
     align-items: stretch;
     gap: 6px;
   }
+  .door-actions,
   .door-control .btn {
     width: 100%;
   }
-}
-
-.auto-form .field {
-  margin: 0;
-  min-width: min(240px, 100%);
-}
-
-.auto-form input[type="range"] {
-  padding-inline: 0;
-  accent-color: var(--accent);
 }
 
 @media (max-width: 768px) {

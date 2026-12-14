@@ -1,5 +1,7 @@
 # Kế hoạch chi tiết: lệnh mở khóa cửa từ xa `door.unlock` (GĐ 2 — Nhiệm vụ 1)
 
+> **Cập nhật 14/12/2026.** Tài liệu này lưu kết quả của cơ chế xung v1. [Thiết kế hiện hành](ke-hoach-giu-trang-thai-mo-khoa.md) dùng giao thức cửa v2, giữ mở và chuyển sang fail-safe. Kết quả LED cũ không áp dụng cho cực tính mới.
+
 Ngày lập: 08/12/2026. Trạng thái: **Đã đạt nghiệm thu Bậc A trên bo thật (`GPIO14`, LED); chưa nghiệm thu Bậc B (relay) và Bậc C (khóa thật)**.
 Tài liệu cha: [kế hoạch mở khóa và đăng ký đa góc](ke-hoach-mo-khoa-va-dang-ky-da-goc.md), mục 3.
 

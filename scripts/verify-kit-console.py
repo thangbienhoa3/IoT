@@ -105,22 +105,28 @@ def main():
     output = build.parent
     suffix = f"-{profile}" if profile else ""
     report_file = output / f"verification{suffix}.json"
-    if profile == "face":
+    if profile in ("face", "secure"):
         verify_face_config(build)
     config = set(Path(description["config_file"]).read_text().splitlines())
+    if profile == "secure":
+        required = {"CONFIG_KIT_FACE_STORE_V2=y", "CONFIG_NVS_ENCRYPTION=y",
+                    "CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC=y", "CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID=0",
+                    "# CONFIG_SECURE_BOOT is not set", "# CONFIG_SECURE_FLASH_ENC_ENABLED is not set"}
+        if required - config:
+            raise ValueError(f"Sai cấu hình Nấc 1: {sorted(required - config)}")
     firmware = image.read_bytes()
     python = idf_python(registry)
     limit = int(registry.sdk["ota_app_max_bytes"], 16)
     memory = {"app_bytes": len(firmware), "app_partition_bytes": limit,
               "app_free_bytes": limit - len(firmware)}
     violations = []
-    if profile == "face":
+    if profile in ("face", "secure"):
         memory.update(face_memory_report(build, description, python))
         violations = memory_violations(memory)
         memory["memory_limits"] = MEMORY_LIMITS
         memory["memory_budget_status"] = "FAIL" if violations else "PASS"
         memory["memory_violations"] = violations
-    if not firmware or (profile != "face" and len(firmware) > limit):
+    if not firmware or (profile not in ("face", "secure") and len(firmware) > limit):
         raise SystemExit('App vượt phân vùng hoặc rỗng')
     result = subprocess.run([str(python), '-m', 'esptool', '--chip', registry.sdk['target'], 'image_info', '--version', '2', str(image)], check=True, capture_output=True, text=True)
     (output / f"image-info{suffix}.txt").write_text(result.stdout)
@@ -133,7 +139,7 @@ def main():
     if profile and "CONFIG_KIT_TRANSPORT_MQTT=y" not in config:
         raise ValueError(f"Profile {profile} yêu cầu bật MQTT")
     face_report = {}
-    if profile == "face":
+    if profile in ("face", "secure"):
         for symbol in ("cam::init(", "HumanFaceDetect::HumanFaceDetect(",
                        "HumanFaceFeat::HumanFaceFeat(", "kit::FaceService::FaceService(",
                        "kit::FaceStore::inspect_slots("):

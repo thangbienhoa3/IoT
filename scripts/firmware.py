@@ -16,7 +16,7 @@ except ModuleNotFoundError:
     from scripts.firmware_registry import FirmwareRegistry, ROOT, read_json, relative_path
 
 
-PROFILES = {"face_recognition": ("b2", "b3", "b4"), "kit_console": ("mqtt", "face")}
+PROFILES = {"face_recognition": ("b2", "b3", "b4"), "kit_console": ("mqtt", "face", "secure")}
 PUBLIC_COMMANDS = ("build", "verify", "info", "path")
 
 
@@ -95,8 +95,10 @@ def build(registry, logical_id, profile):
                                  "Đặt IOT_OUTPUT_ROOT tới thư mục output mới.")
     sdkconfig = output / f"sdkconfig{suffix}"
     defaults = [str(project / "sdkconfig.defaults")]
-    if logical_id == "kit_console" and profile == "face":
+    if logical_id == "kit_console" and profile in ("face", "secure"):
         defaults.append(str(project / "sdkconfig.mqtt.defaults"))
+    if profile == "secure":
+        defaults.append(str(project / "sdkconfig.face.defaults"))
     if profile:
         defaults.append(str(project / f"sdkconfig.{profile}.defaults"))
     output.mkdir(parents=True, exist_ok=True)
@@ -125,6 +127,9 @@ reconfigure="$7"
 fingerprint="$8"
 shift 8
 idf=("$IDF_PATH/tools/idf.py" -G Ninja -C "$project" -B "$build_dir")
+if [[ "$build_dir" == */build-secure ]]; then
+    idf+=(-D "KIT_NVS_MIGRATION_SHA256=${KIT_NVS_MIGRATION_SHA256:-}")
+fi
 actions=(build)
 if [[ -n "$reconfigure" ]]; then
     rm -f -- "$sdkconfig.defaults.sha256" "$sdkconfig"
@@ -149,7 +154,7 @@ def build_parser():
     prog = os.environ.pop("IOT_CLI_PROG", None)
     cli = prog or "python3 scripts/firmware.py"
     profile_hint = (
-        "Profile hợp lệ: kit_console (mqtt, face); face_recognition (b2, b3, b4). "
+        "Profile hợp lệ: kit_console (mqtt, face, secure); face_recognition (b2, b3, b4). "
         "Đặt IOT_OUTPUT_ROOT để dùng thư mục đầu ra riêng."
     )
     parser = argparse.ArgumentParser(
@@ -216,7 +221,7 @@ def build_parser():
         if command in ("build", "verify"):
             subparser.add_argument(
                 "--profile",
-                help="Cấu hình build/verify (kit_console: mqtt, face; face_recognition: b2, b3, b4)",
+                help="Cấu hình build/verify (kit_console: mqtt, face, secure; face_recognition: b2, b3, b4)",
             )
     commands.add_parser("sdk-env", description="Xuất thiết lập cho idf-env.sh")
     return parser

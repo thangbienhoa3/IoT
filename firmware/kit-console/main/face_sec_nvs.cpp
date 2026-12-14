@@ -31,8 +31,14 @@ kit::FaceMacProvider FaceSecurityNvs::open_after_wifi(kit::FaceStorageBackend &s
             return {};
         }
         encrypted_ = true;
-        ESP_LOGI("kit_face", "face_store v2 HMAC_UP block=%d read_locked=1 nvs_encrypted=0",
-                 int(block));
+        ESP_LOGI("kit_face", "face_store v2 HMAC_UP block=%d read_locked=1 nvs_encrypted=%d",
+                 int(block),
+#ifdef CONFIG_NVS_ENCRYPTION
+                 1
+#else
+                 0
+#endif
+        );
     }
 #endif
     if (nvs_open("face_sec", NVS_READWRITE, &handle_) != ESP_OK)

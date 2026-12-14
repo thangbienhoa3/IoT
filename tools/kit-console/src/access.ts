@@ -56,7 +56,7 @@ export class AccessService {
   private async guard(account: string, device: string) {
     identifier(device);
     await this.store.requireOwner(account, device);
-    if (this.store.schemaVersion < 9) throw new Error("DOOR_AUTO_SCHEMA_REQUIRED");
+    if (this.store.schemaVersion < 10) throw new Error("DOOR_AUTO_SCHEMA_REQUIRED");
   }
 
   async history(account: string, device: string, q: Record<string, unknown>) {
@@ -96,7 +96,7 @@ export class AccessService {
     }
     if ((type === undefined || type === "remote") && !user) {
       args.push(device);
-      const where = "dc.device_id=? AND dc.trigger_source='manual'" + range("dc.issued_at");
+      const where = "dc.device_id=? AND dc.trigger_source='manual' AND dc.action='unlock'" + range("dc.issued_at");
       parts.push(`SELECT dc.issued_at AS at, 'remote' AS type, NULL AS user_id,
           NULL AS display_name, a.username AS actor, NULL AS access_result,
           NULL AS deny_reason, dc.status AS door_status, dc.error_code AS door_error, dc.duration_ms,
@@ -188,7 +188,7 @@ export class AccessService {
     }
     const remote = await this.store.query<{ b: string; n: number }>(
       `SELECT ${bucket("issued_at")} AS b, COUNT(*) AS n FROM door_commands
-       WHERE device_id=? AND issued_at>=? AND issued_at<? AND trigger_source='manual'
+       WHERE device_id=? AND issued_at>=? AND issued_at<? AND trigger_source='manual' AND action='unlock'
          AND status IN ('triggered','completed') GROUP BY b`,
       window,
     );

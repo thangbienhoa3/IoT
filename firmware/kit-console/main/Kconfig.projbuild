@@ -40,16 +40,16 @@ config KIT_OTA_ALLOW_ACTIVATION
         Enable only for hardware verified to use a rollback-capable installed bootloader.
         The running slot must be VALID.
 config KIT_DOOR_LOCK_GPIO
-    int "GPIO for fail-secure door lock (-1 disables output)"
+    int "GPIO for fail-safe door lock (-1 disables output)"
     depends on KIT_TRANSPORT_MQTT
     range -1 48
     default -1
     help
         Verify an unused pin and measure its reset levels with an LED before connecting a lock.
 config KIT_DOOR_LOCK_ACTIVE_HIGH
-    bool "Drive high to unlock"
+    bool "Drive high to unlock (low by default for powered-to-lock relay)"
     depends on KIT_TRANSPORT_MQTT
-    default y
+    default n
 endmenu
 
 menu "Kit Console - Face AI"

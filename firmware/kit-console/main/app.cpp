@@ -20,6 +20,7 @@
 #include "driver/gpio.h"
 #include "esp_app_desc.h"
 #include "esp_attr.h"
+#include "esp_efuse.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
@@ -34,6 +35,9 @@
 #include "freertos/task.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#if defined(CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC) && defined(CONFIG_KIT_FACE_STORE_V2)
+void init_secure_nvs();
+#endif
 #include "state.hpp"
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
 #include "door_output.hpp"
@@ -762,7 +766,6 @@ void update_snapshot() {
     const auto door = door_output::snapshot();
     cJSON_AddStringToObject(root, "door_state", door.presence.unlocked ? "unlocked" : "locked");
     cJSON_AddNumberToObject(root, "door_triggers", door.triggers);
-    cJSON_AddNumberToObject(root, "door_late_lock", door.late_locks);
     const auto delivery = mqtt_transport::diagnostics();
     cJSON_AddNumberToObject(root, "mqtt_stack_free", delivery.mqtt_stack_free);
     cJSON_AddNumberToObject(root, "mqtt_results_pending", delivery.pending);
@@ -871,8 +874,8 @@ void log_memory_health(uint64_t now) {
              static_cast<unsigned>(stack), delivery.mqtt_stack_free,
              static_cast<unsigned>(delivery.pending), delivery.counters.enqueue_failed);
     const auto door = door_output::snapshot();
-    ESP_LOGI("kit_door", "door_state=%s door_triggers=%u door_late_lock=%u",
-             door.presence.unlocked ? "unlocked" : "locked", door.triggers, door.late_locks);
+    ESP_LOGI("kit_door", "door_state=%s door_triggers=%u",
+             door.presence.unlocked ? "unlocked" : "locked", door.triggers);
 }
 #endif
 void process(const Event &e) {
@@ -1008,7 +1011,15 @@ extern "C" void app_main() {
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
     ota_updater::init();
 #endif
+#if defined(CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC) && defined(CONFIG_KIT_FACE_STORE_V2)
+    init_secure_nvs();
+#else
+    // Không mở NVS mã hóa bằng driver bản rõ sau khi hạ phiên bản.
+    ESP_ERROR_CHECK(esp_efuse_get_key_purpose(EFUSE_BLK_KEY0) == ESP_EFUSE_KEY_PURPOSE_HMAC_UP
+                        ? ESP_ERR_INVALID_STATE
+                        : ESP_OK);
     ESP_ERROR_CHECK(nvs_flash_init()); // Never erase user NVS on initialization errors.
+#endif
     static StaticQueue_t queue_control;
     auto storage = static_cast<uint8_t *>(
         heap_caps_malloc(12 * sizeof(Event), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -1103,9 +1114,6 @@ extern "C" void app_main() {
     bool was_mqtt_online = false;
 #endif
     while (true) {
-#ifdef CONFIG_KIT_TRANSPORT_MQTT
-        door_output::tick();
-#endif
         Event e;
 #ifdef CONFIG_KIT_FACE_AI
         constexpr auto app_wait_ms = 20;

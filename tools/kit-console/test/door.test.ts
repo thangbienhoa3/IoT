@@ -21,7 +21,7 @@ const device = "kit-door";
 const prefix = `door/v1/devices/${device}`;
 const route = `/api/kits/${device}/door`;
 const boot = "boot-door";
-const body = { duration_ms: 500, confirm: "MO-CUA" };
+const body = { confirm: "MO-CUA" };
 
 async function until(check: () => unknown | Promise<unknown>) {
   for (let i = 0; i < 300; ++i) {
@@ -65,7 +65,7 @@ async function fixture(t: TestContext) {
     boot_id: boot,
     status: "online",
     timestamp: stamp(now()),
-    door: { proto_v: 1, enabled: true, state: "locked" },
+    door: { proto_v: 2, enabled: true, state: "locked" },
     ...extra,
   });
   const tlsServer = await new Promise<Awaited<ReturnType<typeof createServer>>>(
@@ -162,6 +162,9 @@ async function fixture(t: TestContext) {
     config,
     now,
     unlock,
+    lock: (sessionHeaders = headers) => app.inject({
+      method: "POST", url: route + "/lock", headers: sessionHeaders, payload: {},
+    }),
     history,
     headers,
     account: session.user.id,
@@ -183,6 +186,17 @@ function rejection(
   assert.equal(response.statusCode, status, JSON.stringify(response.json()));
   assert.equal(response.json().error, code);
 }
+
+test("Door v2 từ chối kết quả thành công sai hành động", () => {
+  const result = {
+    v: 1, device_id: device, boot_id: boot, command_id: "door-1",
+    timestamp: stamp(Date.now()), error_code: null,
+  };
+  for (const [type, status] of [["door.unlock", "completed"], ["door.lock", "triggered"]]) {
+    const bytes = Buffer.from(JSON.stringify({ ...result, type, status }));
+    assert.throws(() => parseDoorResult(bytes, device), /MQTT_INVALID_MESSAGE/);
+  }
+});
 
 test("Door dùng chung fixture MQTT v1 với C++", () => {
   type Vector = {
@@ -230,7 +244,7 @@ test("Door dùng chung fixture MQTT v1 với C++", () => {
     boot_id: boot,
     status: "online",
     timestamp: fixture.now,
-    door: { proto_v: 1, enabled: true, state: "locked" },
+    door: { proto_v: 2, enabled: true, state: "locked" },
   };
   const parse = (value: object) =>
     parsePresenceMessage(Buffer.from(JSON.stringify(value)), device);
@@ -268,9 +282,13 @@ test("Door API chặn xác thực, CSRF, ownership, heartbeat, capability, OTA v
   rejection(await f.unlock(body, other.headers), 403, "FORBIDDEN");
   rejection(await f.history("", other.headers), 403, "FORBIDDEN");
   rejection(await f.unlock(), 409, "MQTT_OFFLINE"); // Retained.
+  rejection(await f.lock(other.headers), 403, "FORBIDDEN");
+  await f.heartbeat({ door: { proto_v: 1, enabled: true, state: "locked" } });
+  rejection(await f.unlock(), 409, "DOOR_FIRMWARE_REQUIRED");
+  rejection(await f.lock(), 409, "DOOR_FIRMWARE_REQUIRED");
   await f.heartbeat({ door: undefined });
   rejection(await f.unlock(), 409, "DOOR_DISABLED");
-  await f.heartbeat({ door: { proto_v: 1, enabled: false, state: "locked" } });
+  await f.heartbeat({ door: { proto_v: 2, enabled: false, state: "locked" } });
   rejection(await f.unlock(), 409, "DOOR_DISABLED");
   await f.heartbeat();
   f.stale();
@@ -329,9 +347,25 @@ test("Door API chặn xác thực, CSRF, ownership, heartbeat, capability, OTA v
   assert.equal(qos, 1);
   assert.equal(retain, false);
   assert.equal(command.command_id, id);
-  assert.deepEqual(command.payload, { duration_ms: 500 });
+  assert.deepEqual(command.payload, {});
   assert.equal((await f.row(id))?.target_boot_id, boot);
   assert((await f.row(id))?.dispatched_at);
+});
+
+test("DL-07 Lệnh khóa cần CSRF và vẫn gửi được trong OTA", async (t) => {
+  const f = await fixture(t);
+  await f.heartbeat({
+    running_partition: "ota_0", app_version: "0.1.0", ota_state: "busy",
+    door: { proto_v: 2, enabled: true, state: "unlocked" },
+  });
+  rejection(await f.app.inject({
+    method: "POST", url: route + "/lock", payload: {}, headers: { cookie: f.headers.cookie },
+  }), 403, "CSRF_INVALID");
+  const accepted = await f.lock();
+  assert.equal(accepted.statusCode, 202, accepted.body);
+  await until(() => f.broker.commands.length === 1);
+  assert.equal(f.broker.commands[0]?.body.type, "door.lock");
+  assert.deepEqual(f.broker.commands[0]?.body.payload, {});
 });
 
 test("Door API giới hạn 6 lệnh/phút và DB rollback trước publish", async (t) => {
@@ -351,8 +385,8 @@ test("Door API giới hạn 6 lệnh/phút và DB rollback trước publish", as
     const accepted = await f.unlock();
     assert.equal(accepted.statusCode, 202, accepted.body);
     const id = accepted.json().id;
-    f.result(id, "completed");
-    await until(async () => (await f.row(id))?.status === "completed");
+    f.result(id, "triggered");
+    await until(async () => (await f.row(id))?.status === "triggered");
   }
   rejection(await f.unlock(), 429, "DOOR_RATE_LIMITED");
   const first = (await f.history("?limit=5&offset=0")).json();
@@ -367,7 +401,7 @@ test("Door API giới hạn 6 lệnh/phút và DB rollback trước publish", as
   f.moveClock(60001);
   assert.equal((await f.unlock({ confirm: "MO-CUA" })).statusCode, 202);
   await until(() => f.broker.commands.length === 7);
-  assert.deepEqual(f.broker.commands[6]?.body.payload, { duration_ms: 3000 });
+  assert.deepEqual(f.broker.commands[6]?.body.payload, {});
 });
 
 test("Door kết quả khớp boot và ID, quá hạn thành unconfirmed, không phát lại", async (t) => {
@@ -381,20 +415,18 @@ test("Door kết quả khớp boot và ID, quá hạn thành unconfirmed, không
   f.result(randomUUID(), "completed");
   f.result(id, "triggered");
   await until(async () => (await f.row(id))?.status === "triggered");
-  rejection(await f.unlock(), 409, "DOOR_BUSY");
-  const deadline = Date.parse(
-    (await f.row(id))!.result_expires_at.replace(" ", "T") + "Z",
-  );
-  f.moveClock(deadline - f.now() + 1);
-  await until(async () => (await f.row(id))?.status === "unconfirmed");
-  f.result(id, "triggered");
-  f.result(id, "failed", boot, "duplicate_conflict");
-  f.result(id, "completed");
-  await until(async () => (await f.row(id))?.status === "completed");
-  f.result(id, "triggered");
+  await f.heartbeat({ door: { proto_v: 2, enabled: true, state: "unlocked" } });
+  const second = await f.unlock();
+  assert.equal(second.statusCode, 202);
+  const next = second.json().id;
+  await until(async () => (await f.row(next))?.status === "sent");
+  f.moveClock(21000);
   await f.history();
-  assert.equal((await f.row(id))?.status, "completed");
-  assert.equal(f.broker.commands.length, 1);
+  assert.equal((await f.row(next))?.status, "unconfirmed");
+  assert.equal((await f.row(id))?.status, "triggered");
+  f.result(next, "triggered");
+  await until(async () => (await f.row(next))?.status === "triggered");
+  assert.equal(f.broker.commands.length, 2);
 });
 
 test("Simulator MQTT phát triggered, completed và mã lỗi giả lập", async (t) => {
@@ -410,14 +442,17 @@ test("Simulator MQTT phát triggered, completed và mã lỗi giả lập", asyn
     const created = await f.unlock();
     assert.equal(created.statusCode, 202, created.body);
     const id = created.json().id;
-    if (!result)
-      await until(async () => (await f.row(id))?.status === "triggered");
-    await until(
-      async () =>
-        (await f.row(id))?.status === (result ? "failed" : "completed"),
-    );
+    await until(async () => (await f.row(id))?.status === (result ? "failed" : "triggered"));
     assert.equal((await f.row(id))?.error_code, result ?? null);
     if (!result) {
+      await until(() => f.service.mqtt?.state(device).door?.state === "unlocked");
+      const history = (await f.history()).json();
+      assert.equal(history.opened_by, "test_admin");
+      assert.equal(history.commands[0].duration_ms, null);
+      const locked = await f.lock();
+      assert.equal(locked.statusCode, 202);
+      await until(async () => (await f.row(locked.json().id))?.status === "completed");
+      assert.equal((await f.row(locked.json().id))?.action, "lock");
       await until(() => f.service.mqtt?.state(device).door?.state === "locked");
       assert.equal((await f.history()).json().block_reason, "DOOR_COOLDOWN");
       assert.equal((await f.history("?offset=5")).json().block_reason, "DOOR_COOLDOWN");

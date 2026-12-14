@@ -55,17 +55,18 @@ const errorMessages: Record<string, string> = {
   STORAGE_UNAVAILABLE: "Tạm thời không truy cập được cơ sở dữ liệu.",
   SERVER_STOPPED: "Máy chủ đang dừng.",
   DOOR_SCHEMA_REQUIRED:
-    "Cơ sở dữ liệu cần nâng lên phiên bản 7 để ghi nhật ký mở khóa.",
+    "Cơ sở dữ liệu cần nâng lên phiên bản 10 để điều khiển cửa.",
+  DOOR_FIRMWARE_REQUIRED: "Cần cập nhật firmware để điều khiển cửa.",
   DOOR_DISABLED: "Kit chưa bật ngõ ra khóa cửa.",
-  DOOR_BUSY: "Kit đang mở khóa hoặc có lệnh mở khóa chưa kết thúc.",
-  DOOR_RATE_LIMITED: "Đã đạt 6 lượt mở khóa trong một phút. Hãy thử lại sau.",
+  DOOR_BUSY: "Kit đang xử lý lệnh cửa.",
+  DOOR_RATE_LIMITED: "Đã đạt 6 lệnh cùng loại trong một phút. Hãy thử lại sau.",
   BOOT_MISMATCH: "Kit vừa khởi động lại trước khi gửi lệnh. Hãy thử lại.",
   COMMAND_EXPIRED: "Lệnh mở khóa đã hết hạn trước khi gửi. Hãy thử lại.",
   DOOR_DURATION_INVALID:
-    "Thời lượng phải là số nguyên từ 500 đến 5.000 mili giây.",
+    "Lệnh cửa không còn nhận thời lượng.",
   DOOR_CONFIRMATION_REQUIRED: "Cần nhập đúng MO-CUA để xác nhận mở khóa.",
   DOOR_AUTO_SCHEMA_REQUIRED:
-    "Cơ sở dữ liệu cần nâng lên phiên bản 9 cho tự mở cửa và lịch sử ra vào.",
+    "Cơ sở dữ liệu cần nâng lên phiên bản 10 cho tự mở cửa và lịch sử ra vào.",
   PERMISSION_WINDOW_INVALID:
     "Khung giờ phải là thời điểm ISO-8601 UTC và giờ kết thúc phải sau giờ bắt đầu.",
   FACE_SCHEMA_REQUIRED:
@@ -267,6 +268,7 @@ export async function createServer(options: {
         MQTT_OFFLINE: 409,
         MQTT_KIT_UNCLAIMED: 409,
         DOOR_SCHEMA_REQUIRED: 503,
+        DOOR_FIRMWARE_REQUIRED: 409,
         DOOR_DISABLED: 409,
         DOOR_BUSY: 409,
         DOOR_RATE_LIMITED: 429,
@@ -475,20 +477,23 @@ export async function createServer(options: {
         return reply.code(201).send(created);
       },
     );
-    app.post<{ Params: { id: string } }>(
-      "/api/kits/:id/door/unlock",
-      async (req, reply) => {
-        const command = await service.run(() =>
-          service.door.unlock(
-            accountId(req),
-            req.params.id,
-            req.body,
-            service.mqtt,
-          ),
-        );
-        return reply.code(202).send(command);
-      },
-    );
+    for (const action of ["unlock", "lock"] as const) {
+      app.post<{ Params: { id: string } }>(
+        "/api/kits/:id/door/" + action,
+        async (req, reply) => {
+          const command = await service.run(() =>
+            service.door.command(
+              accountId(req),
+              req.params.id,
+              action,
+              req.body ?? {},
+              service.mqtt,
+            ),
+          );
+          return reply.code(202).send(command);
+        },
+      );
+    }
     app.get<{ Params: { id: string }; Querystring: { limit?: string; offset?: string } }>(
       "/api/kits/:id/door/commands",
       async (req) =>

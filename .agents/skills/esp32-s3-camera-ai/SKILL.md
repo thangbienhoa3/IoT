@@ -10,7 +10,9 @@ description: >-
 
 Dùng Logical ID `face_recognition` trong `config/firmware.json`. Tra thư mục bằng `python3 scripts/firmware.py path face_recognition` và lấy tên app từ `app_bin` trong `project_description.json`. Cấm gắn cứng đường dẫn firmware hoặc tên app `.bin` trong script. Offset nạp do script bảo vệ cố định.
 
-Luôn tuân thủ quy tắc an toàn flash trong `AGENTS.md` (mặc định chỉ nạp vào `0x20000` qua `scripts/flash-kit-app-only.sh`, tuyệt đối không ghi vùng `0x00000–0x1FFFF` hoặc `0x410000`). Ngoại lệ duy nhất cho migration bảng phân vùng B4.0 một lần tại `0x8000` phải dùng `scripts/migrate-partition-table-face-store.sh` với bản sao lưu 16 MiB đã xác minh SHA-256, nguồn ổn định và sự cho phép tường minh của người dùng theo `AGENTS.md`.
+Luôn tuân thủ quy tắc an toàn flash trong `AGENTS.md` (mặc định chỉ nạp vào `0x20000` qua `scripts/flash-kit-app-only.sh`, tuyệt đối không ghi vùng `0x00000–0x1FFFF` hoặc `0x410000`). Ngoại lệ cho migration bảng phân vùng B4.0 một lần tại `0x8000` phải dùng `scripts/migrate-partition-table-face-store.sh` với bản sao lưu 16 MiB đã xác minh SHA-256, nguồn ổn định và sự cho phép tường minh của người dùng theo `AGENTS.md`.
+
+- **Ngoại lệ Nấc 1 cho bo đã được chủ sở hữu duyệt riêng**. Chỉ dùng `scripts/provision-kit-hmac.py` qua Python ESP-IDF để kiểm tra đúng MAC, sao lưu hai lần vùng bảo vệ vào `.local/` (0600, đối chiếu SHA-256, layout và ota_0), kiểm tra BLOCK_KEY0 trống và ghi HMAC_UP một lần với `--confirm-key0` khi nguồn ổn định. Cho phép script gọi espefuse summary giới hạn và burn_key có khóa đọc/ghi cho đúng khối này. Không xuất khóa. Không ghi eFuse khác. Chỉ bản `kit_console --profile secure` được chuyển NVS 0x9000–0xCFFF trong runtime khi đã duyệt mất mẫu, có backup xác minh và SHA-256 NVS khớp bản build chuyển đổi. Chỉ nạp qua script app-only có MQTT. Sau chuyển đổi cấm nạp/OTA bản dùng NVS rõ, kể cả bản Face cũ. Không tự khôi phục hoặc xóa khi lỗi.
 
 ## 1. Kiểm tra trước khi nạp vào `ota_0 (0x20000)`
 
@@ -26,7 +28,7 @@ Luôn tuân thủ quy tắc an toàn flash trong `AGENTS.md` (mặc định ch�
    - Trên macOS, mở/đóng cổng serial mới cho từng lệnh lẻ có thể kích xung DTR/RTS làm reset nhẹ ESP32-S3 và rơi mất lệnh trong lúc boot. Luôn chạy chuỗi lệnh UART0 trong **một phiên mở cổng duy nhất** sau RTS reset pulse (đợi `B3_READY`/`B4_READY` trước khi gửi lệnh).
 5. **Khôi phục sau phiên đo**:
    - Sau khi đo harness xong, nạp trả lại bản `kit-console` hợp lệ vào `0x20000` qua `scripts/flash-kit-app-only.sh --confirm-app-only --require-mqtt`.
-   - Lưu ý: `python3 scripts/firmware.py build kit_console` mặc định tạo bản WebSocket (tắt `CONFIG_KIT_TRANSPORT_MQTT`); khi khôi phục bo thật phải trỏ đúng bản build bật MQTT (ví dụ `.local/kit-ota-022/build/kit_console.bin` hoặc bản build MQTT mới).
+   - Lưu ý: `python3 scripts/firmware.py build kit_console` mặc định tạo bản WebSocket (tắt `CONFIG_KIT_TRANSPORT_MQTT`); khi khôi phục bo thật phải trỏ đúng bản build bật MQTT (ví dụ `.local/nghiem-thu-bo/2026-11-30-kit-ota-022/build/kit_console.bin` hoặc bản build MQTT mới).
 
 ## 2. Cắt operator/kernel ESP-DL (giữ vừa ô OTA `3,94 MiB`)
 
