@@ -11,12 +11,12 @@
     {
       "name": "Thời lượng 500",
       "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{\"duration_ms\":500}}",
-      "expect": "accept"
+      "expect": "invalid_command"
     },
     {
       "name": "Thời lượng 5000",
       "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{\"duration_ms\":5000}}",
-      "expect": "accept"
+      "expect": "invalid_command"
     },
     {
       "name": "Thời lượng 5001",
@@ -40,52 +40,52 @@
     },
     {
       "name": "TTL 0 giây",
-      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:00Z\",\"payload\":{\"duration_ms\":3000}}",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:00Z\",\"payload\":{}}",
       "expect": "invalid_command"
     },
     {
       "name": "TTL 10 giây",
-      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{\"duration_ms\":3000}}",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{}}",
       "expect": "accept"
     },
     {
       "name": "TTL 11 giây",
-      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:11Z\",\"payload\":{\"duration_ms\":3000}}",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:11Z\",\"payload\":{}}",
       "expect": "invalid_command"
     },
     {
       "name": "Phát trước 2 giây",
-      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:02Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{\"duration_ms\":3000}}",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:02Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{}}",
       "expect": "accept"
     },
     {
       "name": "Phát trước 3 giây",
-      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:03Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{\"duration_ms\":3000}}",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:03Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{}}",
       "expect": "invalid_command"
     },
     {
       "name": "Đúng lúc hết hạn",
-      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T06:59:50Z\",\"command_expires_at\":\"2026-12-08T07:00:00Z\",\"payload\":{\"duration_ms\":3000}}",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T06:59:50Z\",\"command_expires_at\":\"2026-12-08T07:00:00Z\",\"payload\":{}}",
       "expect": "expired"
     },
     {
       "name": "Sai boot",
-      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"other-boot\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{\"duration_ms\":3000}}",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"other-boot\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{}}",
       "expect": "wrong_boot_id"
     },
     {
       "name": "Loại cửa chưa hỗ trợ",
-      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.lock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{\"duration_ms\":3000}}",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.other\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{}}",
       "expect": "unsupported_type"
     },
     {
       "name": "Thiết bị khác",
-      "wire": "{\"v\":1,\"device_id\":\"kit-02\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{\"duration_ms\":3000}}",
+      "wire": "{\"v\":1,\"device_id\":\"kit-02\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{}}",
       "expect": "drop"
     },
     {
       "name": "Thiếu ID",
-      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{\"duration_ms\":3000}}",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{}}",
       "expect": "drop"
     },
     {
@@ -95,18 +95,18 @@
     },
     {
       "name": "Khóa gốc lạ",
-      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{\"duration_ms\":3000},\"extra\":true}",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{},\"extra\":true}",
       "expect": "invalid_command"
     },
     {
       "name": "Khóa gốc trùng",
-      "wire": "{\"v\":1,\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{\"duration_ms\":3000}}",
+      "wire": "{\"v\":1,\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{}}",
       "expect": "invalid_command"
     },
     {
-      "name": "Thiếu thời lượng",
-      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{}}",
-      "expect": "invalid_command"
+      "name": "Khóa cửa",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.lock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{}}",
+      "expect": "accept"
     },
     {
       "name": "Thừa khóa trong payload",
@@ -120,17 +120,17 @@
     },
     {
       "name": "Đúng 1024 byte",
-      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{\"duration_ms\":3000}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               ",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ",
       "expect": "accept"
     },
     {
       "name": "Vượt 1024 byte",
-      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{\"duration_ms\":3000}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{}}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  ",
       "expect": "drop"
     },
     {
       "name": "Đồng hồ chưa đồng bộ",
-      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{\"duration_ms\":3000}}",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"type\":\"door.unlock\",\"target_boot_id\":\"boot-abc\",\"issued_at\":\"2026-12-08T07:00:00Z\",\"command_expires_at\":\"2026-12-08T07:00:10Z\",\"payload\":{}}",
       "expect": "clock_unsynced",
       "synced": false
     }
@@ -143,7 +143,7 @@
     },
     {
       "name": "completed",
-      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"boot_id\":\"boot-abc\",\"type\":\"door.unlock\",\"status\":\"completed\",\"error_code\":null,\"timestamp\":\"2026-12-08T07:00:00Z\"}",
+      "wire": "{\"v\":1,\"device_id\":\"kit-01\",\"command_id\":\"door-1\",\"boot_id\":\"boot-abc\",\"type\":\"door.lock\",\"status\":\"completed\",\"error_code\":null,\"timestamp\":\"2026-12-08T07:00:00Z\"}",
       "expect": "accept"
     },
     {

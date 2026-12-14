@@ -561,30 +561,29 @@ DoorParse door_command(std::string_view input, std::string_view device, std::str
     auto &cmd = out.command;
     copy_field(cmd.id, command_id);
     copy_field(cmd.device, device);
+    const auto type = decode<FixedString<70>>(fields[3]);
+    cmd.lock = std::string_view(type) == "door.lock";
     const auto target = decode<FixedString<64>>(fields[4]);
     out.error = Error::kInvalidCommand;
     if (!command_times(env, target, 10, cmd.issued, cmd.expires))
         return out;
-    if (std::string_view(decode<FixedString<70>>(fields[3])) != "door.unlock") {
+    if (!cmd.lock && std::string_view(type) != "door.unlock") {
         out.error = Error::kUnsupportedType;
         return out;
     }
-    uint64_t duration = 0;
     bool valid = true;
     if (!Json(fields[7]).object<FixedString<14>>([&](std::string_view key, std::string_view raw) {
-            if (key == "face_event_id") {
+            if (!cmd.lock && key == "face_event_id") {
                 const auto event = decode(raw);
                 valid = valid && !cmd.face_event_id[0] && id(event);
                 if (valid)
                     copy_field(cmd.face_event_id, event);
                 return;
             }
-            valid = valid && key == "duration_ms" && !duration &&
-                    uint_field(raw, duration, door::kMaxUnlockMs) && duration >= door::kMinUnlockMs;
+            valid = false;
         }) ||
-        !valid || !duration)
+        !valid)
         return out;
-    cmd.duration_ms = static_cast<unsigned>(duration);
     if (std::string_view(target) != boot)
         out.error = Error::kWrongBootId;
     else if (!synced)
@@ -595,7 +594,8 @@ DoorParse door_command(std::string_view input, std::string_view device, std::str
 }
 
 std::string door_result(std::string_view device, std::string_view boot, std::string_view command,
-                        door::Status status, door::Error error, bool synced, int64_t now) {
+                        door::Status status, door::Error error, bool synced, int64_t now,
+                        bool lock) {
     constexpr std::array<std::string_view, 3> statuses{"triggered", "completed", "failed"};
     const auto state = name_of(status, statuses);
     const auto reason = door_error_name(error);
@@ -604,13 +604,15 @@ std::string door_result(std::string_view device, std::string_view boot, std::str
         return {};
     return "{\"v\":1,\"device_id\":" + quote(device) + ",\"boot_id\":" + quote(boot) +
            ",\"timestamp\":" + timestamp(synced, now) + ",\"command_id\":" + quote(command) +
-           ",\"type\":\"door.unlock\",\"status\":" + quote(state) +
-           ",\"error_code\":" + optional_id(reason) + "}";
+           ",\"type\":" + quote(lock ? "door.lock" : "door.unlock") +
+           ",\"status\":" + quote(state) + ",\"error_code\":" + optional_id(reason) + "}";
 }
 
 std::string door_presence(std::string body, DoorPresence door) {
     body.pop_back();
-    body += ",\"door\":{\"proto_v\":1,\"enabled\":" + bool_json(door.enabled);
+    body += ",\"door\":{\"proto_v\":2,\"enabled\":" + bool_json(door.enabled);
+    if (door.unlocked && id(door.open_command_id))
+        body += ",\"open_command_id\":" + quote(door.open_command_id);
     body += door.unlocked ? ",\"state\":\"unlocked\"}}" : ",\"state\":\"locked\"}}";
     return body;
 }

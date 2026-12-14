@@ -328,12 +328,11 @@ class DoorCommandDedupCache {
         door::Error error = door::Error::kNone;
     };
 
-    Reservation reserve(const DoorCommand &command, int64_t now, const Entry *active = nullptr) {
+    Reservation reserve(const DoorCommand &command, int64_t now) {
         using door::Error;
         Entry *free = nullptr;
         for (auto &entry : entries_) {
-            if (&entry != active && entry.status != door::Status::kTriggered &&
-                now >= entry.command.expires + 2)
+            if (now >= entry.command.expires + 2)
                 entry = {};
             if (!entry.command.id[0]) {
                 if (!free)
@@ -341,7 +340,7 @@ class DoorCommandDedupCache {
             } else if (std::string_view(entry.command.id) == command.id) {
                 if (entry.command.issued != command.issued ||
                     entry.command.expires != command.expires ||
-                    entry.command.duration_ms != command.duration_ms ||
+                    entry.command.lock != command.lock ||
                     std::string_view(entry.command.face_event_id) != command.face_event_id ||
                     std::string_view(entry.command.device) != command.device)
                     return {ReserveOutcome::kRejected, nullptr, Error::kDuplicateConflict};
@@ -362,7 +361,7 @@ class DoorCommandDedupCache {
     void remember_trigger(Entry &entry) {
         for (const auto bit : bits(entry.command.id))
             triggered_[bit / 8] |= 1u << (bit % 8);
-        entry.status = door::Status::kTriggered;
+        entry.status = entry.command.lock ? door::Status::kCompleted : door::Status::kTriggered;
         entry.error = door::Error::kNone;
     }
 

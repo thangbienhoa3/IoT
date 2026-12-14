@@ -23,7 +23,8 @@ export function simulateMqttDoor(
   const boot = randomUUID();
   const topic = `door/v1/devices/${device}`;
   const options = { qos: 1 as const, retain: false };
-  const presence = (online: boolean, unlocked = false) =>
+  let openId: string | undefined;
+  const presence = (online: boolean) =>
     JSON.stringify({
       v: 1,
       device_id: device,
@@ -33,9 +34,10 @@ export function simulateMqttDoor(
       ...(online
         ? {
             door: {
-              proto_v: 1,
+              proto_v: 2,
               enabled: true,
-              state: unlocked ? "unlocked" : "locked",
+              state: openId ? "unlocked" : "locked",
+              open_command_id: openId,
             },
           }
         : {}),
@@ -55,18 +57,19 @@ export function simulateMqttDoor(
     },
   });
   const announce = (online = true) =>
-    client.publish(topic + "/presence", presence(online, !!timer), {
+    client.publish(topic + "/presence", presence(online), {
       ...options,
       retain: true,
     });
   type Outcome = {
+    lock: boolean;
     status: "failed" | "triggered" | "completed";
     error: DoorError | null;
   };
   type Command = Extract<ReturnType<typeof parseDoorCommand>, { ok: true }>;
   const cache = new Map<string, Command & Outcome>();
   const triggered = new Set<string>();
-  const report = (id: string, { status, error }: Outcome) => {
+  const report = (id: string, { status, error, lock }: Outcome) => {
     if (!client.connected) return;
     client.publish(
       topic + "/results",
@@ -75,7 +78,7 @@ export function simulateMqttDoor(
         device_id: device,
         boot_id: boot,
         command_id: id,
-        type: "door.unlock",
+        type: lock ? "door.lock" : "door.unlock",
         status,
         error_code: error,
         timestamp: error === "clock_unsynced" ? null : stamp(Date.now()),
@@ -83,10 +86,7 @@ export function simulateMqttDoor(
       options,
     );
   };
-  const reject = (id: string, error: DoorError) =>
-    report(id, { status: "failed", error });
   let heartbeat: ReturnType<typeof setInterval> | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   let cooldown = 0;
   client.on("connect", () => {
     client.subscribe(topic + "/commands", { qos: 1 }, (error, grants) => {
@@ -109,8 +109,10 @@ export function simulateMqttDoor(
     const parsed = parseDoorCommand(bytes, device, boot, now);
     if (!("commandId" in parsed)) return;
     const id = parsed.commandId;
+    const reject = (id: string, error: DoorError) =>
+      report(id, { status: "failed", error, lock: parsed.lock });
     for (const [key, prior] of cache)
-      if (prior.status !== "triggered" && now >= prior.expiresMs + 2000)
+      if (now >= prior.expiresMs + 2000)
         cache.delete(key);
     const prior = cache.get(id);
     if (!parsed.ok && parsed.error !== "expired")
@@ -120,7 +122,7 @@ export function simulateMqttDoor(
         prior.issuedMs !== parsed.issuedMs ||
         prior.expiresMs !== parsed.expiresMs ||
         prior.faceEventId !== parsed.faceEventId ||
-        prior.durationMs !== parsed.durationMs
+        prior.lock !== parsed.lock
       )
         return reject(id, "duplicate_conflict");
       return report(id, prior);
@@ -128,28 +130,17 @@ export function simulateMqttDoor(
     if (!parsed.ok) return reject(id, parsed.error);
     if (triggered.has(id)) return reject(id, "duplicate_conflict");
     if (cache.size >= 8) return reject(id, "busy");
-    const error =
-      forcedError ??
-      (timer
-        ? "DOOR_BUSY"
-        : performance.now() < cooldown
-          ? "DOOR_COOLDOWN"
-          : null);
+    const error = forcedError ?? (!parsed.lock && performance.now() < cooldown ? "DOOR_COOLDOWN" : null);
     const entry: Command & Outcome = {
       ...parsed,
-      status: error ? "failed" : "triggered",
+      status: error ? "failed" : parsed.lock ? "completed" : "triggered",
       error,
     };
     cache.set(id, entry);
     if (!error) {
       triggered.add(id);
-      timer = setTimeout(() => {
-        timer = undefined;
-        cooldown = performance.now() + 2000;
-        entry.status = "completed";
-        report(id, entry);
-        if (client.connected) announce();
-      }, parsed.durationMs);
+      if (parsed.lock && openId) cooldown = performance.now() + 2000;
+      openId = parsed.lock ? undefined : openId ?? id;
     }
     report(id, entry);
     if (!error) announce();

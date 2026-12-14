@@ -24,7 +24,7 @@ bash tests/host/run.sh | tee "$logs/host.log"
 grep -q 'MH-H01..09 .* PASS' "$logs/host.log"
 npm run build --prefix tools/kit-console
 npm run test:ui --prefix tools/kit-console | tee "$logs/ui.log"
-grep -Fxq '# pass 11' "$logs/ui.log"
+(( $(awk '/^# pass / {print $3}' "$logs/ui.log") >= 12 ))
 bash scripts/test-kit-mariadb.sh | tee "$logs/maria.log"
 grep -Eq '^# pass [0-9]+$' "$logs/maria.log"
 for status in fail cancelled skipped todo; do

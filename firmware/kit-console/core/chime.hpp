@@ -11,8 +11,8 @@ enum class Chime : uint8_t { kNone, kSuccess, kFail };
 inline Chime door_chime(door::Status status, door::Error error, bool duplicate) {
     if (duplicate)
         return Chime::kNone;
-    return status == door::Status::kTriggered && error == door::Error::kNone ? Chime::kSuccess
-                                                                             : Chime::kFail;
+    return status != door::Status::kFailed && error == door::Error::kNone ? Chime::kSuccess
+                                                                          : Chime::kFail;
 }
 
 // Chỉ face.enroll có chuông vì người dùng đứng trước camera chờ kết quả.

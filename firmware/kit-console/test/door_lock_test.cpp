@@ -30,7 +30,7 @@ void fixture(const char *path) {
     constexpr int64_t now = 1796713200; // 2026-12-08T07:00:00Z
     auto device = decode(root.at("device_id")), boot = decode(root.at("boot_id"));
     auto wire = std::string(
-        R"({"v":1,"device_id":"kit-01","command_id":"door-1","type":"door.unlock","target_boot_id":"boot-abc","issued_at":"2026-12-08T07:00:00Z","command_expires_at":"2026-12-08T07:00:10Z","payload":{"duration_ms":500,"face_event_id":"boot-abc-1"}})");
+        R"({"v":1,"device_id":"kit-01","command_id":"door-1","type":"door.unlock","target_boot_id":"boot-abc","issued_at":"2026-12-08T07:00:00Z","command_expires_at":"2026-12-08T07:00:10Z","payload":{"face_event_id":"boot-abc-1"}})");
     const auto linked = door_command(wire, device, boot, true, now);
     assert(linked.error == Error::kNone &&
            std::string_view(linked.command.face_event_id) == "boot-abc-1");
@@ -64,7 +64,8 @@ void fixture(const char *path) {
                                          status == "triggered"   ? Status::kTriggered
                                          : status == "completed" ? Status::kCompleted
                                                                  : Status::kFailed,
-                                         result, expected.at("timestamp") != "null", now);
+                                         result, expected.at("timestamp") != "null", now,
+                                         decode(expected.at("type")) == "door.lock");
         if (decode(f.at("expect")) == "drop")
             assert(encoded.empty());
         else
@@ -75,29 +76,30 @@ void fixture(const char *path) {
 }
 
 void lock_actions() {
+    DoorPresence open{true, true, "door-1"};
+    const auto wire = door_presence(R"({"online":true})", open);
+    const auto door = fields(fields(wire).at("door"));
+    assert(door.at("proto_v") == "2" && decode(door.at("open_command_id")) == "door-1");
     Lock lock;
     assert(lock.check(0, false, false, false) == Error::kDisabled);
     assert(lock.check(0, true, true, false) == Error::kOtaBusy);
     assert(lock.check(0, true, false, true) == Error::kOtaPendingVerify);
     assert(lock.check(0, true, false, false) == Error::kNone);
-    assert(lock.unlock(0, 9000) == Action::kUnlock);
-    assert(lock.check(10, true, false, false) == Error::kDoorBusy);
-    assert(lock.timer(4999) == Action::kNone);
-    assert(lock.timer(5000) == Action::kLock); // Kẹp độc lập ở 5.000 ms.
-    assert(lock.check(6999, true, false, false) == Error::kCooldown);
-    assert(lock.check(7000, true, false, false) == Error::kNone);
-    lock.unlock(7000, 500);
-    assert(lock.tick(7699) == Action::kNone);
-    assert(lock.tick(7700) == Action::kLock && lock.late_locks == 1);
-    assert(lock.timer(7701) == Action::kNone && lock.late_locks == 1);
-    lock.unlock(9700, 500);
-    assert(lock.force_lock(9701) == Action::kLock);
-    assert(lock.force_lock(9702) == Action::kNone && lock.triggers == 3);
+    assert(!lock.unlocked() && lock.lock(0) == Action::kNone);
+    assert(lock.unlock() == Action::kUnlock);
+    assert(lock.check(600001, true, false, false) == Error::kNone && lock.unlocked());
+    assert(lock.unlock() == Action::kNone && lock.triggers == 1);
+    assert(lock.lock(600002) == Action::kLock && !lock.unlocked());
+    assert(lock.lock(600003) == Action::kNone);
+    assert(lock.check(602001, true, false, false) == Error::kCooldown);
+    assert(lock.check(602002, true, false, false) == Error::kNone);
+    assert(lock.unlock() == Action::kUnlock && lock.triggers == 2);
+    assert(lock.lock(602003) == Action::kLock);
 }
 
 void redelivery() {
     DoorCommandDedupCache cache;
-    DoorCommand command{"door-1", 100, 110, 500};
+    DoorCommand command{"door-1", 100, 110, false};
     Lock lock;
     for (unsigned i = 0; i < 3; ++i) {
         const auto r = cache.reserve(command, 100);
@@ -105,7 +107,7 @@ void redelivery() {
                r.outcome == (i ? ReserveOutcome::kDuplicate : ReserveOutcome::kInserted));
         if (r.outcome == ReserveOutcome::kInserted) {
             cache.remember_trigger(*r.entry);
-            assert(lock.unlock(0, command.duration_ms) == Action::kUnlock);
+            assert(lock.unlock() == Action::kUnlock);
         } else
             assert(r.entry->status == Status::kTriggered);
     }
@@ -115,22 +117,24 @@ void redelivery() {
     changed.face_event_id[0] = 'x';
     assert(cache.reserve(changed, 100).error == Error::kDuplicateConflict);
     changed = command;
-    changed.duration_ms = 501;
+    changed.lock = true;
     const auto conflict = cache.reserve(changed, 100);
     assert(conflict.outcome == ReserveOutcome::kRejected &&
            conflict.error == Error::kDuplicateConflict);
     for (unsigned i = 2; i <= 8; ++i) {
-        DoorCommand other{"", 100, 110, 500};
+        DoorCommand other{"", 100, 110, false};
         std::snprintf(other.id, sizeof(other.id), "door-%u", i);
         assert(cache.reserve(other, 100).outcome == ReserveOutcome::kInserted);
     }
-    DoorCommand next{"door-9", 110, 120, 500};
+    DoorCommand next{"door-9", 110, 120, false};
     const auto busy = cache.reserve(next, 111);
     assert(busy.outcome == ReserveOutcome::kRejected && busy.error == Error::kBusy);
     assert(cache.reserve(command, 111).entry == active);
-    active->status = Status::kCompleted;
-    assert(cache.reserve(command, 111).entry->status == Status::kCompleted);
-    assert(cache.reserve(next, 112).outcome == ReserveOutcome::kInserted);
+    next.lock = true;
+    const auto added = cache.reserve(next, 112);
+    assert(added.outcome == ReserveOutcome::kInserted);
+    cache.remember_trigger(*added.entry);
+    assert(cache.reserve(next, 113).entry->status == Status::kCompleted);
     const auto expired = cache.reserve(command, 112);
     assert(expired.outcome == ReserveOutcome::kRejected && expired.error == Error::kExpired);
     changed.issued = 112;
@@ -142,6 +146,7 @@ void chimes() {
     using kit::Chime;
     using kit::door_chime;
     assert(door_chime(Status::kTriggered, Error::kNone, false) == Chime::kSuccess);
+    assert(door_chime(Status::kCompleted, Error::kNone, false) == Chime::kSuccess);
     for (const auto e : {Error::kExpired, Error::kDuplicateConflict, Error::kBusy, Error::kDoorBusy,
                          Error::kInvalidCommand})
         assert(door_chime(Status::kFailed, e, false) == Chime::kFail);
@@ -157,5 +162,5 @@ int main(int argc, char **argv) {
     lock_actions();
     redelivery();
     chimes();
-    std::cout << "Door lock: khóa theo timer, watchdog, OTA, cooldown và dedup PASS\n";
+    std::cout << "Door lock: giữ mở, khóa, cooldown và dedup PASS\n";
 }

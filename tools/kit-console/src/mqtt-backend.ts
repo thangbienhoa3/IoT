@@ -27,6 +27,7 @@ interface Presence {
   boot: string;
   status: "online" | "offline";
   directAt?: number;
+  doorOpenedAt?: number;
   ota?: OtaPresence;
   face?: FacePresence;
   door?: DoorPresence;
@@ -171,7 +172,7 @@ export class MqttBackend {
               live.online &&
               live.face?.access_notice === 1 &&
               this.door &&
-              this.store.schemaVersion >= 9
+              this.store.schemaVersion >= 10
             ) {
               // Audit chỉ ghi thêm. Lệnh bị chặn ở lần xét cuối chưa hề được gửi.
               const [row] = await this.store.query<{
@@ -181,7 +182,7 @@ export class MqttBackend {
                 error_code: string | null;
               }>(
                 `SELECT a.result,a.deny_reason,d.error_code,
-                  (d.dispatched_at IS NULL AND a.result='granted') AS blocked
+                  (a.door_command_id IS NOT NULL AND d.dispatched_at IS NULL AND a.result='granted') AS blocked
                  FROM access_events a LEFT JOIN door_commands d ON d.id=a.door_command_id AND d.device_id=a.device_id
                  WHERE a.device_id=? AND a.face_event_id=?`,
                 [device, event.event_id],
@@ -290,7 +291,7 @@ export class MqttBackend {
           [...baseResultKeys, "type"],
         ]);
         if (Object.hasOwn(value, "type")) {
-          if (value.type === "door.unlock") {
+          if (value.type === "door.unlock" || value.type === "door.lock") {
             const result = parseDoorResult(bytes, device);
             if (!this.door || this.inbound >= 256) return;
             ++this.inbound;
@@ -426,6 +427,9 @@ export class MqttBackend {
         boot,
         status,
         directAt: this.monotonic(),
+        doorOpenedAt: door?.state === "unlocked"
+          ? (prior?.boot === boot && prior.door?.open_command_id === door.open_command_id ? prior.doorOpenedAt : undefined) ?? this.now()
+          : undefined,
         ota,
         face,
         door,
@@ -448,6 +452,7 @@ export class MqttBackend {
       ota: p?.ota,
       face: p?.face,
       door: p?.door,
+      doorOpenedAt: p?.doorOpenedAt,
       presence: online
         ? "online"
         : p?.status === "offline"
@@ -648,13 +653,15 @@ export class MqttBackend {
     }
   }
   // Lý do không được gửi door.unlock lúc này (null = được gửi). Đồng bộ, chỉ đọc presence trong RAM.
-  doorBlock(device: string, boot: string, expires: number) {
+  doorBlock(device: string, boot: string, expires: number, action = "face") {
     const live = this.state(device);
     if (!this.client || !live.online) return "MQTT_OFFLINE";
     if (live.boot_id !== boot) return "BOOT_MISMATCH";
     if (this.now() >= expires) return "COMMAND_EXPIRED";
-    if (!live.door?.enabled) return "DOOR_DISABLED";
-    if (live.door.state !== "locked") return "DOOR_BUSY";
+    if (live.door?.proto_v !== 2) return "DOOR_FIRMWARE_REQUIRED";
+    if (!live.door.enabled) return "DOOR_DISABLED";
+    if (action === "lock") return null;
+    if (action === "face" && live.door.state !== "locked") return "DOOR_BUSY";
     if (live.ota?.ota_state === "busy") return "OTA_BUSY";
     if (live.ota?.ota_state === "pending_verify") return "OTA_PENDING_VERIFY";
     return null;
@@ -667,8 +674,9 @@ export class MqttBackend {
     boot: string,
     expires: number,
     payload: string,
+    action: "lock" | "unlock",
   ) {
-    const blocked = this.doorBlock(device, boot, expires);
+    const blocked = this.doorBlock(device, boot, expires, action);
     if (blocked) return blocked;
     const client = this.client!;
     const now = this.now();

@@ -835,7 +835,7 @@ test("TB-E01..03 TLS 100 quyết định, mất kết nối 5 s, phát lại và
     await send("presence", {
       ...base(),
       status: "online",
-      door: { proto_v: 1, enabled: true, state: "locked" },
+      door: { proto_v: 2, enabled: true, state: "locked" },
       face: {
         proto_v: 2,
         health: "healthy",
@@ -922,7 +922,7 @@ test("TB-E01..03 TLS 100 quyết định, mất kết nối 5 s, phát lại và
         ...base(),
         type: "door.unlock",
         command_id: cmd.command_id,
-        status: "completed",
+        status: "triggered",
         error_code: null,
       });
     }
