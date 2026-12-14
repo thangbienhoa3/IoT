@@ -4,6 +4,14 @@ Firmware ESP32-S3 độc lập dựa trên pinout và cơ chế tham khảo từ
 
 [Bản thảo bàn giao lịch sử ngày 12/11/2026](../../docs/archive/dac-ta-ban-giao-kit-console.md) giải thích từng hàm, luồng gọi, state machine, dữ liệu, API và giới hạn kiểm chứng tại mốc phân tích. Đối chiếu hash khi tra firmware; phần backend trong bản thảo không phải hướng dẫn vận hành hiện hành. Quy ước tài liệu của dự án ở [mục lục docs](../../docs/README.md).
 
+## Bo Nấc 1
+
+**Khi KEY0 đã được cấp cho Nấc 1, chỉ dùng profile `secure` cho cả USB và OTA.** Ảnh cũ có thể làm hỏng NVS mã hóa. Không chọn bản mặc định, MQTT, Face thường hay ảnh ký thử. Bootloader vẫn cho phép chạy ảnh chưa ký.
+
+- Build sau chuyển đổi bằng `python3 scripts/firmware.py build kit_console --profile secure`, không đặt `KIT_NVS_MIGRATION_SHA256`. Kiểm tra bằng `python3 scripts/firmware.py verify kit_console --profile secure`. Dùng artifact trong `build-secure` theo metadata.
+- Chỉ lần chuyển từ kho v1 đang có cả namespace `kit_console` và `face_sec` mới cần SHA-256 của NVS cũ. Xem [quy trình Nấc 1](../../docs/plans/ke-hoach-bao-mat-kit-va-thong-bao-tu-choi.md). Không dùng quy trình này cho bo trắng.
+- Không cấp lại khóa khi lỗi. Giữ nguồn ổn định. Nếu bị gián đoạn khi ghi NVS, dừng và giữ bản sao để xử lý riêng. Không tự xóa NVS hoặc hạ phiên bản.
+
 ## Build và kiểm tra trên máy
 
 ```sh

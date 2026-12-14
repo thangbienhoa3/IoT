@@ -34,6 +34,10 @@
 #include "freertos/task.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#include "esp_efuse.h"
+#if defined(CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC) && defined(CONFIG_KIT_FACE_STORE_V2)
+void init_secure_nvs();
+#endif
 #include "state.hpp"
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
 #include "door_output.hpp"
@@ -1007,7 +1011,14 @@ extern "C" void app_main() {
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
     ota_updater::init();
 #endif
+#if defined(CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC) && defined(CONFIG_KIT_FACE_STORE_V2)
+    init_secure_nvs();
+#else
+    // Không mở NVS mã hóa bằng driver bản rõ sau khi hạ phiên bản.
+    ESP_ERROR_CHECK(esp_efuse_get_key_purpose(EFUSE_BLK_KEY0) == ESP_EFUSE_KEY_PURPOSE_HMAC_UP
+                        ? ESP_ERR_INVALID_STATE : ESP_OK);
     ESP_ERROR_CHECK(nvs_flash_init()); // Never erase user NVS on initialization errors.
+#endif
     static StaticQueue_t queue_control;
     auto storage = static_cast<uint8_t *>(
         heap_caps_malloc(12 * sizeof(Event), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
