@@ -257,6 +257,7 @@ export function faceCaptureTimeoutValid(
 
 export interface FacePresence {
   proto_v: 1 | 2;
+  access_notice?: 1;
   health: FaceHealth;
   count: number;
   capacity: number;
@@ -280,7 +281,15 @@ const facePresenceKeys = [
 ] as const;
 
 export function parseFacePresence(value: unknown): FacePresence {
-  if (!isPlainObject(value) || !hasExactKeys(value, facePresenceKeys))
+  if (
+    !isPlainObject(value) ||
+    !hasExactKeys(
+      value,
+      value.access_notice === 1
+        ? [...facePresenceKeys, "access_notice"]
+        : facePresenceKeys,
+    )
+  )
     throw new Error("MQTT_INVALID_MESSAGE");
   if (
     (value.proto_v !== 1 && value.proto_v !== 2) ||
@@ -300,6 +309,7 @@ export function parseFacePresence(value: unknown): FacePresence {
     throw new Error("MQTT_INVALID_MESSAGE");
   return {
     proto_v: value.proto_v,
+    ...(value.access_notice === 1 ? { access_notice: 1 as const } : {}),
     health: value.health as FaceHealth,
     count: value.count,
     capacity: value.capacity,
@@ -731,6 +741,7 @@ export function validDoorDuration(value: unknown): value is number {
 }
 
 type DoorWireCommand = {
+  faceEventId?: string;
   commandId: string;
   durationMs: number;
   issuedMs: number;
@@ -793,13 +804,14 @@ export function parseDoorCommand(
     return reject("invalid_command");
   try {
     identifier(value.target_boot_id);
+    if ("face_event_id" in payload) identifier(payload.face_event_id);
   } catch {
     return reject("invalid_command");
   }
   if (value.type !== "door.unlock") return reject("unsupported_type");
   const durationMs = payload.duration_ms;
   if (
-    !hasExactKeys(payload, ["duration_ms"]) ||
+    !hasExactKeys(payload, "face_event_id" in payload ? ["duration_ms", "face_event_id"] : ["duration_ms"]) ||
     !validDoorDuration(durationMs) ||
     integerTokens.get("duration_ms") !== String(durationMs)
   )
@@ -807,7 +819,15 @@ export function parseDoorCommand(
   if (value.target_boot_id !== boot) return reject("wrong_boot_id");
   if (!synced) return reject("clock_unsynced");
   if (issuedMs > nowMs + 2000) return reject("invalid_command");
-  const command = { commandId, durationMs, issuedMs, expiresMs };
+  const command = {
+    commandId,
+    durationMs,
+    issuedMs,
+    expiresMs,
+    ...("face_event_id" in payload
+      ? { faceEventId: identifier(payload.face_event_id) }
+      : {}),
+  };
   return nowMs >= expiresMs
     ? { ...command, ok: false, error: "expired" }
     : { ...command, ok: true };
@@ -1254,6 +1274,8 @@ export function deviceTestEvent(
 }
 
 export interface EventAckMessage {
+  access?: "granted" | "denied";
+  deny_reason?: string;
   v: 1;
   device_id: string;
   event_id: string;
@@ -1262,12 +1284,22 @@ export interface EventAckMessage {
 }
 
 export function parseEventAck(bytes: Buffer, device: string): EventAckMessage {
-  const value = mqttObject(
+  const keys = ["v", "device_id", "event_id", "status", "timestamp"];
+  const value = mqttObjectVariants(
     bytes,
-    ["v", "device_id", "event_id", "status", "timestamp"],
-    undefined,
+    [keys, [...keys, "access"], [...keys, "access", "deny_reason"]],
     512,
   );
+  if (
+    "access" in value &&
+    !(value.access === "granted" && value.deny_reason == null) &&
+    !(
+      value.access === "denied" &&
+      typeof value.deny_reason === "string" &&
+      /^[A-Z_]{1,64}$/.test(value.deny_reason)
+    )
+  )
+    throw new Error("MQTT_INVALID_EVENT_ACK");
   if (
     value.v !== 1 ||
     value.device_id !== device ||
@@ -1279,18 +1311,32 @@ export function parseEventAck(bytes: Buffer, device: string): EventAckMessage {
     v: 1,
     device_id: device,
     event_id: eventIdentifier(value.event_id),
+    ...(value.access === "granted"
+      ? { access: "granted" as const }
+      : value.access === "denied"
+        ? {
+            access: "denied" as const,
+            deny_reason: value.deny_reason as string,
+          }
+        : {}),
     status: "accepted",
     timestamp: value.timestamp as string,
   };
 }
 
-export function eventAck(device: string, event: string, at: number): string {
+export function eventAck(
+  device: string,
+  event: string,
+  at: number,
+  decision?: { access: "granted" } | { access: "denied"; deny_reason: string },
+): string {
   const payload = JSON.stringify({
     v: 1,
     device_id: identifier(device),
     event_id: eventIdentifier(event),
     status: "accepted",
     timestamp: stamp(at),
+    ...decision,
   });
   if (Buffer.byteLength(payload) > 512)
     throw new Error("MQTT_INVALID_EVENT_ACK");

@@ -4,11 +4,12 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 case "${1:-}" in
   "") runner=(npm test) ;;
+  --access-notice) runner=(node --import tsx --test --test-reporter=tap --test-name-pattern="TB-|MH-|FS06" test/face-security.test.ts test/mqtt.test.ts) ;;
   --face-security)
     runner=(node --import tsx --test --test-reporter=tap
       test/auto-unlock.test.ts test/access.test.ts test/face-security.test.ts)
     ;;
-  *) echo "Cách dùng: bash scripts/test-kit-mariadb.sh [--face-security]" >&2; exit 2 ;;
+  *) echo "Cách dùng: bash scripts/test-kit-mariadb.sh [--face-security|--access-notice]" >&2; exit 2 ;;
 esac
 MDBIN="${MARIADB_BIN:-/opt/homebrew/opt/mariadb@10.6/bin}"
 INSTALL_DB="$MDBIN/mariadb-install-db"

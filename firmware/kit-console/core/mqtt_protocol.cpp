@@ -425,6 +425,7 @@ std::string ota_presence(std::string_view device, std::string_view boot, bool sy
         face->outbox_dropped <= json_max_integer && (face->proto_v == 1 || face->proto_v == 2)) {
         body.pop_back();
         body += ",\"face\":{\"proto_v\":" + std::to_string(face->proto_v) +
+                (face->access_notice ? ",\"access_notice\":1" : "") +
                 ",\"health\":" + quote(name_of(face->health, store_health)) +
                 ",\"count\":" + std::to_string(face->count) +
                 ",\"capacity\":" + std::to_string(face->capacity) +
@@ -570,7 +571,14 @@ DoorParse door_command(std::string_view input, std::string_view device, std::str
     }
     uint64_t duration = 0;
     bool valid = true;
-    if (!Json(fields[7]).object<FixedString<11>>([&](std::string_view key, std::string_view raw) {
+    if (!Json(fields[7]).object<FixedString<14>>([&](std::string_view key, std::string_view raw) {
+            if (key == "face_event_id") {
+                const auto event = decode(raw);
+                valid = valid && !cmd.face_event_id[0] && id(event);
+                if (valid)
+                    copy_field(cmd.face_event_id, event);
+                return;
+            }
             valid = valid && key == "duration_ms" && !duration &&
                     uint_field(raw, duration, door::kMaxUnlockMs) && duration >= door::kMinUnlockMs;
         }) ||
@@ -942,11 +950,11 @@ std::string device_test(std::string_view device, std::string_view boot, std::str
     return body.size() <= max_payload ? body : std::string{};
 }
 
-std::string event_ack(std::string_view input, std::string_view device) {
+std::string event_ack(std::string_view input, std::string_view device, Access *access) {
     if (input.empty() || input.size() > 512 || !valid_string(input, false, false))
         return {};
-    constexpr std::array<std::string_view, 5> keys = {"v", "device_id", "event_id", "status",
-                                                      "timestamp"};
+    constexpr std::array<std::string_view, 7> keys = {
+        "v", "device_id", "event_id", "status", "timestamp", "access", "deny_reason"};
     std::array<std::string_view, keys.size()> fields{};
     bool valid = true;
     if (!Json(input).object([&](std::string_view key, std::string_view raw) {
@@ -963,6 +971,22 @@ std::string event_ack(std::string_view input, std::string_view device) {
     const auto event = decode(fields[2]);
     if (!id(event) || !instant(decode(fields[4]), epoch))
         return {};
+    if (access) {
+        const auto value = decode(fields[5]);
+        const auto reason = decode(fields[6]);
+        *access = Access::kAlert;
+        if (fields[5].empty() && fields[6].empty())
+            *access = Access::kNone;
+        else if (value == "granted" && (fields[6].empty() || fields[6] == "null"))
+            *access = Access::kGranted;
+        else if (value == "denied") {
+            if (reason == "AUTO_UNLOCK_DISABLED")
+                *access = Access::kGreeting;
+            else if (reason == "PERMISSION_DENIED" || reason == "PERMISSION_EXPIRED" ||
+                     reason == "USER_DISABLED")
+                *access = Access::kDenied;
+        }
+    }
     return event;
 }
 } // namespace kit::mqtt

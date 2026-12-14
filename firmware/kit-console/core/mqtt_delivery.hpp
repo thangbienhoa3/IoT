@@ -342,6 +342,7 @@ class DoorCommandDedupCache {
                 if (entry.command.issued != command.issued ||
                     entry.command.expires != command.expires ||
                     entry.command.duration_ms != command.duration_ms ||
+                    std::string_view(entry.command.face_event_id) != command.face_event_id ||
                     std::string_view(entry.command.device) != command.device)
                     return {ReserveOutcome::kRejected, nullptr, Error::kDuplicateConflict};
                 return {ReserveOutcome::kDuplicate, &entry};

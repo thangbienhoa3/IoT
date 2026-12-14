@@ -119,6 +119,7 @@ export function simulateMqttDoor(
       if (
         prior.issuedMs !== parsed.issuedMs ||
         prior.expiresMs !== parsed.expiresMs ||
+        prior.faceEventId !== parsed.faceEventId ||
         prior.durationMs !== parsed.durationMs
       )
         return reject(id, "duplicate_conflict");

@@ -420,9 +420,11 @@ const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, ui
          ++n) {
         if (rt->incoming.connection != connection.load())
             continue;
-        auto id = kit::mqtt::event_ack({rt->incoming.bytes, rt->incoming.length}, device_id);
+        kit::Access access{};
+        auto id =
+            kit::mqtt::event_ack({rt->incoming.bytes, rt->incoming.length}, device_id, &access);
 #ifdef CONFIG_KIT_FACE_AI
-        if (id.empty() || !face_worker::ack(std::move(id), rt->incoming.received_ms))
+        if (id.empty() || !face_worker::ack(std::move(id), rt->incoming.received_ms, access))
             ++drops;
 #else
         if (id.empty() || !pending_events.ack(id, rt->incoming.received_ms))
@@ -579,9 +581,20 @@ const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, ui
         if (request.handled) {
             if (!request.command.id[0])
                 ++drops;
-            else
-                report_door(door_output::command(request, ota_updater::busy(),
-                                                 ota_updater::pending_verification()));
+            else {
+                const auto report = door_output::command(request, ota_updater::busy(),
+                                                         ota_updater::pending_verification());
+                report_door(report);
+#ifdef CONFIG_KIT_FACE_AI
+                if (request.command.face_event_id[0] &&
+                    !face_worker::ack(request.command.face_event_id, now_ms,
+                                      report.status == kit::door::Status::kTriggered
+                                          ? kit::Access::kGranted
+                                          : kit::Access::kAlert,
+                                      true))
+                    ++drops;
+#endif
+            }
             return state("MQTT_ONLINE");
         }
         auto ota = kit::mqtt::ota_command(input, device_id, boot, clock_synced(), utc_now());

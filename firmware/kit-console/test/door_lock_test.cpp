@@ -29,6 +29,13 @@ void fixture(const char *path) {
     const auto root = fields(json);
     constexpr int64_t now = 1796713200; // 2026-12-08T07:00:00Z
     auto device = decode(root.at("device_id")), boot = decode(root.at("boot_id"));
+    auto wire = std::string(
+        R"({"v":1,"device_id":"kit-01","command_id":"door-1","type":"door.unlock","target_boot_id":"boot-abc","issued_at":"2026-12-08T07:00:00Z","command_expires_at":"2026-12-08T07:00:10Z","payload":{"duration_ms":500,"face_event_id":"boot-abc-1"}})");
+    const auto linked = door_command(wire, device, boot, true, now);
+    assert(linked.error == Error::kNone &&
+           std::string_view(linked.command.face_event_id) == "boot-abc-1");
+    wire.insert(wire.size() - 2, R"(,"face_event_id":"other")");
+    assert(door_command(wire, device, boot, true, now).error == Error::kInvalidCommand);
     unsigned cases = 0;
     assert(Json(root.at("commands")).array([&](auto raw) {
         const auto f = fields(raw);
@@ -105,6 +112,9 @@ void redelivery() {
     assert(lock.triggers == 1);
     const auto active = cache.reserve(command, 100).entry;
     auto changed = command;
+    changed.face_event_id[0] = 'x';
+    assert(cache.reserve(changed, 100).error == Error::kDuplicateConflict);
+    changed = command;
     changed.duration_ms = 501;
     const auto conflict = cache.reserve(changed, 100);
     assert(conflict.outcome == ReserveOutcome::kRejected &&

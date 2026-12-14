@@ -79,6 +79,7 @@ async function fixture(t: TestContext) {
   });
   const packets: {
     path: string;
+    wire: string;
     body: Record<string, unknown>;
     options: unknown;
   }[] = [];
@@ -95,7 +96,7 @@ async function fixture(t: TestContext) {
       );
     },
     publish(path: string, body: string, options: unknown, done: Puback) {
-      packets.push({ path, body: JSON.parse(body), options });
+      packets.push({ path, wire: body, body: JSON.parse(body), options });
       if (hold && path === topic + "/commands") deferred = done;
       else done();
     },
@@ -230,6 +231,7 @@ async function fixture(t: TestContext) {
     send,
     commands,
     acks,
+    packets,
     denied,
     granted,
     advance: (ms: number) => {
@@ -334,6 +336,10 @@ test("FS06 Quyền hết trong lúc COMMIT, không được phát lệnh đã l�
     "UPDATE access_permissions SET valid_until='2026-12-13 01:00:01.000'",
   );
   // Đọc qua phiên độc lập để chắc chắn lệnh đã COMMIT trước khi tăng giờ.
+  await f.receive("presence", {
+    ...f.presence,
+    face: { ...f.presence.face, access_notice: 1 },
+  });
   const transaction = f.store.transaction.bind(f.store);
   let advanced = false;
   f.store.transaction = async <T>(operation: () => Promise<T>) => {
@@ -348,6 +354,12 @@ test("FS06 Quyền hết trong lúc COMMIT, không được phát lệnh đã l�
     return value;
   };
   await f.send();
+  await f.send();
+  assert.equal(f.acks().length, 2);
+  for (const ack of f.acks()) {
+    assert.equal(ack.body.access, "denied");
+    assert.equal(ack.body.deny_reason, "COMMAND_EXPIRED");
+  }
   assert.ok(advanced, "Chưa mô phỏng được COMMIT chậm");
   assert.equal(f.commands().length, 0, "Quyền hết trước khi publish");
   const [cmd] = await f.db.query("SELECT status FROM door_commands");
@@ -689,6 +701,10 @@ for (const [name, sql, reason] of [
 for (const type of ["face.unknown", "face.ambiguous"]) {
   test("AU14 " + type + " phải vào lịch sử nhưng không mở cửa", async (t) => {
     const f = await fixture(t);
+    await f.receive("presence", {
+      ...f.presence,
+      face: { ...f.presence.face, access_notice: 1 },
+    });
     const event = {
       ...recognized,
       type,
@@ -697,6 +713,8 @@ for (const type of ["face.unknown", "face.ambiguous"]) {
     await f.send(event);
     await f.send(event);
     assert.equal(f.acks().length, 2);
+    for (const { body } of f.acks())
+      assert.ok(!("access" in body) && !("deny_reason" in body));
     assert.equal(f.commands().length, 0);
     assert.equal((await f.db.query("SELECT id FROM door_commands")).length, 0);
     const history = await f.service.access.history(f.account, device, {});
@@ -735,6 +753,10 @@ for (const [name, patch] of [
 for (const n of [5, 6]) {
   test("AU15 Đã có " + n + " lệnh thủ công trong phút hiện tại", async (t) => {
     const f = await fixture(t);
+    await f.receive("presence", {
+      ...f.presence,
+      face: { ...f.presence.face, access_notice: 1 },
+    });
     for (let i = 0; i < n; i++)
       await f.db.query(
         `INSERT INTO door_commands(id,device_id,account_id,target_boot_id,duration_ms,status,issued_at,command_expires_at,result_expires_at,finished_at)
@@ -751,6 +773,11 @@ for (const n of [5, 6]) {
     assert.equal(rows.length, 1);
     assert.equal(rows[0].result, allowed ? "granted" : "denied");
     assert.equal(rows[0].deny_reason, allowed ? null : "DOOR_RATE_LIMITED");
+    assert.equal(f.acks()[0]!.body.access, allowed ? "granted" : "denied");
+    assert.equal(
+      f.acks()[0]!.body.deny_reason,
+      allowed ? undefined : "DOOR_RATE_LIMITED",
+    );
     assert.equal((await f.db.query("SELECT id FROM door_commands")).length, 6);
   });
 }
@@ -891,4 +918,145 @@ test("AU18 Chủ kit thấy DOOR_PUBLISH_FAILED qua API, tài khoản khác khô
   assert.equal((await f.command()).status, "pending");
   await f.result("completed");
   assert.equal((await f.command()).status, "completed");
+});
+
+test("TB-S01/S02/S09 ACK theo năng lực, gửi sau lệnh, duplicate không mở lại", async (t) => {
+  const f = await fixture(t);
+  await f.send();
+  const legacy = {
+    v: 1,
+    device_id: device,
+    event_id: recognized.event_id,
+    status: "accepted",
+    timestamp: stamp(start),
+  };
+  assert.equal(f.acks()[0]!.wire, JSON.stringify(legacy));
+  await f.receive("presence", {
+    ...f.presence,
+    face: { ...f.presence.face, access_notice: 1 },
+  });
+  await f.send();
+  assert.deepEqual(f.acks()[1]!.body, { ...legacy, access: "granted" });
+  await f.granted();
+});
+
+test("TB-S02 lệnh có đúng mã sự kiện và đến trước ACK", async (t) => {
+  const f = await fixture(t);
+  await f.receive("presence", {
+    ...f.presence,
+    face: { ...f.presence.face, access_notice: 1 },
+  });
+  await f.send();
+  await f.granted();
+  assert.deepEqual(
+    f.packets.map((p) => p.path),
+    [topic + "/commands", topic + "/event-acks"],
+  );
+  assert.equal(
+    (f.commands()[0]!.body.payload as any).face_event_id,
+    recognized.event_id,
+  );
+  assert.equal(f.acks()[0]!.body.access, "granted");
+});
+
+for (const [reason, sql] of Object.entries({
+  PERMISSION_DENIED: "UPDATE access_permissions SET status='revoked'",
+  PERMISSION_EXPIRED:
+    "UPDATE access_permissions SET valid_until='2026-12-13 01:00:00.000'",
+  USER_DISABLED: "UPDATE users SET status='disabled'",
+  AUTO_UNLOCK_DISABLED: "UPDATE device_door_settings SET auto_unlock_enabled=0",
+  DOOR_DISABLED: "",
+  DOOR_BUSY: "",
+
+}))
+  test("TB-S13 ACK khớp audit cả khi gửi lại " + reason, async (t) => {
+    const f = await fixture(t);
+    await f.receive("presence", {
+      ...f.presence,
+      face: { ...f.presence.face, access_notice: 1 },
+      door: {
+        proto_v: 1,
+        enabled: reason !== "DOOR_DISABLED",
+        state: reason === "DOOR_BUSY" ? "unlocked" : "locked",
+      },
+    });
+    if (sql) await f.db.query(sql);
+    await f.send();
+    await f.denied(reason);
+    await f.send();
+    assert.equal(f.acks().length, 2);
+    for (const { body } of f.acks()) {
+      assert.equal(body.access, "denied");
+      assert.equal(body.deny_reason, reason);
+    }
+    assert.equal(f.commands().length, 0);
+  });
+
+test("MH-S01 epoch mới rỗng giữ dấu mẫu cũ và chặn sự kiện cũ", async (t) => {
+  const f = await fixture(t);
+  await f.receive("presence", {
+    ...f.presence,
+    face: {
+      ...f.presence.face,
+      access_notice: 1,
+      epoch: 2,
+      count: 0,
+      generation: 0,
+    },
+  });
+  const snapshot = await f.service.face.getKitFaceStatus(
+    f.account,
+    device,
+    f.service.mqtt!.state(device),
+  );
+  assert.equal(snapshot.state?.last_known_epoch, 2);
+  assert.equal(snapshot.presence_face?.count, 0);
+  assert.deepEqual(
+    snapshot.templates.map((x) => x.store_epoch),
+    [1],
+  );
+  await f.send();
+  await f.denied("FACE_STORE_UNTRUSTED");
+  assert.equal(f.acks()[0]!.body.deny_reason, "FACE_STORE_UNTRUSTED");
+});
+
+test("TB-S10 thu hồi quyền giữa COMMIT và phát lệnh", async (t) => {
+  const f = await fixture(t);
+  await f.receive("presence", {
+    ...f.presence,
+    face: { ...f.presence.face, access_notice: 1 },
+  });
+  const dispatch = f.service.door.dispatchFaceCommand.bind(f.service.door);
+  t.mock.method(
+    f.service.door,
+    "dispatchFaceCommand",
+    async (...args: Parameters<typeof dispatch>) => {
+      await f.db.query("UPDATE access_permissions SET status='revoked'");
+      return dispatch(...args);
+    },
+  );
+  await f.send();
+  await f.send();
+  assert.equal(f.commands().length, 0);
+  assert.equal(f.acks().length, 2);
+  for (const { body } of f.acks()) {
+    assert.equal(body.access, "denied");
+    assert.equal(body.deny_reason, "PERMISSION_DENIED");
+  }
+  assert.equal((await f.command()).error_code, "PERMISSION_DENIED");
+});
+
+test("TB-S05 còn 1 ms mới tới valid_from", async (t) => {
+  const f = await fixture(t);
+  await f.receive("presence", {
+    ...f.presence,
+    face: { ...f.presence.face, access_notice: 1 },
+  });
+  await f.db.query(
+    "UPDATE access_permissions SET valid_from='2026-12-13 01:00:00.001'",
+  );
+  await f.send();
+  await f.denied("PERMISSION_EXPIRED");
+  assert.equal(f.acks()[0]!.body.access, "denied");
+  assert.equal(f.acks()[0]!.body.deny_reason, "PERMISSION_EXPIRED");
 });

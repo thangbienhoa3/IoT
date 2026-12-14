@@ -164,6 +164,38 @@ export class MqttBackend {
               await this.door
                 .dispatchFaceCommand(device, autoCommand, this)
                 .catch(() => this.event("DOOR_AUTO_ERROR", device));
+            const live = this.state(device);
+            let decision;
+            if (
+              event.type === "face.recognized" &&
+              live.online &&
+              live.face?.access_notice === 1 &&
+              this.door &&
+              this.store.schemaVersion >= 9
+            ) {
+              // Audit chỉ ghi thêm. Lệnh bị chặn ở lần xét cuối chưa hề được gửi.
+              const [row] = await this.store.query<{
+                result: string;
+                deny_reason: string | null;
+                blocked: number;
+                error_code: string | null;
+              }>(
+                `SELECT a.result,a.deny_reason,d.error_code,
+                  (d.dispatched_at IS NULL AND a.result='granted') AS blocked
+                 FROM access_events a LEFT JOIN door_commands d ON d.id=a.door_command_id AND d.device_id=a.device_id
+                 WHERE a.device_id=? AND a.face_event_id=?`,
+                [device, event.event_id],
+              );
+              if (!row) return;
+              decision =
+                row.result === "denied" || Number(row.blocked)
+                  ? {
+                      access: "denied" as const,
+                      deny_reason:
+                        row.deny_reason ?? row.error_code ?? "DISPATCH_ERROR",
+                    }
+                  : { access: "granted" as const };
+            }
             // Chỉ gửi event-acks sau khi transaction MariaDB đã COMMIT thành công.
             if (
               !ackAllowed ||
@@ -183,7 +215,7 @@ export class MqttBackend {
             this.pendingEventAcks.set(key, pending);
             client.publish(
               `door/v1/devices/${device}/event-acks`,
-              eventAck(device, event.event_id, this.now()),
+              eventAck(device, event.event_id, this.now(), decision),
               { qos: 1, retain: false },
               (error) => {
                 if (this.pendingEventAcks.get(key) === pending)

@@ -66,7 +66,8 @@ class FaceIdIndicator {
     lv_obj_t *arrow(lv_obj_t *screen, const lv_point_precise_t *points, int x, int y);
     static constexpr int kIndicatorY = -46;
     lv_obj_t *root_ = nullptr, *frame_ = nullptr, *face_ = nullptr, *ring_ = nullptr,
-             *tick_ = nullptr, *error_ = nullptr, *dots_ = nullptr;
+             *tick_ = nullptr, *error_ = nullptr, *lock_ = nullptr, *alert_ = nullptr,
+             *dots_ = nullptr;
     // Mũi tên vector theo thứ tự PoseCue kLeft, kRight, kUp, kDown (không dùng glyph Unicode).
     std::array<lv_obj_t *, 4> arrows_{};
     lv_point_precise_t tick_points_[3]{{24, 45}, {38, 58}, {38, 58}};
@@ -185,6 +186,20 @@ void FaceIdIndicator::init(lv_obj_t *screen) {
     error_ = plain(root_, 0, 0, 88, 88);
     line(error_, cross_a, 2);
     line(error_, cross_b, 2);
+    lock_ = plain(root_, 0, 0, 88, 88);
+    auto *shackle = arc(lock_, 26);
+    lv_obj_align(shackle, LV_ALIGN_CENTER, 0, -6);
+    lv_obj_set_style_arc_opa(shackle, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(shackle, lv_color_hex(0xf5f8ff), LV_PART_INDICATOR);
+    lv_arc_set_angles(shackle, 160, 380);
+    auto *body = plain(lock_, 26, 40, 36, 25);
+    lv_obj_set_style_radius(body, 5, 0);
+    lv_obj_set_style_border_color(body, lv_color_hex(0xf5f8ff), 0);
+    lv_obj_set_style_border_width(body, 4, 0);
+    alert_ = plain(root_, 0, 0, 88, 88);
+    static constexpr lv_point_precise_t mark[]{{44, 26}, {44, 48}}, dot[]{{44, 58}, {44, 60}};
+    line(alert_, mark, 2);
+    line(alert_, dot, 2);
     lv_obj_add_flag(root_, LV_OBJ_FLAG_HIDDEN);
 
     // 5 chấm tiến độ ở đáy màn hình, tránh chồng nhãn 2 dòng phía dưới indicator.
@@ -215,7 +230,20 @@ void FaceIdIndicator::animate(void *object, int32_t value) {
             self.ring_,
             lv_color_mix(lv_color_hex(0x30d158), lv_color_hex(0x0a84ff), value * 255 / 100),
             LV_PART_INDICATOR);
+    } else if (self.mode_ == Icon::kChecking) {
+        lv_arc_set_rotation(self.ring_, value);
+    } else if (self.mode_ == Icon::kDenied || self.mode_ == Icon::kAlert) {
+        lv_arc_set_value(self.ring_, std::min<int32_t>(100, value * 100 / 250));
+        if (self.mode_ == Icon::kDenied && value >= 250) {
+            const auto t = value - 250;
+            const int amplitude = t < 160 ? 8 : t < 320 ? 4 : 2;
+            lv_obj_align(self.root_, LV_ALIGN_CENTER,
+                         amplitude * (20 - std::abs((t + 20) % 80 - 40)) / 20, kIndicatorY);
+        }
     } else if (self.mode_ == Icon::kSuccess) {
+        const auto t = std::min<int32_t>(350, value);
+        lv_arc_set_value(self.ring_, 100 - (350 - t) * (350 - t) / 1225);
+        value = std::max<int32_t>(0, value - 350) * 100 / 250;
         const auto short_stroke = std::min<int32_t>(value, 35);
         const auto long_stroke = std::max<int32_t>(0, value - 35);
         self.tick_points_[1] =
@@ -244,7 +272,12 @@ void FaceIdIndicator::play(int32_t from, int32_t to, uint32_t duration, uint32_t
     lv_anim_set_values(&animation, from, to);
     lv_anim_set_duration(&animation, duration);
     lv_anim_set_exec_cb(&animation, animate);
-    lv_anim_set_path_cb(&animation, lv_anim_path_ease_in_out);
+    lv_anim_set_path_cb(&animation,
+                        mode_ == Icon::kHolding || mode_ == Icon::kAligning || mode_ == Icon::kError
+                            ? lv_anim_path_ease_in_out
+                            : lv_anim_path_linear);
+    if (mode_ == Icon::kChecking)
+        lv_anim_set_repeat_count(&animation, LV_ANIM_REPEAT_INFINITE);
     lv_anim_set_completed_cb(&animation, done);
     lv_anim_set_playback_duration(&animation, playback);
     active_ = lv_anim_start(&animation) != nullptr;
@@ -262,7 +295,10 @@ void FaceIdIndicator::set(Icon mode, unsigned progress) {
         lv_obj_align(root_, LV_ALIGN_CENTER, 0, kIndicatorY);
         pulse(LV_OPA_COVER);
         hide(frame_, mode != Icon::kAligning);
-        hide(face_, mode != Icon::kAligning && mode != Icon::kHolding);
+        hide(face_, mode != Icon::kAligning && mode != Icon::kHolding && mode != Icon::kChecking);
+        hide(lock_, mode != Icon::kDenied);
+        hide(alert_, mode != Icon::kAlert);
+        lv_arc_set_rotation(ring_, 270);
         hide(ring_, mode == Icon::kAligning);
         hide(tick_, mode != Icon::kSuccess);
         hide(error_, mode != Icon::kError);
@@ -278,6 +314,14 @@ void FaceIdIndicator::set(Icon mode, unsigned progress) {
             target_ = progress;
             play(progress_, target_, 120);
         }
+    } else if (changed && mode == Icon::kChecking) {
+        lv_obj_set_style_arc_color(ring_, lv_color_hex(0xffd60a), LV_PART_INDICATOR);
+        lv_arc_set_value(ring_, 25);
+        play(0, 360, 900);
+    } else if (changed && (mode == Icon::kDenied || mode == Icon::kAlert)) {
+        lv_obj_set_style_arc_color(ring_, lv_color_hex(0xff453a), LV_PART_INDICATOR);
+        const int duration = mode == Icon::kDenied ? 650 : 250;
+        play(0, duration, duration);
     } else if (changed && mode == Icon::kAligning) {
         play(170, 255, 850, 850);
     } else if (changed && (mode == Icon::kSuccess || mode == Icon::kError)) {
@@ -285,7 +329,7 @@ void FaceIdIndicator::set(Icon mode, unsigned progress) {
             ring_, lv_color_hex(mode == Icon::kSuccess ? 0x30d158 : 0xff453a), LV_PART_INDICATOR);
         lv_arc_set_value(ring_, 100);
         if (mode == Icon::kSuccess)
-            play(0, 100, 350);
+            play(0, 600, 600);
         else
             play(0, 48, 250);
     }

@@ -87,7 +87,9 @@ export async function testBroker() {
       if (peer.filters.some((f) => matches(f, topic)))
         send(peer, topic, payload, retain);
   }
+  let offline = false;
   const server = createServer(cert, (socket) => {
+    if (offline) return socket.destroy();
     const peer: Peer = { socket, id: "", filters: [], seq: 1 };
     peers.add(peer);
     const parser = packet.parser({ protocolVersion: 4 });
@@ -167,6 +169,13 @@ export async function testBroker() {
     eventAcks,
     dropEventAcks: (drop: boolean) => {
       dropEventAcks = drop;
+    },
+    disconnectBackend: async () => {
+      offline = true;
+      for (const peer of peers)
+        if (peer.id === "backend-worker-1") peer.socket.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+      offline = false;
     },
     backendReady: () =>
       [...peers].some(

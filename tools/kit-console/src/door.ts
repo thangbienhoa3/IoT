@@ -150,7 +150,14 @@ export class DoorService {
         "UPDATE door_commands SET dispatched_at=? WHERE id=?",
         [new Date(this.now()), id],
       );
-    return { id, boot, duration_ms, issued, expires };
+    return {
+      id,
+      boot,
+      duration_ms,
+      issued,
+      expires,
+      faceEvent: auto ? source.faceEvent : undefined,
+    };
   }
 
   // Sau COMMIT: publish door.unlock, trả null khi đã giao cho MQTT. Bị từ chối thì đánh failed
@@ -169,7 +176,12 @@ export class DoorService {
       target_boot_id: boot,
       issued_at: stamp(issued),
       command_expires_at: stamp(expires),
-      payload: { duration_ms },
+      payload: {
+        duration_ms,
+        ...(command.faceEvent && mqtt?.state(device).face?.access_notice === 1
+          ? { face_event_id: command.faceEvent }
+          : {}),
+      },
     });
     const refused = mqtt
       ? mqtt.publishDoor(device, id, boot, expires, payload)

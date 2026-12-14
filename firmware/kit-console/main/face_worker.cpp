@@ -20,6 +20,7 @@
 #include "mqtt_transport.hpp"
 #include "sdkconfig.h"
 
+#include "access_notice.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -126,6 +127,8 @@ const char *guide_text(EnrollGuidance guidance) {
 struct Ack {
     std::string id;
     uint64_t received = 0;
+    Access access;
+    bool door;
 };
 
 struct Shared {
@@ -202,6 +205,19 @@ class Worker {
     std::optional<FaceCommand> enrolled_;
     std::optional<FaceEvent> unlogged_;
     Notice notice_{};
+    AccessWait wait_;
+    std::string greeting_, last_user_;
+    void show_access(Access result, uint64_t now) {
+        char text[128];
+        const auto icon = access_text(result, greeting_, text);
+        const auto chime = result == Access::kNone
+                               ? face_watch_chime(FaceEventKind::kRecognized,
+                                                  door_output::snapshot().presence.enabled)
+                               : face_watch_chime(icon);
+        speaker::play(chime);
+        notice(icon, text, now, false, 0, 0, 0, PoseCue::kNone,
+               result == Access::kChecking ? access_wait_ms : access_result_ms);
+    }
     uint64_t led_activity_until_ = 0;
     std::string route_, device_;
     uint64_t next_frame_ = 0, next_watch_ = 0, next_camera_ = 0, next_flush_ = 0;
@@ -239,7 +255,7 @@ void Worker::refresh(uint64_t now) {
         shared.ready_since = now;
     shared.view = {{state.store_epoch, state.generation, usage_.dropped,
                     static_cast<uint16_t>(state.count), kDefaultMaxTemplates,
-                    static_cast<uint16_t>(pending), health, camera_ok_, 2},
+                    static_cast<uint16_t>(pending), health, camera_ok_, 2, true},
                    stamp(),
                    notice_,
                    model_ready_,
@@ -255,6 +271,8 @@ void Worker::notice(Icon icon, const char *text, uint64_t now, bool enroll, unsi
         notice_.step == step && notice_.total_steps == total && notice_.cue == cue &&
         std::strcmp(notice_.text, text) == 0 && (icon != Icon::kHolding || now - notice_at_ < 100))
         return;
+    if (icon != Icon::kChecking)
+        wait_.cancel();
     notice_at_ = now;
     notice_.stamp = current;
     notice_.until = now + duration_ms;
@@ -787,7 +805,8 @@ void Worker::watch(uint64_t now) {
     const auto pose = estimate_pose(landmarks_[selection.selected_index]);
     const bool framed = quality == EnrollGuidance::kHoldStill && pose.valid;
     const bool has_templates = store_->status().count > 0;
-    const bool run_match = framed && has_templates && (!mfn_ready_ || now >= next_watch_);
+    const bool run_match =
+        framed && has_templates && (!mfn_ready_ || now >= next_watch_ || !last_user_.empty());
     if (face_watch_can_show_detect(notice_.stamp, stamp(), notice_.enroll, notice_.icon, now,
                                    notice_.until)) {
         notice(Icon::kAligning,
@@ -823,7 +842,9 @@ void Worker::watch(uint64_t now) {
              match.has_second_user ? match.second_score : -1.0f, match.margin,
              static_cast<unsigned>(match.nearest_template_id), box.width(), box.height(), pose.yaw,
              pose.pitch, pose.roll_deg);
-    if (now < next_watch_ || !streak.observe(match.status))
+    const bool matched = match.status == MatchStatus::kMatched;
+    if ((now < next_watch_ && (!matched || last_user_ == match.user_id)) ||
+        !streak.observe(match.status))
         return;
     next_watch_ = now + watch_gap_ms;
     auto clock = clock_at(now);
@@ -835,7 +856,7 @@ void Worker::watch(uint64_t now) {
     event.timestamp = clock.unix_s;
     event.epoch = result.store_epoch;
     event.generation = result.generation;
-    const bool matched = match.status == MatchStatus::kMatched;
+    last_user_ = matched ? std::string(match.user_id) : "";
     const bool ambiguous = match.status == MatchStatus::kAmbiguous;
     event.kind = matched     ? FaceEventKind::kRecognized
                  : ambiguous ? FaceEventKind::kAmbiguous
@@ -849,15 +870,14 @@ void Worker::watch(uint64_t now) {
     if ((matched || ambiguous) && match.has_second_user)
         event.margin = std::clamp(match.margin, 0.0f, 2.0f);
     append(event, clock);
-    speaker::play(kit::face_watch_chime(event.kind, door_output::snapshot().presence.enabled));
-    char text[sizeof(notice_.text)]{};
-    if (matched)
-        format_face_match(text, sizeof(text), match.user_id, labels_.find(match.user_id));
-    notice(matched ? Icon::kSuccess : Icon::kError,
-           matched     ? text
-           : ambiguous ? "Không rõ danh tính"
-                       : "Người lạ",
-           now, false);
+    if (!matched) {
+        notice(Icon::kError, ambiguous ? "Không rõ danh tính" : "Người lạ", now, false);
+        return;
+    }
+    const auto name = labels_.find(match.user_id);
+    greeting_ = name;
+    wait_.start(id->wire(), now);
+    show_access(Access::kChecking, now);
 }
 
 void Worker::close_camera() {
@@ -874,6 +894,7 @@ void Worker::network(FaceOutboxClock clock) {
     {
         std::lock_guard lock(shared.mutex);
         if (shared.route_changed) {
+            wait_.cancel();
             route_ = shared.route;
             device_ = shared.device;
             shared.route_changed = false;
@@ -904,6 +925,15 @@ void Worker::network(FaceOutboxClock clock) {
     if (!route_ok_)
         return;
     for (const auto &ack : acks) {
+        if (wait_.take(ack.id, ack.received) && !pausing() && !enrolled_ &&
+            notice_.stamp == stamp()) {
+            ESP_LOGI(tag, "access ev=%s result=%u ms=%llu", ack.id.c_str(),
+                     static_cast<unsigned>(ack.access),
+                     static_cast<unsigned long long>(ack.received - wait_.since));
+            show_access(ack.access, now);
+        }
+        if (ack.door)
+            continue;
         if (catalog_.ack(ack.id, ack.received))
             continue;
         auto arrival = clock;
@@ -940,6 +970,7 @@ void Worker::step() {
     const auto clock = clock_at(now);
     const auto requested_pause = pause_epoch.load();
     if ((requested_pause & 1U) && paused_epoch.load() != requested_pause) {
+        wait_.cancel();
         close_camera();
         next_camera_ = 0;
         if (enrolled_)
@@ -949,7 +980,7 @@ void Worker::step() {
     if (!verifying.load() && !pausing() && !store_) {
         const auto mac = security_.open_after_wifi(storage_);
         usage_.dropped = security_.dropped();
-        store_.emplace(storage_, mac);
+        store_.emplace(storage_, mac, FaceConfig{}, EmbeddingSchema{}, security_.cipher());
         store_->load();
         hmac_floor_ok_ = stamp_hmac();
         if (store_->status().match_allowed())
@@ -960,6 +991,11 @@ void Worker::step() {
     // Khi OTA đang dùng flash, giữ ACK trong mailbox và dừng mọi ghi Face.
     if (!pausing() && !verifying.load())
         network(clock);
+    if (wait_.expired(now) && !pausing() && !enrolled_) {
+        ESP_LOGI(tag, "access ev=%s result=timeout ms=%llu", wait_.id.c_str(),
+                 static_cast<unsigned long long>(now - wait_.since));
+        show_access(Access::kTimeout, now);
+    }
 
     std::optional<FaceCommand> cmd;
     {
@@ -1128,14 +1164,14 @@ bool test_event() {
     return true;
 }
 
-bool ack(std::string id, uint64_t received_ms) {
+bool ack(std::string id, uint64_t received_ms, kit::Access access, bool door) {
     if (!worker)
         return false;
     std::lock_guard lock(worker->shared.mutex);
     auto &acks = worker->shared.acks;
     if (acks.size() >= ack_limit)
         return false;
-    acks.push_back({std::move(id), received_ms});
+    acks.push_back({std::move(id), received_ms, access, door});
     notify();
     return true;
 }

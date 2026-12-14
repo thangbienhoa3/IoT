@@ -15,6 +15,8 @@ import {
   mqttText,
   deviceTestEvent,
   eventAck,
+  parseDoorCommand,
+  parseEventAck,
 } from "../src/mqtt-protocol.ts";
 import { mqttConfigFromEnv } from "../src/mqtt-config.ts";
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -797,4 +799,149 @@ test("MQE05 parser sự kiện chặt và ACK đúng hợp đồng giới hạn"
     status: "accepted",
     timestamp: "2026-11-23T10:00:00Z",
   });
+});
+
+test("TB-E01..03 TLS 100 quyết định, mất kết nối 5 s, phát lại và kit cũ", async (t) => {
+  const f = await fixture(t);
+  const db = await openOwner(f.database);
+  t.after(() => db.end());
+  const user = "00000000-0000-4000-8000-000000000011";
+  const [account] = await db.query("SELECT id FROM admin_accounts");
+  await db.query("INSERT INTO users(id,display_name) VALUES(?,'Thử')", [user]);
+  await db.query(
+    "INSERT INTO device_users(device_id,user_id,created_by_account_id) VALUES('kit-01',?,?)",
+    [user, account.id],
+  );
+  await db.query(
+    "INSERT INTO face_templates(device_id,store_epoch,template_id,user_id) VALUES('kit-01',1,1,?)",
+    [user],
+  );
+  await db.query(
+    "INSERT INTO device_door_settings(device_id,auto_unlock_enabled) VALUES('kit-01',1)",
+  );
+  await db.query(
+    "INSERT INTO access_permissions(device_id,user_id) VALUES('kit-01',?)",
+    [user],
+  );
+  const base = () => ({
+    v: 1,
+    device_id: "kit-01",
+    boot_id: "boot-a",
+    timestamp: new Date(f.now()).toISOString().replace(".000Z", "Z"),
+  });
+  const send = (path: string, body: object) =>
+    f.publish("door/v1/devices/kit-01/" + path, body);
+  const announce = async (modern: boolean) => {
+    await send("presence", {
+      ...base(),
+      status: "online",
+      door: { proto_v: 1, enabled: true, state: "locked" },
+      face: {
+        proto_v: 2,
+        health: "healthy",
+        count: 1,
+        capacity: 32,
+        epoch: 1,
+        generation: 4,
+        camera_ok: true,
+        outbox_pending: 0,
+        outbox_dropped: 0,
+        ...(modern ? { access_notice: 1 } : {}),
+      },
+    });
+    await until(() => {
+      const live = f.service.mqtt!.state("kit-01");
+      return (
+        live.online &&
+        !!live.face &&
+        live.face.access_notice === (modern ? 1 : undefined)
+      );
+    });
+  };
+  const latency: number[] = [];
+  const acks = f.receivedEventAcks;
+  const commands = f.broker.commands;
+  for (let seq = 1; seq <= 102; seq++) {
+    const modern = seq <= 100;
+    const grant = seq % 2 === 1;
+    f.advance(12000);
+    await announce(modern);
+    await db.query("UPDATE access_permissions SET status=?", [
+      grant ? "active" : "revoked",
+    ]);
+    const event = {
+      ...base(),
+      event_id: "boot-a-" + seq,
+      type: "face.recognized",
+      payload: {
+        user_id: user,
+        template_id: 1,
+        score: 0.9,
+        margin: 0.3,
+        store_epoch: 1,
+        generation: 4,
+        seq,
+      },
+    };
+    const before = acks.length;
+    const started = performance.now();
+    await send("events", event);
+    await until(() => acks.length > before);
+    if (modern) latency.push(performance.now() - started);
+    const ack = acks[before]!;
+    assert.deepEqual(
+      parseEventAck(Buffer.from(JSON.stringify(ack)), "kit-01"),
+      ack,
+    );
+    assert.equal(ack.event_id, event.event_id);
+    assert.equal(ack.status, "accepted");
+    assert.equal(
+      ack.access,
+      modern ? (grant ? "granted" : "denied") : undefined,
+    );
+    assert.equal(
+      ack.deny_reason,
+      modern && !grant ? "PERMISSION_DENIED" : undefined,
+    );
+    assert.equal(commands.length, Math.ceil(seq / 2));
+    if (grant) {
+      const cmd = commands.at(-1)!.body;
+      assert.equal(
+        cmd.payload.face_event_id,
+        modern ? event.event_id : undefined,
+      );
+      const parsed = parseDoorCommand(
+        Buffer.from(JSON.stringify(cmd)),
+        "kit-01",
+        "boot-a",
+        f.now(),
+      );
+      assert.ok(parsed.ok);
+      assert.equal(parsed.faceEventId, modern ? event.event_id : undefined);
+      await send("results", {
+        ...base(),
+        type: "door.unlock",
+        command_id: cmd.command_id,
+        status: "completed",
+        error_code: null,
+      });
+    }
+    if (seq === 49) {
+      await f.broker.disconnectBackend();
+      for (let i = 0; i < 100 && !f.broker.backendReady(); i++)
+        await delay(100);
+      assert.ok(f.broker.backendReady());
+      await announce(true);
+      await send("events", event);
+      await until(() => acks.length === before + 2);
+      assert.deepEqual(acks.at(-1), ack);
+      assert.equal(commands.length, 25);
+    }
+  }
+  assert.equal(acks.length, 103);
+  assert.equal((await db.query("SELECT id FROM door_commands")).length, 51);
+  latency.sort((a, b) => a - b);
+  assert.equal(latency.length, 100);
+  console.log("TB-E01 p50=%d ms p95=%d ms", latency[49], latency[94]);
+  assert.ok(latency[94]! < 1500);
 });

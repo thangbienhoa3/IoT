@@ -1,18 +1,40 @@
 #include "face_sec_nvs.hpp"
 
+#include "esp_efuse.h"
+#include "esp_hmac.h"
+#include "esp_log.h"
 #include "esp_random.h"
+#include "face_cipher.hpp"
 #include "mbedtls/platform_util.h"
 #include "mbedtls/sha256.h"
 
 #include <cstring>
 
 FaceSecurityNvs::~FaceSecurityNvs() {
+    mbedtls_platform_zeroize(cipher_key_.data(), cipher_key_.size());
     mbedtls_platform_zeroize(key_.data(), key_.size());
     if (handle_)
         nvs_close(handle_);
 }
 
 kit::FaceMacProvider FaceSecurityNvs::open_after_wifi(kit::FaceStorageBackend &storage) {
+#ifdef CONFIG_KIT_FACE_STORE_V2
+    {
+        esp_efuse_block_t block;
+        static constexpr uint8_t domain[] = "kit-console/face_store/v2/AES-256-GCM";
+        if (!kit::face_cipher_self_test() ||
+            !esp_efuse_find_purpose(ESP_EFUSE_KEY_PURPOSE_HMAC_UP, &block) ||
+            !esp_efuse_get_key_dis_read(block) || !esp_efuse_get_key_dis_write(block) ||
+            esp_hmac_calculate(static_cast<hmac_key_id_t>(block - EFUSE_BLK_KEY0), domain,
+                               sizeof(domain) - 1, cipher_key_.data()) != ESP_OK) {
+            ESP_LOGE("kit_face", "face_store v2: HMAC_UP/GCM unavailable");
+            return {};
+        }
+        encrypted_ = true;
+        ESP_LOGI("kit_face", "face_store v2 HMAC_UP block=%d read_locked=1 nvs_encrypted=0",
+                 int(block));
+    }
+#endif
     if (nvs_open("face_sec", NVS_READWRITE, &handle_) != ESP_OK)
         return {};
 

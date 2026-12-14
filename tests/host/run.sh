@@ -25,14 +25,14 @@ fi
 "$out/face-pose-test"
 "$out/face-service-test"
 "${CXX:-c++}" "${flags[@]}" -fno-exceptions -DKIT_FACE_LEGACY_HARNESS "$kit/test/face_store_test.cpp" \
-  "$kit/core/"{face_store,face_service,face_mac,face_event_outbox,mqtt_protocol}.cpp \
+  "$kit/core/"{face_store,face_cipher,face_service,face_mac,face_event_outbox,mqtt_protocol}.cpp \
   "${crypto[@]}" -lz -o "$out/face-store-test"
 "$out/face-store-test" "$root/tests/fixtures/face-store-v1-golden.hex"
 "${CXX:-c++}" "${flags[@]}" -fno-exceptions "$kit/test/mqtt_test.cpp" \
   "$kit/core/mqtt_protocol.cpp" -o "$out/mqtt-test"
 "$out/mqtt-test"
 "${CXX:-c++}" "${flags[@]}" -fno-exceptions "$kit/test/mqtt_face_test.cpp" \
-  "$kit/core/mqtt_protocol.cpp" -o "$out/mqtt-face-test"
+  "$kit/core/mqtt_protocol.cpp" "$kit/core/face_labels.cpp" -o "$out/mqtt-face-test"
 "$out/mqtt-face-test" "$root/tests/fixtures/mqtt-face-v1.json" \
   "$root/tests/fixtures/mqtt-face-v2.json"
 "${CXX:-c++}" "${flags[@]}" -fno-exceptions "$kit/test/face_runtime_state_test.cpp" \

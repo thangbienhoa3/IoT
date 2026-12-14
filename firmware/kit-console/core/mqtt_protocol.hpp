@@ -1,5 +1,6 @@
 #pragma once
 #include "door_lock.hpp"
+#include "face_runtime_state.hpp"
 #include "face_store.hpp"
 #include "ota_image.hpp"
 #include <array>
@@ -51,7 +52,7 @@ std::string presence(std::string_view device, std::string_view boot, bool online
 std::string device_test(std::string_view device, std::string_view boot, std::string_view event,
                         std::string_view source, uint32_t seq, bool synced, int64_t now);
 // Trả event_id khi ACK ứng dụng hợp lệ; chuỗi rỗng nghĩa là bỏ bản tin.
-std::string event_ack(std::string_view input, std::string_view device);
+std::string event_ack(std::string_view input, std::string_view device, Access *access = nullptr);
 
 struct OtaCommand {
     std::string id, version, url;
@@ -76,6 +77,7 @@ struct FacePresence {
     bool camera_ok = false;
     // 1: chỉ enroll single; 2: thêm enroll multi_5 (MQTT Face v1.2).
     uint8_t proto_v = 1;
+    bool access_notice = false;
 };
 
 std::string ota_presence(std::string_view device, std::string_view boot, bool synced, int64_t now,
@@ -91,6 +93,7 @@ struct DoorCommand {
     char id[65] = {};
     int64_t issued = 0, expires = 0;
     unsigned duration_ms = 0;
+    char face_event_id[65] = {};
     char device[65] = {};
 };
 struct DoorParse {
