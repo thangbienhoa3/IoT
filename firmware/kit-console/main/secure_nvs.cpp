@@ -58,7 +58,7 @@ void prepare(const esp_partition_t *part, nvs_sec_cfg_t &cfg) {
     unsigned namespaces = 0;
     uint8_t plain[item]{};
     for (size_t base = 0; base < bytes; base += sector) {
-        auto page = data.get() + base;
+        auto page = &data[base];
         if (std::all_of(page, page + sector, [](uint8_t b) { return b == 0xff; }))
             continue;
         check((word(page) == 0xfffffffe || word(page) == 0xfffffffc || word(page) == 0xfffffff8) &&
@@ -107,7 +107,7 @@ void prepare(const esp_partition_t *part, nvs_sec_cfg_t &cfg) {
         return;
     std::unique_ptr<uint8_t[]> verify(new uint8_t[sector]);
     for (size_t base = 0; base < bytes; base += sector) {
-        auto page = data.get() + base;
+        auto page = &data[base];
         if (word(page) == UINT32_MAX)
             continue;
         ESP_ERROR_CHECK(esp_partition_erase_range(part, base, sector));
