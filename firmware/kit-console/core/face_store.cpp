@@ -1,5 +1,7 @@
 #include "face_store.hpp"
 #include "face_binary.hpp"
+#include "face_cipher.hpp"
+#include <memory>
 
 #include <algorithm>
 #include <cmath>
@@ -33,8 +35,8 @@ void write_prefix(uint8_t *bytes, const char (&magic)[5], uint8_t alg) {
     bytes[6] = alg;
 }
 
-bool valid_prefix(const uint8_t *bytes, const char (&magic)[5]) {
-    return std::equal(bytes, bytes + 4, magic) && get_le<uint16_t>(bytes + 4) == kFormatVersion &&
+bool valid_prefix(const uint8_t *bytes, const char (&magic)[5], uint16_t version = 1) {
+    return std::equal(bytes, bytes + 4, magic) && get_le<uint16_t>(bytes + 4) == version &&
            bytes[6] <= kHmac;
 }
 
@@ -201,9 +203,9 @@ uint32_t face_store_crc32(const uint8_t *data, std::size_t size, uint32_t previo
 }
 
 FaceStore::FaceStore(FaceStorageBackend &backend, FaceMacProvider mac, FaceConfig config,
-                     EmbeddingSchema schema)
-    : backend_(backend), mac_(mac), config_(std::move(config)), schema_(schema), service_(config_) {
-}
+                     EmbeddingSchema schema, const FaceKey *cipher)
+    : backend_(backend), mac_(mac), cipher_(cipher), config_(std::move(config)), schema_(schema),
+      service_(config_) {}
 
 #ifdef KIT_FACE_LEGACY_HARNESS
 FaceStore::FaceStore(FaceStorageBackend &backend, LegacyCrc, FaceConfig config,
@@ -223,6 +225,7 @@ StoreHealth FaceStore::read_meta() {
     };
     constexpr std::array<StoreRegion, 2> regions{StoreRegion::kMetaA, StoreRegion::kMetaB};
     std::array<Entry, 2> entries{};
+    v1_meta_ = false;
     meta_known_ = legacy_meta_ = mixed_meta_ = false;
     meta_ = {};
     meta_region_ = StoreRegion::kMetaB;
@@ -235,7 +238,7 @@ StoreHealth FaceStore::read_meta() {
             StorageIoStatus::kOk)
             return StoreHealth::kIoError;
         entry.interrupted = torn(bytes, entry.bytes.size());
-        if (!valid_prefix(bytes, "KFDM")) {
+        if (!valid_prefix(bytes, "KFDM") && !(cipher_ && valid_prefix(bytes, "KFDM", 2))) {
             if (backend_.is_region_erased(regions[i], entry.empty) != StorageIoStatus::kOk)
                 return StoreHealth::kIoError;
             continue;
@@ -279,6 +282,7 @@ StoreHealth FaceStore::read_meta() {
                             (older.meta.epoch == selected.meta.epoch &&
                              older.meta.generation > selected.meta.generation)))
         return StoreHealth::kCorrupt;
+    v1_meta_ = trusted && selected.bytes[4] == 1;
     meta_ = selected.meta;
     meta_region_ = regions[newest];
     meta_known_ = true;
@@ -341,6 +345,8 @@ StoreHealth FaceStore::check_legacy() {
 bool FaceStore::write_meta(const Meta &meta) {
     std::array<uint8_t, kFaceStoreMetaBytes> bytes{};
     write_prefix(bytes.data(), "KFDM", legacy_ ? kLegacy : kHmac);
+    if (cipher_)
+        bytes[4] = 2;
     bytes[7] = meta.wipe_pending ? 1 : 0;
     put_le(bytes.data() + 8, meta.seq);
     put_le(bytes.data() + 16, meta.epoch);
@@ -371,7 +377,7 @@ SlotDiagnostic FaceStore::scan_slot(DataSlot slot, std::vector<FaceTemplate> *re
     if (backend_.read(region, 0, header.data(), header.size()) != StorageIoStatus::kOk) {
         return {SlotState::kIoError};
     }
-    if (!valid_prefix(header.data(), "KFDB")) {
+    if (!valid_prefix(header.data(), "KFDB", cipher_ ? 2 : 1)) {
         bool erased = false;
         if (backend_.is_region_erased(region, erased) != StorageIoStatus::kOk) {
             return {SlotState::kIoError};
@@ -384,6 +390,7 @@ SlotDiagnostic FaceStore::scan_slot(DataSlot slot, std::vector<FaceTemplate> *re
     const auto gen = get_le<uint64_t>(bytes + 16);
     const auto following_id = get_le<uint32_t>(bytes + 24);
     const auto count = get_le<uint32_t>(bytes + 28);
+    const auto stride = cipher_ ? sizeof(SealedFace) : kFaceStoreRecordBytes;
     const std::size_t payload_size = get_le<uint32_t>(bytes + 44);
     SlotDiagnostic result{SlotState::kCorrupt, epoch, gen, count};
     std::copy_n(bytes + kHeaderTagOffset, kTagBytes, result.header_tag.data());
@@ -415,7 +422,7 @@ SlotDiagnostic FaceStore::scan_slot(DataSlot slot, std::vector<FaceTemplate> *re
     result.committed = footer_ok || (!legacy_ && !torn(footer.data(), footer.size()) &&
                                      !torn_write(footer.data(), expected.data(), footer.size()));
     if (!header_ok || following_id == 0 || count > config_.max_templates ||
-        count > kMaxSlotRecords || payload_size != count * kFaceStoreRecordBytes ||
+        count > kMaxSlotRecords || payload_size != count * stride ||
         get_le<uint16_t>(bytes + 42) != 0 ||
         !valid_padded_text(bytes + 80, get_le<uint16_t>(bytes + 40), 0x20))
         return result;
@@ -431,7 +438,9 @@ SlotDiagnostic FaceStore::scan_slot(DataSlot slot, std::vector<FaceTemplate> *re
     if (records) {
         records->reserve(count);
     }
-    std::array<uint8_t, kFaceStoreRecordBytes> encoded{};
+    SealedFace encoded{};
+    auto *wire = reinterpret_cast<uint8_t *>(&encoded);
+    std::array<uint8_t, kFaceStoreRecordBytes> plain{};
     FaceTemplate record{};
     std::size_t filled = 0;
     StoreTagStream payload;
@@ -451,15 +460,18 @@ SlotDiagnostic FaceStore::scan_slot(DataSlot slot, std::vector<FaceTemplate> *re
             return result;
         }
         for (std::size_t pos = 0; pos < chunk_size;) {
-            const auto size = std::min(encoded.size() - filled, chunk_size - pos);
-            std::copy_n(scratch_.data() + pos, size, encoded.data() + filled);
+            const auto size = std::min(stride - filled, chunk_size - pos);
+            std::copy_n(scratch_.data() + pos, size, wire + filled);
             filled += size;
             pos += size;
-            if (filled != encoded.size()) {
+            if (filled != stride) {
                 continue;
             }
             filled = 0;
-            if (!decode_record(encoded.data(), following_id, record)) {
+            if (cipher_ && (!all_bytes(encoded.reserved.data(), 4, 0) ||
+                            !open_face(*cipher_, bytes, encoded, plain.data())))
+                return result;
+            if (!decode_record(cipher_ ? plain.data() : wire, following_id, record)) {
                 return result;
             }
             std::size_t user_count = 0;
@@ -500,6 +512,12 @@ StoreHealth FaceStore::load() {
     service_ = FaceService(config_);
     const auto metadata_health = read_meta();
     health_ = metadata_health;
+    // Chỉ chuyển kho có metadata v1 hợp lệ, không xóa kho khi giải mã lỗi.
+    if (cipher_ && v1_meta_ && health_ == StoreHealth::kHealthy) {
+        if (wipe() != StoreSaveStatus::kOk)
+            return health_ = StoreHealth::kCommitUnknown;
+        return health_;
+    }
     if (health_ == StoreHealth::kLegacyMigrationRequired && service_.config_valid() &&
         usable_schema(schema_))
         return health_ = check_legacy();
@@ -625,7 +643,18 @@ StoreSaveStatus FaceStore::persist(const Delta &delta, std::size_t count, uint32
     const auto generation = meta_.generation + 1;
     const auto target = active_ == DataSlot::kA ? DataSlot::kB : DataSlot::kA;
     const auto region = data_region(target);
-    const auto payload_size = count * kFaceStoreRecordBytes;
+    const auto stride = cipher_ ? sizeof(SealedFace) : kFaceStoreRecordBytes;
+    const auto payload_size = count * stride;
+    if (payload_size > kFaceStoreSlotBytes - kFaceStoreHeaderBytes - kFaceStoreFooterBytes)
+        return StoreSaveStatus::kNoSpace;
+    // Hai lượt tính HMAC và ghi flash phải dùng cùng bản mã, chỉ mã hóa một lần.
+    std::unique_ptr<SealedFace[]> sealed;
+    if (cipher_ && count) {
+        sealed.reset(new (std::nothrow) SealedFace[count]);
+        if (!sealed)
+            return StoreSaveStatus::kIoError;
+    }
+    size_t index = 0;
     const auto each_record = [&](auto visit) {
         for (const auto &record : service_.templates()) {
             if (!delta.removes(record) && !visit(record)) {
@@ -642,6 +671,8 @@ StoreSaveStatus FaceStore::persist(const Delta &delta, std::size_t count, uint32
     std::array<uint8_t, kFaceStoreHeaderBytes> header{};
     auto *bytes = header.data();
     write_prefix(bytes, "KFDB", legacy_ ? kLegacy : kHmac);
+    if (cipher_)
+        bytes[4] = 2;
     put_le(bytes + 8, meta_.epoch);
     put_le(bytes + 16, generation);
     put_le(bytes + 24, next_id);
@@ -661,7 +692,11 @@ StoreSaveStatus FaceStore::persist(const Delta &delta, std::size_t count, uint32
         StoreTagStream payload;
         if (!start_payload(payload, mac_, bytes) || !each_record([&](const FaceTemplate &record) {
                 encode_record(encoded.data(), record);
-                return payload.update(encoded.data(), encoded.size());
+                if (!cipher_)
+                    return payload.update(encoded.data(), encoded.size());
+                auto &item = sealed[index++];
+                return seal_face(*cipher_, bytes, encoded.data(), item) &&
+                       payload.update(reinterpret_cast<const uint8_t *>(&item), stride);
             }) ||
             !payload.finish(payload_tag))
             return StoreSaveStatus::kIoError;
@@ -691,11 +726,15 @@ StoreSaveStatus FaceStore::persist(const Delta &delta, std::size_t count, uint32
         filled = 0;
         return io == StorageIoStatus::kOk;
     };
+    index = 0;
     if (!each_record([&](const FaceTemplate &record) {
-            encode_record(encoded.data(), record);
-            for (std::size_t offset = 0; offset < encoded.size();) {
-                const auto size = std::min(scratch_.size() - filled, encoded.size() - offset);
-                std::copy_n(encoded.data() + offset, size, scratch_.data() + filled);
+            if (!cipher_)
+                encode_record(encoded.data(), record);
+            const auto *wire =
+                cipher_ ? reinterpret_cast<const uint8_t *>(&sealed[index++]) : encoded.data();
+            for (std::size_t offset = 0; offset < stride;) {
+                const auto size = std::min(scratch_.size() - filled, stride - offset);
+                std::copy_n(wire + offset, size, scratch_.data() + filled);
                 filled += size;
                 offset += size;
                 if (filled == scratch_.size() && !flush()) {
@@ -894,6 +933,8 @@ StoreStatus FaceStore::status() const {
 }
 
 StoreMatchResult FaceStore::match(const Embedding &embedding) const {
+    if (cipher_ && health_ == StoreHealth::kHealthy && service_.size() == 0)
+        return {health_, meta_.epoch, meta_.generation, MatchResult{MatchStatus::kUnknown}};
     return {health_, meta_.epoch, meta_.generation,
             health_ == StoreHealth::kHealthy ? service_.match(embedding)
                                              : MatchResult{MatchStatus::kInvalidConfig}};

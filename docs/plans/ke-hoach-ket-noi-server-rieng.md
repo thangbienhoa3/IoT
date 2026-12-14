@@ -847,3 +847,14 @@ Kết quả trên MariaDB 10.6.28: `bash scripts/test-face-security.sh` **103/10
 - Tab Cửa làm mới quyền và cấu hình mỗi 5 giây khi hiển thị, giữ riêng bản nháp. Khi lưu quyền, mốc không sửa giữ nguyên giây và mili giây.
 - Trước khi sửa, 5 ca API và 2 ca Chromium mới đều thất bại. Sau khi sửa, build đạt, MariaDB tạm đạt 206/206 và Chromium với API giả đạt 2/2. Kiểm tra Chromium bổ sung xác nhận lưu quyền vẫn giữ mốc giờ chính xác và bản nháp 1.500 ms qua lần làm mới tiếp theo. SHA-256 của bộ test và hai tệp package không đổi.
 - Bước tiếp theo khi triển khai là cập nhật backend trước web, tải lại các tab cũ và thử hai phiên trên LAN. Chưa triển khai, đổi dữ liệu thật hay thử trên bo.
+
+### 14/12/2026 — Kết quả xét quyền trên kit và kho v2 thử nghiệm
+
+- Cập nhật backend trước kit. Heartbeat trực tiếp có `face.access_notice: 1` cho phép gửi kết quả cuối trong ACK. Đối chiếu ID của sự kiện với lệnh tự mở. Khi ngõ ra tắt nhưng tự mở bật, web vẫn mô phỏng, kit báo “Chưa mở được cửa”. Từ mốc 3 giây bỏ qua kết quả hiển thị trễ. Web báo “Cần đăng ký lại” cho mẫu cũ khi epoch tăng và kho mới khỏe, rỗng.
+- [Kết quả kiểm thử](../tests/kich-ban-kiem-thu-bao-mat-va-tu-choi.md) gồm MariaDB 225/225, Chromium 11/11, host, build và TLS giả lập. Chưa triển khai backend, chưa nạp bo. Giữ nguyên pinout, NVS và bảng phân vùng. Bước tiếp theo là nghiệm thu LCD/chuông/LED với firmware Face thông thường khi được phép nạp. Thử bảo mật phần cứng riêng trên bo dự phòng sau khi có quy trình được duyệt.
+
+### 14/12/2026 — Nạp Face thường có thông báo quyền
+
+- Đã khôi phục MariaDB local và khởi động lại backend qua script tunnel. Trước khi nạp không có lệnh cửa hay OTA đang hoạt động. Tự mở đang bật, giữ nguyên. Bảng phân vùng khớp bản build, hai seq 5 và 4 có CRC hợp lệ, `ota_0` valid.
+- Nạp app-only bằng script bảo vệ có kiểm tra MQTT tại `0x20000`. Ảnh 3.676.544 byte, SHA-256 `2728499e280e9f3aad384a4632d228eff848ad4c6130c0f38faedd38d34b087a`. Verify đạt, SHA-256 vùng bảo vệ trùng trước/sau. Sao lưu riêng `.local/kit-console/flash-guard-Ur4YUUEf/`.
+- Lần đầu không có heartbeat trực tiếp trong 29 giây. Sau reset RTS, UART báo `door_triggers=0`, heartbeat trực tiếp báo `online`, `ota_0 valid`, `face.health=healthy`, `face.access_notice=1` và `door.enabled=true`, `locked`. Backend HTTP 200, trạng thái Face cập nhật cách 12 giây. Không gửi lệnh mở cửa. Chưa nghiệm thu tình huống người thật, LCD, chuông và LED. Kho v1 giữ nguyên, chưa thử mức 2.

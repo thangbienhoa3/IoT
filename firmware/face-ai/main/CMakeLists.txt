@@ -7,11 +7,11 @@ set(FACE_B4_SOURCES)
 if(CONFIG_FACE_SMOKE_B4)
     set(FACE_B4_SOURCES
         "face_b4_harness.cpp" "esp32_face_storage.cpp" "../../kit-console/main/face_storage_esp32.cpp"
-        "../../kit-console/core/face_store.cpp" "../../kit-console/core/face_mac.cpp")
+        "../../kit-console/core/face_store.cpp" "../../kit-console/core/face_cipher.cpp" "../../kit-console/core/face_mac.cpp")
     set_source_files_properties(${FACE_B4_SOURCES} PROPERTIES
         COMPILE_OPTIONS "-Wall;-Wextra;-Werror;-fno-exceptions")
     set_property(SOURCE "esp32_face_storage.cpp" "../../kit-console/main/face_storage_esp32.cpp"
-                 "../../kit-console/core/face_store.cpp" "../../kit-console/core/face_mac.cpp"
+                 "../../kit-console/core/face_store.cpp" "../../kit-console/core/face_cipher.cpp" "../../kit-console/core/face_mac.cpp"
                  APPEND PROPERTY COMPILE_OPTIONS "-std=c++17")
 endif()
 idf_component_register(

@@ -211,7 +211,7 @@ test("Lịch sử đổi 5/10 dòng, về trang đầu và giữ bộ lọc", as
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
 });
 
-async function facePanel(t, events = [], commands = []) {
+async function facePanel(t, events = [], commands = [], presence = {}) {
   const page = await browser.newPage({ viewport: { width: 375, height: 812 }, timezoneId: "Asia/Ho_Chi_Minh" });
   t.after(() => page.close());
   page.setDefaultTimeout(4000);
@@ -223,7 +223,7 @@ async function facePanel(t, events = [], commands = []) {
   }));
   const face = {
     capability: { supported: true, online: true, boot_id: "boot" },
-    presence_face: { health: "healthy", camera_ok: true, epoch: 2, generation: 3 },
+    presence_face: { health: "healthy", camera_ok: true, epoch: 2, generation: 3, ...presence },
     templates, commands,
   };
   for (const [path, json] of [["face", face], ["users", { users }], ["face/events", { events }]])
@@ -243,6 +243,15 @@ async function facePanel(t, events = [], commands = []) {
   await page.goto(vite.resolvedUrls.local[0] + "directory");
   return { page, face };
 }
+
+test("MH-S01 kho mới rỗng yêu cầu đăng ký lại từng mẫu cũ", async (t) => {
+  const { page } = await facePanel(t, [], [], { epoch: 3, generation: 0, count: 0 });
+  await page.getByText("Danh sách người dùng", { exact: true }).click();
+  for (const group of await page.locator(".face-person").all())
+    await group.locator("summary strong").click();
+  assert.equal(await page.getByText("Cần đăng ký lại", { exact: true }).count(), 4);
+  assert.equal(await page.getByText("Chờ đối soát", { exact: true }).count(), 0);
+});
 
 test("Danh sách người dùng nhóm mẫu theo ID và giữ mẫu chưa liên kết", async (t) => {
   const { page, face } = await facePanel(t);

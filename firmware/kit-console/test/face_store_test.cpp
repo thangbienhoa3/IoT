@@ -1,6 +1,8 @@
 #include "face_binary.hpp"
+#include "face_cipher.hpp"
 #include "face_event_outbox.hpp"
 #include "face_store.hpp"
+#include <set>
 
 #include <algorithm>
 #include <cassert>
@@ -785,6 +787,78 @@ void migrate_b4() {
     assert(durable_floor.wipe(true) == StoreSaveStatus::kStoreUnhealthy && storage.image == legacy);
 }
 
+void encrypted_store() {
+    assert(face_cipher_self_test());
+    const auto key = golden_key();
+    const FaceMacProvider mac(key);
+    FaceKey aes = key;
+    aes[0] ^= 1;
+    NorFlashMockStorage flash;
+    FaceStore old(flash, mac);
+    assert(old.load() == StoreHealth::kHealthy);
+    assert(old.enroll("OLD", axis()).status == StoreSaveStatus::kOk);
+    FaceStore store(flash, mac, {}, {}, &aes);
+    assert(store.load() == StoreHealth::kHealthy);
+    assert(store.status().count == 0 && store.status().store_epoch == 2);
+    assert(store.match(axis()).match.status == MatchStatus::kUnknown);
+    assert(store.enroll("CANARY-TEST", axis()).status == StoreSaveStatus::kOk);
+    assert(store.reload() == StoreHealth::kHealthy && matched(store, "CANARY-TEST"));
+    const std::string needle = "CANARY-TEST";
+    assert(std::search(flash.image.begin(), flash.image.end(), needle.begin(), needle.end()) ==
+           flash.image.end());
+    FaceStore wrong(flash, mac, {}, {}, &key);
+    assert(wrong.load() == StoreHealth::kCorrupt);
+    blocked(wrong);
+    std::set<std::array<uint8_t, 12>> seen;
+    std::array<uint8_t, kRecord> plain{}, out{};
+    std::array<uint8_t, 144> aad{};
+    plain.fill(42);
+    SealedFace sealed{};
+    for (int i = 0; i < 10000; i++) {
+        assert(seal_face(aes, aad.data(), plain.data(), sealed));
+        assert(seen.insert(sealed.nonce).second);
+    }
+    assert(open_face(aes, aad.data(), sealed, out.data()) && out == plain);
+    auto corrupt = [&](uint8_t &b) {
+        b ^= 1;
+        out.fill(77);
+        assert(!open_face(aes, aad.data(), sealed, out.data()));
+        assert(std::all_of(out.begin(), out.end(), [](uint8_t x) { return x == 0; }));
+        b ^= 1;
+    };
+    for (auto &b : sealed.data)
+        corrupt(b);
+    for (auto &b : sealed.tag)
+        corrupt(b);
+    for (auto &b : sealed.nonce)
+        corrupt(b);
+    for (auto &b : aad)
+        corrupt(b);
+    const auto footer = kHeader + 2 * sizeof(SealedFace);
+    for (size_t pos = 0; pos <= footer + kFooter; pos++) {
+        auto copy = flash;
+        FaceStore attempt(copy, mac, {}, {}, &aes);
+        assert(attempt.load() == StoreHealth::kHealthy);
+        const auto offset = pos < kHeader          ? 0
+                            : pos < kHeader + 4096 ? kHeader
+                            : pos < footer         ? kHeader + 4096
+                                                   : footer;
+        copy.cut({Op::kWrite, kB, offset, pos - offset});
+        assert(attempt.enroll("second", axis(1)).status != StoreSaveStatus::kOk &&
+               copy.powered_off);
+        copy.reboot();
+        FaceStore reboot(copy, mac, {}, {}, &aes);
+        assert(reboot.load() == StoreHealth::kHealthy);
+        assert(matched(reboot, "CANARY-TEST"));
+        assert(reboot.status().count == (pos == footer + kFooter ? 2 : 1));
+        assert(matched(reboot, "second", 1) == (pos == footer + kFooter));
+    }
+    for (size_t i = 1; i < kDefaultMaxTemplates; i++)
+        assert(store.enroll("user" + std::to_string(i), axis(i)).status == StoreSaveStatus::kOk);
+    assert(store.reload() == StoreHealth::kHealthy && store.status().count == 32);
+    assert(store.enroll("extra", axis(33)).status == StoreSaveStatus::kRejected);
+}
+
 void hmac_tamper_and_power_loss() {
     const auto key = golden_key();
     const FaceMacProvider mac(key);
@@ -1058,6 +1132,8 @@ int main(int argc, char **argv) {
     golden(argv[1]);
     migrate_b4();
     hmac_tamper_and_power_loss();
+    encrypted_store();
+    std::puts("MH-H01..09 AES-256-GCM, 10000 nonce, 32 mẫu và mất điện từng byte PASS");
     outbox_replay_and_limits();
     outbox_batch_round_trip();
     outbox_power_loss();

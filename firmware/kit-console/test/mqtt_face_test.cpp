@@ -1,3 +1,4 @@
+#include "access_notice.hpp"
 #include "chime.hpp"
 #include "mqtt_delivery.hpp"
 #include "mqtt_json.hpp"
@@ -451,6 +452,67 @@ std::size_t run_fixture(const char *path, std::string &enroll, std::string &dele
 } // namespace
 
 int main(int argc, char **argv) {
+    using A = kit::Access;
+    using I = kit::FaceIcon;
+    constexpr auto base_ack =
+        R"({"v":1,"device_id":"kit-01","event_id":"ev","status":"accepted","timestamp":"2026-11-20T07:00:01Z")";
+    auto parse = [&](std::string extra, A expected) {
+        A result = A::kTimeout;
+        assert(event_ack(base_ack + extra + "}", "kit-01", &result) == "ev");
+        assert(result == expected);
+    };
+    parse("", A::kNone);
+    parse(R"(,"access":"granted")", A::kGranted);
+    parse(R"(,"access":"maybe")", A::kAlert);
+    parse(R"(,"access":"denied")", A::kAlert);
+    parse(R"(,"access":"granted","deny_reason":"FOO")", A::kAlert);
+    assert(event_ack(std::string(base_ack) + R"(,"access":"granted","access":"granted"})", "kit-01")
+               .empty());
+    assert(event_ack(std::string(base_ack) + std::string(512, ' ') + "}", "kit-01").empty());
+    assert(event_ack(std::string(base_ack) + "}", "kit-02").empty());
+    auto deny = [&](std::string reason, A expected) {
+        parse(R"(,"access":"denied","deny_reason":")" + reason + "\"", expected);
+    };
+    for (auto r : {"PERMISSION_DENIED", "PERMISSION_EXPIRED", "USER_DISABLED"})
+        deny(r, A::kDenied);
+    deny("AUTO_UNLOCK_DISABLED", A::kGreeting);
+    for (auto r : {"CLOCK_UNSYNCED", "EVENT_STALE", "DEVICE_OFFLINE", "BOOT_MISMATCH",
+                   "DOOR_DISABLED", "OTA_BUSY", "OTA_PENDING_VERIFY", "FACE_STORE_UNTRUSTED",
+                   "DOOR_BUSY", "DOOR_RATE_LIMITED", "FOO", "", "bad\\n"})
+        deny(r, A::kAlert);
+    deny(std::string(65, 'x'), A::kAlert);
+    assert(access_result_ms == 2500 && face_notice_current({}, {}, 2499, access_result_ms));
+    assert(!face_notice_current({}, {}, 2500, access_result_ms));
+    AccessWait wait;
+    wait.start("ev", 0);
+    assert(!wait.expired(2999) && wait.expired(3000) && !wait.take("ev", 3001));
+    wait.start("ev", 100);
+    assert(!wait.take("other", 500) && wait.take("ev", 500) && !wait.take("ev", 500));
+    wait.start("ev", 100);
+    wait.start("new", 200);
+    assert(!wait.take("ev", 500) && wait.take("new", 501) && !wait.take("new", 502));
+    wait.start("ev", UINT64_MAX - 1);
+    assert(!wait.expired(2997) && wait.expired(2998) && !wait.take("ev", 2999));
+    wait.start("ev", 100);
+    wait.cancel();
+    assert(!wait.take("ev", 200));
+    char label[128];
+    auto check = [&](A a, I icon, const char *text, Chime c) {
+        assert(access_text(a, "An", label) == icon && std::string_view(label) == text);
+        assert(face_watch_chime(icon) == c);
+    };
+    check(A::kChecking, I::kChecking, "Đang kiểm tra quyền...", Chime::kNone);
+    check(A::kGranted, I::kSuccess, "Xin chào An\nMời vào", Chime::kSuccess);
+    check(A::kGreeting, I::kSuccess, "Xin chào An", Chime::kSuccess);
+    check(A::kDenied, I::kDenied, "Không có quyền mở cửa này", Chime::kFail);
+    check(A::kAlert, I::kAlert, "Chưa mở được cửa", Chime::kFail);
+    check(A::kTimeout, I::kAlert, "Không liên lạc được máy chủ", Chime::kFail);
+    std::string long_name;
+    for (int i = 0; i < 64; i++)
+        long_name += "ệ";
+    access_text(A::kGranted, long_name, label);
+    assert(std::string(label) == "Xin chào " + long_name.substr(0, 102) + "...\nMời vào");
+    assert(std::string(label).find("...\nMời vào") != std::string::npos);
     assert(argc == 3);
     constexpr int64_t now = 1796367600;
     const std::string device = "kit-01", boot = "boot-abc";

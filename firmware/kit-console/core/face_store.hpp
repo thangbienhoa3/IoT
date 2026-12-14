@@ -163,7 +163,7 @@ uint32_t face_store_crc32(const uint8_t *data, std::size_t size, uint32_t previo
 class FaceStore {
   public:
     FaceStore(FaceStorageBackend &backend, FaceMacProvider mac, FaceConfig config = {},
-              EmbeddingSchema schema = {});
+              EmbeddingSchema schema = {}, const FaceKey *cipher = nullptr);
 #ifdef KIT_FACE_LEGACY_HARNESS
     struct LegacyCrc {};
     FaceStore(FaceStorageBackend &backend, LegacyCrc, FaceConfig config = {},
@@ -217,6 +217,8 @@ class FaceStore {
 
     FaceStorageBackend &backend_;
     FaceMacProvider mac_;
+    const FaceKey *cipher_ = nullptr;
+    bool v1_meta_ = false;
 #ifdef KIT_FACE_LEGACY_HARNESS
     bool legacy_ = false;
 #else

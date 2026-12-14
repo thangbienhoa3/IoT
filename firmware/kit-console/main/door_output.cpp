@@ -97,7 +97,8 @@ Report command(const kit::mqtt::DoorParse &parsed, bool ota_busy, bool pending_v
     report.error = parsed.error;
     // Điểm thoát duy nhất: mọi nhánh trả kết quả đều phát chuông qua chính sách trong core/.
     const auto finish = [&](bool duplicate) {
-        speaker::play(kit::door_chime(report.status, report.error, duplicate));
+        if (!cmd.face_event_id[0])
+            speaker::play(kit::door_chime(report.status, report.error, duplicate));
         return report;
     };
     if (parsed.error != Error::kNone && parsed.error != Error::kExpired) {

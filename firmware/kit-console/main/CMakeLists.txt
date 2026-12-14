@@ -6,7 +6,7 @@ endif()
 set(kit_includes "." "../core")
 if(CONFIG_KIT_FACE_AI)
     set(face_b2 "../../face-ai/main")
-    set(face_core "../core/face_service.cpp" "../core/face_pose.cpp" "../core/face_store.cpp" "../core/face_mac.cpp"
+    set(face_core "../core/face_service.cpp" "../core/face_pose.cpp" "../core/face_store.cpp" "../core/face_cipher.cpp" "../core/face_mac.cpp"
                   "../core/face_event_outbox.cpp" "../core/face_labels.cpp"
                   "face_storage_esp32.cpp" "face_sec_nvs.cpp")
     set_source_files_properties(${face_core} "../core/mqtt_protocol.cpp" PROPERTIES COMPILE_OPTIONS "-std=c++17;-fno-exceptions")
@@ -19,7 +19,7 @@ idf_component_register(SRCS ${kit_sources}
     EMBED_TXTFILES "portal.html"
     EMBED_FILES ${kit_sounds}
     REQUIRES esp_wifi esp_event esp_netif nvs_flash esp_http_server esp_http_client esp_timer esp_lcd driver json esp_app_format lwip mqtt mbedtls app_update esp_rom
-    PRIV_REQUIRES lvgl__lvgl espressif__esp_websocket_client)
+    PRIV_REQUIRES efuse esp_hw_support lvgl__lvgl espressif__esp_websocket_client)
 
 if(CONFIG_KIT_FACE_AI)
     target_link_libraries(${COMPONENT_LIB} PRIVATE

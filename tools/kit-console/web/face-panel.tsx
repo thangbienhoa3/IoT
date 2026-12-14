@@ -644,7 +644,14 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
                 </span>
               )}
               {waiting && (
-                <span className="badge badge-warn">Chờ đối soát</span>
+                <span className="badge badge-warn">
+                  {face?.health === "healthy" &&
+                  face.count === 0 &&
+                  stamp &&
+                  template.store_epoch < stamp.epoch
+                    ? "Cần đăng ký lại"
+                    : "Chờ đối soát"}
+                </span>
               )}
             </div>
             {!pose && (

@@ -45,6 +45,6 @@ void route(std::string_view route, std::string_view device);
 bool submit(kit::mqtt::FaceCommand command);
 bool reply(Reply &reply);
 bool test_event();
-bool ack(std::string id, uint64_t received_ms);
+bool ack(std::string id, uint64_t received_ms, kit::Access access, bool door = false);
 std::string next_event(bool online);
 } // namespace face_worker

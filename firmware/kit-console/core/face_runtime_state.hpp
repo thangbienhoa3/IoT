@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
+#include <string_view>
 
 namespace kit {
 enum class BootPress { kNone, kShort, kPortal };
@@ -53,7 +55,36 @@ constexpr bool face_notice_current(const FaceDisplayStamp &notice, const FaceDis
     return notice == current && (active || now < expires);
 }
 
-enum class FaceIcon : uint8_t { kText, kAligning, kHolding, kSuccess, kError };
+enum class FaceIcon : uint8_t {
+    kText,
+    kAligning,
+    kHolding,
+    kSuccess,
+    kError,
+    kChecking,
+    kDenied,
+    kAlert
+};
+
+enum class Access { kNone, kChecking, kGranted, kGreeting, kDenied, kAlert, kTimeout };
+
+constexpr uint64_t access_wait_ms = 3000, access_result_ms = 2500;
+struct AccessWait {
+    std::string id;
+    uint64_t since = 0;
+    void start(std::string_view event, uint64_t now) {
+        id = event;
+        since = now;
+    }
+    void cancel() { id.clear(); }
+    bool expired(uint64_t now) const { return !id.empty() && now - since >= access_wait_ms; }
+    bool take(std::string_view event, uint64_t now) {
+        if (id.empty() || event != id || expired(now))
+            return false;
+        cancel();
+        return true;
+    }
+};
 
 // Không ghi đè kết quả nhận diện (tick/lỗi) hoặc thông báo đăng ký khi vẫn còn hạn hiển thị.
 constexpr bool face_watch_can_show_detect(const FaceDisplayStamp &notice_stamp,
@@ -64,7 +95,8 @@ constexpr bool face_watch_can_show_detect(const FaceDisplayStamp &notice_stamp,
         return true;
     if (notice_enroll)
         return false;
-    return notice_icon != FaceIcon::kSuccess && notice_icon != FaceIcon::kError;
+    return notice_icon == FaceIcon::kText || notice_icon == FaceIcon::kAligning ||
+           notice_icon == FaceIcon::kHolding;
 }
 
 constexpr bool face_firmware_healthy(bool models, uint64_t now, uint64_t ready_since,

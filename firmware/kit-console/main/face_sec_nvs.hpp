@@ -7,6 +7,7 @@ class FaceSecurityNvs {
   public:
     ~FaceSecurityNvs();
     kit::FaceMacProvider open_after_wifi(kit::FaceStorageBackend &storage);
+    const kit::FaceKey *cipher() const { return encrypted_ ? &cipher_key_ : nullptr; }
     bool require_hmac();
     uint64_t dropped() const { return dropped_; }
     void save_dropped(uint64_t value);
@@ -16,7 +17,8 @@ class FaceSecurityNvs {
 
   private:
     nvs_handle_t handle_ = 0;
-    kit::FaceKey key_{};
+    kit::FaceKey key_{}, cipher_key_{};
+    bool encrypted_ = false;
     bool required_ = false, usage_known_ = false;
     uint64_t dropped_ = 0;
 };

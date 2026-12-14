@@ -157,7 +157,7 @@ Topic `door/v1/devices/{device_id}/event-acks`, **QoS 1, retain=false**, JSON UT
 {"v":1,"device_id":"kit-01","event_id":"boot-abc-1","status":"accepted","timestamp":"2026-11-23T00:00:00Z"}
 ```
 
-Đúng năm khóa bắt buộc, không khóa lạ/trùng; `status` chỉ `accepted`, timestamp UTC hợp lệ và **không null** do Backend tạo. Kit đối chiếu topic, QoS/retain, device ID, event ID đang pending và toàn bộ schema; ACK sai/trùng cho mục đã hoàn tất không được tăng accepted lần hai. Thời điểm nhận đủ frame được giữ kèm queue, để ACK tới trước hạn vẫn được chấp nhận khi main xử lý muộn do LCD; sau đó mới quét tuổi theo thời gian tick hiện tại. ACK không có boot_id vì event ID phải duy nhất theo thiết bị qua các boot. ID/correlation không thay xác thực TLS/ACL.
+ACK cơ bản có đúng năm khóa bắt buộc. Phần mở rộng cho nhận diện được mô tả tại [Kết quả xét quyền trên LCD](#kết-quả-xét-quyền-trên-lcd-14122026). Từ chối khóa lạ hoặc trùng. `status` chỉ `accepted`, timestamp UTC hợp lệ và **không null** do Backend tạo. Kit đối chiếu topic, QoS/retain, device ID, event ID đang pending và toàn bộ schema; ACK sai/trùng cho mục đã hoàn tất không được tăng accepted lần hai. Thời điểm nhận đủ frame được giữ kèm queue, để ACK tới trước hạn vẫn được chấp nhận khi main xử lý muộn do LCD; sau đó mới quét tuổi theo thời gian tick hiện tại. ACK không có boot_id vì event ID phải duy nhất theo thiết bị qua các boot. ID/correlation không thay xác thực TLS/ACL.
 
 Backend chỉ nhận events đúng topic/device và kit trong registry active/claimed (`paired=1`, token_hash còn). Không bắt buộc presence tươi khi nhận sự kiện retry; freshness vẫn bắt buộc cho lệnh điều khiển D4.1. JSON/UTF-8 lỗi, retain, sai QoS/type/version/schema hoặc sai định danh bị bỏ, chỉ log mã an toàn.
 
@@ -278,7 +278,7 @@ Backend lưu `(last_known_epoch, last_known_generation)` bền theo Kit. Khi epo
 
 Bản v1.2 mở rộng tương thích ngược v1.1, giữ `v: 1` ở mọi envelope và giữ đóng băng 49 vector của [fixture v1](../../tests/fixtures/mqtt-face-v1.json). Vector mới nằm trong [fixture v2](../../tests/fixtures/mqtt-face-v2.json). Đặc tả: [đăng ký khuôn mặt 5 góc](../superpowers/specs/2026-12-09-face-multi-angle-design.md).
 
-- **Presence:** firmware mới phát `face.proto_v: 2`, giữ đúng 9 khóa. Backend chấp nhận `proto_v` 1 hoặc 2 và từ chối giá trị khác. Capability Face chỉ cần object `face` hợp lệ trên heartbeat trực tiếp, còn tươi, đúng `boot_id`.
+- **Presence:** firmware mới phát `face.proto_v: 2`, giữ 9 khóa cơ bản và có thể thêm `access_notice: 1`. Backend chấp nhận `proto_v` 1 hoặc 2 và từ chối giá trị khác. Capability Face chỉ cần object `face` hợp lệ trên heartbeat trực tiếp, còn tươi, đúng `boot_id`.
 - **`face.enroll` có hai dạng wire, không có dạng thứ ba:**
 
 | Chế độ | `payload` | `capture_timeout_s` |
@@ -303,3 +303,13 @@ Kết quả dùng envelope B5 với `type: "door.unlock"`. `triggered` xác nh�
 **Tự mở cửa bằng khuôn mặt (từ 13/12/2026, schema v9):** không thêm message mới trên dây. Khi nhận `face.recognized` mới, máy chủ tự quyết định và, nếu cho phép, gửi đúng lệnh `door.unlock` như trên. Kit không phân biệt lệnh thủ công với lệnh tự động; nguồn lệnh chỉ lưu ở `door_commands.trigger_source` trên máy chủ. Mất kết nối máy chủ thì cửa không tự mở.
 
 Backend publish một lần sau COMMIT, đối chiếu ID lệnh và boot ID của kết quả, và chuyển lệnh chưa xác nhận sang `unconfirmed` sau hạn lệnh cộng 10 giây. Kết quả đến muộn có thể cập nhật lịch sử. Fixture giữ nguyên JSON trên dây để kiểm thử C++ và TypeScript. [Fixture MQTT Door v1](../../tests/fixtures/mqtt-door-v1.json)
+
+## Kết quả xét quyền trên LCD (14/12/2026)
+
+Cập nhật backend trước firmware vì parser presence cũ kiểm tra đúng tập khóa. Kit mới thêm `face.access_notice: 1` vào heartbeat. Khi kit đang online với năng lực này và schema từ v9, backend mở rộng ACK cho `face.recognized` sau COMMIT và sau lần xét quyền cuối. ACK của kit cũ và các sự kiện khác giữ nguyên năm trường. Giới hạn vẫn là 512 byte, QoS 1, không retain.
+
+- `"access":"granted"` cho biết lệnh đã được chuyển cho MQTT. Trạng thái cảm biến cửa không nằm trong ACK.
+- `"access":"denied","deny_reason":"PERMISSION_DENIED"` là ví dụ từ chối. Backend dùng quyết định từ `access_events`. Nếu đã tạo lệnh nhưng lần xét cuối chặn gửi, lấy lỗi từ `door_commands` có `dispatched_at IS NULL`. Cả lần đầu và lần phát lại đều đọc cùng nguồn. Giữ nhật ký chỉ ghi thêm.
+- Lệnh tự mở gửi cho kit hỗ trợ có thêm `payload.face_event_id`. Lệnh thủ công giữ nguyên. Kit chỉ kết thúc chờ với đúng sự kiện. Lệnh đã kích ngõ ra và ACK đến sau chỉ phát một tiếng chuông. Từ chối khóa trùng trong JSON, kể cả trường tùy chọn.
+- ACK hợp lệ có phần quyền sai vẫn xác nhận giao sự kiện, LCD báo “Chưa mở được cửa”. Khi không có trường mở rộng, giữ lời chào tương thích. Không dùng ACK để kích ngõ ra.
+- Chờ tối đa 3.000 ms. Từ mốc này bỏ qua kết quả LCD trễ, vẫn xử lý giao nhận. Kết quả giữ 2.500 ms. Đổi người, đăng ký hoặc OTA hủy lượt chờ cũ. Không có quyền, hết hạn và tài khoản bị tắt dùng chung câu “Không có quyền mở cửa này”. Khi tắt tự mở chỉ chào. Khi bật tự mở nhưng ngõ ra tắt, LCD báo “Chưa mở được cửa” ngay cả khi web mô phỏng mở.
