@@ -104,6 +104,7 @@ export class AccessService {
         FROM door_commands dc LEFT JOIN admin_accounts a ON a.id=dc.account_id
         WHERE ${where}`);
     }
+    if (!parts.length) return { items: [], has_more: false };
     // LIMIT n+1 để biết còn trang sau mà không cần COUNT(*).
     const rows = await this.store.query<{
       at: string;
@@ -185,7 +186,8 @@ export class AccessService {
     }
     const remote = await this.store.query<{ b: string; n: number }>(
       `SELECT ${bucket("issued_at")} AS b, COUNT(*) AS n FROM door_commands
-       WHERE device_id=? AND issued_at>=? AND issued_at<? AND trigger_source='manual' GROUP BY b`,
+       WHERE device_id=? AND issued_at>=? AND issued_at<? AND trigger_source='manual'
+         AND status IN ('triggered','completed') GROUP BY b`,
       window,
     );
     for (const r of remote) {

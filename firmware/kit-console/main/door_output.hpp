@@ -10,7 +10,7 @@ struct Report {
 };
 struct Snapshot {
     kit::mqtt::DoorPresence presence;
-    unsigned triggers, late_locks;
+    unsigned triggers = 0, late_locks = 0;
 };
 
 void init();

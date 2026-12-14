@@ -833,3 +833,17 @@ Kết quả trên MariaDB 10.6.28: `bash scripts/test-face-security.sh` **103/10
 - Hai cột OTA có cùng chiều rộng và căn đáy nút trên desktop. Web phân biệt đang tải, chưa có dữ liệu và lỗi. Có thể chuẩn bị tệp khi kit ngoại tuyến. Phần kích hoạt hiển thị lý do bị chặn và chờ lần tải danh sách phiên cập nhật đầu tiên thành công.
 - Build web đạt, 2/2 kiểm thử polling và xử lý lỗi đạt, 103/103 kiểm thử bằng MariaDB tạm đạt. Chromium với API giả ở 320, 390, 768, 820 và 1440 px đã kiểm tra thử lại, giữ bộ lọc, trạng thái ngoại tuyến và hiển thị SHA-256. Tại 1440 px hai nút rộng 587 px và thẳng hàng.
 - Tiến trình backend được kiểm tra khởi động trước khi thêm API lịch sử. Cần đối chiếu schema và phiên bản backend khi triển khai rồi kiểm tra lịch sử bằng tài khoản có quyền. Chưa khởi động lại dịch vụ, chạy migration trên dữ liệu thật hay kích hoạt OTA.
+
+### 14/12/2026 — Kiểm thử hồi quy cấu hình cửa, lịch sử và quyền
+
+- Thêm 5 ca API vào `bash scripts/test-kit-mariadb.sh` và 2 ca Chromium với API giả vào `npm run test:ui --prefix tools/kit-console`. Máy chưa có Chromium cho Playwright cần chạy `cd tools/kit-console && npx playwright install chromium` một lần.
+- Cả 7 ca mới đều chưa đạt. Khi phát lại hai lần lưu toàn bộ cấu hình từ hai phiên của chủ kit trên MariaDB tạm, trạng thái chuyển từ tắt ở 3000 ms sang bật ở 1500 ms. API từ chối cập nhật từng trường. Lọc mở từ xa theo người trả HTTP 503. Thống kê đếm 7 lệnh dù chỉ 2 lệnh được xác nhận. Cả hai mốc quyền nhận 29/02/2026 thành 01/03/2026. Trên Chromium, nhãn vẫn hiện “Được mở cửa” sau khi hết hạn, bản nháp 1500 ms còn nguyên.
+- Build đạt. Chưa sửa ứng dụng hay thử trên bo thật. Ưu tiên sửa thao tác lưu của hai phiên rồi chạy lại cả hai bộ kiểm thử.
+
+### 14/12/2026 — Sửa bảy lỗi cấu hình cửa, lịch sử và quyền
+
+- Web chỉ gửi trường đã sửa. Backend khóa dòng cấu hình trong giao dịch và giữ giá trị hiện tại của trường bị bỏ qua. Nếu hai phiên sửa cùng một trường, lần ghi sau có hiệu lực.
+- Lọc mở từ xa theo người trả danh sách rỗng. Thống kê mở từ xa chỉ cộng `triggered` và `completed`. Cả hai mốc quyền từ chối ngày không tồn tại.
+- Tab Cửa làm mới quyền và cấu hình mỗi 5 giây khi hiển thị, giữ riêng bản nháp. Khi lưu quyền, mốc không sửa giữ nguyên giây và mili giây.
+- Trước khi sửa, 5 ca API và 2 ca Chromium mới đều thất bại. Sau khi sửa, build đạt, MariaDB tạm đạt 206/206 và Chromium với API giả đạt 2/2. Kiểm tra Chromium bổ sung xác nhận lưu quyền vẫn giữ mốc giờ chính xác và bản nháp 1.500 ms qua lần làm mới tiếp theo. SHA-256 của bộ test và hai tệp package không đổi.
+- Bước tiếp theo khi triển khai là cập nhật backend trước web, tải lại các tab cũ và thử hai phiên trên LAN. Chưa triển khai, đổi dữ liệu thật hay thử trên bo.

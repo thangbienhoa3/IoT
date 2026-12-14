@@ -212,22 +212,28 @@ export class DoorService {
 
   async updateSettings(account: string, device: string, body: unknown) {
     identifier(device);
-    const { auto_unlock_enabled, auto_unlock_duration_ms } = record(body);
+    const { auto_unlock_enabled: enabled, auto_unlock_duration_ms: duration } = record(body);
     return this.store.transaction(async () => {
       await this.store.requireOwner(account, device);
       this.requireAutoSchema();
-      if (typeof auto_unlock_enabled !== "boolean")
+      if (enabled === undefined && duration === undefined)
         throw new Error("INVALID_REQUEST");
-      if (!validDoorDuration(auto_unlock_duration_ms))
+      if (enabled !== undefined && typeof enabled !== "boolean")
+        throw new Error("INVALID_REQUEST");
+      if (duration !== undefined && !validDoorDuration(duration))
         throw new Error("DOOR_DURATION_INVALID");
       // Không dùng ON DUPLICATE KEY: MariaDB đòi quyền UPDATE cả cột khóa.
-      const [exists] = await this.store.query(
-        "SELECT 1 FROM device_door_settings WHERE device_id=? FOR UPDATE",
+      const [current] = await this.store.query(
+        "SELECT auto_unlock_enabled,auto_unlock_duration_ms FROM device_door_settings WHERE device_id=? FOR UPDATE",
         [device],
       );
-      const values = [auto_unlock_enabled ? 1 : 0, auto_unlock_duration_ms, account];
+      const values = [
+        enabled === undefined ? (current?.auto_unlock_enabled ?? 0) : Number(enabled),
+        duration ?? current?.auto_unlock_duration_ms ?? 3000,
+        account,
+      ];
       await this.store.query(
-        exists
+        current
           ? "UPDATE device_door_settings SET auto_unlock_enabled=?,auto_unlock_duration_ms=?,updated_by_account_id=? WHERE device_id=?"
           : "INSERT INTO device_door_settings(auto_unlock_enabled,auto_unlock_duration_ms,updated_by_account_id,device_id) VALUES(?,?,?,?)",
         [...values, device],
@@ -291,11 +297,13 @@ export class DoorService {
       if (v === null) return null;
       if (
         typeof v !== "string" ||
-        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/.test(v) ||
-        Number.isNaN(Date.parse(v))
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/.test(v)
       )
         throw new Error("PERMISSION_WINDOW_INVALID");
-      return Date.parse(v);
+      const time = Date.parse(v);
+      if (Number.isNaN(time) || new Date(time).toISOString().slice(0, 10) !== v.slice(0, 10))
+        throw new Error("PERMISSION_WINDOW_INVALID");
+      return time;
     };
     if (status !== "active" && status !== "revoked")
       throw new Error("INVALID_REQUEST");

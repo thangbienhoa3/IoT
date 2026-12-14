@@ -399,3 +399,62 @@ test("AH02 thống kê theo giờ VN: ranh giới 0 giờ, khoảng trống bằ
   // API chỉ đọc.
   assert.deepEqual(await f.owner.query("SELECT COUNT(*) AS n FROM door_commands"), before);
 });
+
+test("P1 hai phiên cùng đọc cấu hình, phiên cũ chỉ đổi thời lượng sau khi phiên kia tắt tự mở", async (t) => {
+  const f = await fixture(t);
+  const path = "/door/settings";
+  const initial = { auto_unlock_enabled: true, auto_unlock_duration_ms: 3000 };
+  assert.equal((await f.api("PUT", path, initial)).statusCode, 200);
+  const second = await login(f.server.app);
+  assert.deepEqual((await f.api("GET", path)).json(), initial);
+  assert.deepEqual((await f.api("GET", path, undefined, second.headers)).json(), initial);
+
+  const disable = await f.api("PUT", path, { auto_unlock_enabled: false });
+  const afterDisable = (await f.api("GET", path)).json();
+  const resize = await f.api("PUT", path, { auto_unlock_duration_ms: 1500 }, second.headers);
+  const final = (await f.api("GET", path)).json();
+  assert.deepEqual([disable.statusCode, afterDisable, resize.statusCode, final], [
+    200, { ...initial, auto_unlock_enabled: false },
+    200, { auto_unlock_enabled: false, auto_unlock_duration_ms: 1500 },
+  ]);
+});
+
+test("P2 lịch sử mở từ xa lọc theo người trả danh sách rỗng", async (t) => {
+  const f = await fixture(t);
+  await f.recognize(alice);
+  const response = await f.api("GET", `/access/history?type=remote&user_id=${alice}`);
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(response.json(), { items: [], has_more: false });
+});
+
+test("P2 chỉ cộng triggered và completed vào số lần mở từ xa theo giờ và cả ngày", async (t) => {
+  const f = await fixture(t);
+  const [admin] = await f.owner.query("SELECT id FROM admin_accounts WHERE username='test_admin'");
+  for (const status of ["triggered", "completed", "failed", "timed_out", "unconfirmed", "pending", "sent"]) {
+    const at = ["triggered", "completed"].includes(status) ? t0 : t0 - 3600000;
+    await f.owner.query(
+      `INSERT INTO door_commands(id,device_id,account_id,target_boot_id,duration_ms,status,issued_at,command_expires_at,result_expires_at)
+       VALUES(UUID(),?,?,?,3000,?,?,?,?)`,
+      [device, admin.id, boot, status, sql(at), sql(at + 10000), sql(at + 20000)],
+    );
+  }
+  const response = await f.api("GET", "/access/stats?range=today");
+  assert.equal(response.statusCode, 200, response.body);
+  const { series, totals } = response.json();
+  assert.deepEqual([series[7].remote, series[8].remote, totals.remote], [0, 2, 2]);
+});
+
+for (const field of ["valid_from", "valid_until"]) {
+  test(`P2 từ chối 29/02/2026 ở ${field} và giữ nguyên quyền cũ`, async (t) => {
+    const f = await fixture(t);
+    const path = `/permissions/${alice}`;
+    const valid = { status: "active", [field]: "2028-02-29T10:00:00.000Z" };
+    const saved = await f.api("PUT", path, valid);
+    assert.equal(saved.statusCode, 200, saved.body);
+    assert.equal(saved.json()[field], valid[field]);
+    const invalid = await f.api("PUT", path, { ...valid, [field]: "2026-02-29T10:00:00Z" });
+    const { permissions } = (await f.api("GET", "/permissions")).json();
+    const person = permissions.find((p: { user_id: string }) => p.user_id === alice);
+    assert.deepEqual([invalid.statusCode, person[field]], [400, valid[field]]);
+  });
+}

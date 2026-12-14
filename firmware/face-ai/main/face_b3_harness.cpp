@@ -39,17 +39,23 @@ struct Line {
     const char *error = nullptr;
 
     constexpr void append(unsigned char byte) {
-        if (error) return;
-        if (length == kMaxLineBytes) error = "LINE_TOO_LONG";
-        else if (byte != '\t' && (byte < 0x20 || byte > 0x7e)) error = "INVALID_BYTE";
-        else text[length++] = static_cast<char>(byte);
+        if (error)
+            return;
+        if (length == kMaxLineBytes)
+            error = "LINE_TOO_LONG";
+        else if (byte != '\t' && (byte < 0x20 || byte > 0x7e))
+            error = "INVALID_BYTE";
+        else
+            text[length++] = static_cast<char>(byte);
     }
 };
 
 constexpr bool line_limits_hold() {
     Line line;
-    for (size_t i = 0; i < kMaxLineBytes; ++i) line.append('h');
-    if (line.error || line.text[kMaxLineBytes] != '\0') return false;
+    for (size_t i = 0; i < kMaxLineBytes; ++i)
+        line.append('h');
+    if (line.error || line.text[kMaxLineBytes] != '\0')
+        return false;
     line.append('x');
     return line.error && line.length == kMaxLineBytes;
 }
@@ -58,9 +64,11 @@ static_assert(line_limits_hold());
 constexpr uint32_t positive_number(std::string_view text, uint32_t max) {
     uint32_t value = 0;
     for (char ch : text) {
-        if (ch < '0' || ch > '9') return 0;
+        if (ch < '0' || ch > '9')
+            return 0;
         const unsigned digit = ch - '0';
-        if (value > max / 10 || (value == max / 10 && digit > max % 10)) return 0;
+        if (value > max / 10 || (value == max / 10 && digit > max % 10))
+            return 0;
         value = value * 10 + digit;
     }
     return value;
@@ -71,8 +79,8 @@ static_assert(positive_number("4294967295", UINT32_MAX) == UINT32_MAX &&
               positive_number("4294967296", UINT32_MAX) == 0);
 
 bool valid_frame(const cam::Frame &frame) {
-    return frame && frame->buf && frame->format == PIXFORMAT_RGB565 &&
-           frame->width == 320 && frame->height == 240 && frame->len == 320 * 240 * 2;
+    return frame && frame->buf && frame->format == PIXFORMAT_RGB565 && frame->width == 320 &&
+           frame->height == 240 && frame->len == 320 * 240 * 2;
 }
 
 kit::FaceConfig make_config() {
@@ -84,25 +92,38 @@ kit::FaceConfig make_config() {
 
 const char *enroll_status(kit::EnrollStatus status) {
     switch (status) {
-    case kit::EnrollStatus::kOk: return "OK";
-    case kit::EnrollStatus::kInvalidConfig: return "INVALID_CONFIG";
-    case kit::EnrollStatus::kInvalidUserId: return "INVALID_USER";
-    case kit::EnrollStatus::kInvalidEmbedding: return "INVALID_EMBEDDING";
-    case kit::EnrollStatus::kDatabaseFull: return "DATABASE_FULL";
-    case kit::EnrollStatus::kUserLimit: return "USER_LIMIT";
-    case kit::EnrollStatus::kIdExhausted: return "ID_EXHAUSTED";
+    case kit::EnrollStatus::kOk:
+        return "OK";
+    case kit::EnrollStatus::kInvalidConfig:
+        return "INVALID_CONFIG";
+    case kit::EnrollStatus::kInvalidUserId:
+        return "INVALID_USER";
+    case kit::EnrollStatus::kInvalidEmbedding:
+        return "INVALID_EMBEDDING";
+    case kit::EnrollStatus::kDatabaseFull:
+        return "DATABASE_FULL";
+    case kit::EnrollStatus::kUserLimit:
+        return "USER_LIMIT";
+    case kit::EnrollStatus::kIdExhausted:
+        return "ID_EXHAUSTED";
     }
     return "INTERNAL_ERROR";
 }
 
 const char *match_status(kit::MatchStatus status) {
     switch (status) {
-    case kit::MatchStatus::kMatched: return "MATCHED";
-    case kit::MatchStatus::kUnknown: return "UNKNOWN";
-    case kit::MatchStatus::kAmbiguous: return "AMBIGUOUS";
-    case kit::MatchStatus::kEmptyDatabase: return "EMPTY_DATABASE";
-    case kit::MatchStatus::kInvalidEmbedding: return "INVALID_EMBEDDING";
-    case kit::MatchStatus::kInvalidConfig: return "INVALID_CONFIG";
+    case kit::MatchStatus::kMatched:
+        return "MATCHED";
+    case kit::MatchStatus::kUnknown:
+        return "UNKNOWN";
+    case kit::MatchStatus::kAmbiguous:
+        return "AMBIGUOUS";
+    case kit::MatchStatus::kEmptyDatabase:
+        return "EMPTY_DATABASE";
+    case kit::MatchStatus::kInvalidEmbedding:
+        return "INVALID_EMBEDDING";
+    case kit::MatchStatus::kInvalidConfig:
+        return "INVALID_CONFIG";
     }
     return "INTERNAL_ERROR";
 }
@@ -115,11 +136,15 @@ struct Capture {
     int64_t feat_us = -1;
 
     const char *status() const {
-        if (error) return error;
+        if (error)
+            return error;
         switch (selection.status) {
-        case kit::SelectStatus::kOk: return "OK";
-        case kit::SelectStatus::kNoFace: return "NO_FACE";
-        case kit::SelectStatus::kMultipleFaces: return "MULTI_FACE";
+        case kit::SelectStatus::kOk:
+            return "OK";
+        case kit::SelectStatus::kNoFace:
+            return "NO_FACE";
+        case kit::SelectStatus::kMultipleFaces:
+            return "MULTI_FACE";
         }
         return "INTERNAL_ERROR";
     }
@@ -133,17 +158,20 @@ struct HeapFree {
 };
 
 unsigned min_internal() { return heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL); }
-unsigned largest_dma() { return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA); }
+unsigned largest_dma() {
+    return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+}
 unsigned stack_hwm() { return uxTaskGetStackHighWaterMark(nullptr); }
 
 double ms(int64_t us) { return us < 0 ? -1.0 : us / 1000.0; }
 
 struct Latency {
-    std::array<int64_t, kMaxMatchFrames> values;
+    std::array<int64_t, kMaxMatchFrames> values{};
     size_t count = 0;
 
     void add(int64_t us) {
-        if (us >= 0) values[count++] = us;
+        if (us >= 0)
+            values[count++] = us;
     }
 
     void sort() { std::sort(values.begin(), values.begin() + count); }
@@ -154,7 +182,7 @@ struct Latency {
 };
 
 class Harness {
-public:
+  public:
     void run() {
         Line line;
         uint8_t bytes[64];
@@ -182,7 +210,7 @@ public:
         }
     }
 
-private:
+  private:
     kit::FaceConfig config_ = make_config();
     kit::FaceService service_{config_};
     HumanFaceDetect detector_{HumanFaceDetect::MSRMNP_S8_V1};
@@ -228,8 +256,10 @@ private:
             boxes_.push_back({face.score, face.box[0], face.box[1], face.box[2], face.box[3]});
             faces_.push_back(&face);
         }
-        capture.selection = enroll ? service.select_for_enroll(boxes_) : service.select_for_match(boxes_);
-        if (capture.selection.status != kit::SelectStatus::kOk) return capture;
+        capture.selection =
+            enroll ? service.select_for_enroll(boxes_) : service.select_for_match(boxes_);
+        if (capture.selection.status != kit::SelectStatus::kOk)
+            return capture;
 
         const auto index = capture.selection.selected_index;
         capture.box = boxes_[index];
@@ -243,8 +273,9 @@ private:
         auto *tensor = feature_.run(img, face->keypoint);
         capture.feat_us = esp_timer_get_time() - feat_start;
         const float *values = tensor && tensor->get_size() == kit::kEmbeddingDim &&
-                              tensor->get_dtype() == dl::DATA_TYPE_FLOAT
-                                  ? tensor->get_element_ptr<float>() : nullptr;
+                                      tensor->get_dtype() == dl::DATA_TYPE_FLOAT
+                                  ? tensor->get_element_ptr<float>()
+                                  : nullptr;
         if (values) {
             std::copy_n(values, embedding_.size(), embedding_.begin());
             feature_loaded_ = true;
@@ -281,20 +312,25 @@ private:
         }
         const auto capture = extract(img, temporary, true);
         heap_caps_free(img.data);
-        if (!capture.ready()) return capture.status();
+        if (!capture.ready())
+            return capture.status();
 
         const auto first = temporary.enroll("u_bill", embedding_);
-        if (first.status != kit::EnrollStatus::kOk) return "ENROLL";
+        if (first.status != kit::EnrollStatus::kOk)
+            return "ENROLL";
         const auto matched = temporary.match(embedding_);
         if (matched.status != kit::MatchStatus::kMatched || matched.user_id != "u_bill" ||
-            matched.template_id != first.template_id) return "MATCH";
-        if (!temporary.remove_template(first.template_id) || temporary.size() != 0) return "DELETE";
+            matched.template_id != first.template_id)
+            return "MATCH";
+        if (!temporary.remove_template(first.template_id) || temporary.size() != 0)
+            return "DELETE";
         const auto second = temporary.enroll("u_bill", embedding_);
-        if (second.status != kit::EnrollStatus::kOk ||
-            second.template_id != first.template_id + 1) return "REENROLL";
+        if (second.status != kit::EnrollStatus::kOk || second.template_id != first.template_id + 1)
+            return "REENROLL";
 
-        const auto pivot = std::max_element(embedding_.begin(), embedding_.end(),
-                                            [](float a, float b) { return std::abs(a) < std::abs(b); });
+        const auto pivot =
+            std::max_element(embedding_.begin(), embedding_.end(),
+                             [](float a, float b) { return std::abs(a) < std::abs(b); });
         const size_t i = pivot - embedding_.begin();
         const size_t j = (i + 1) % embedding_.size();
         orthogonal_.fill(0);
@@ -302,7 +338,8 @@ private:
         orthogonal_[j] = *pivot;
         const auto unknown = temporary.match(orthogonal_);
         if (unknown.status != kit::MatchStatus::kUnknown || !unknown.user_id.empty() ||
-            unknown.template_id != 0) return "UNKNOWN";
+            unknown.template_id != 0)
+            return "UNKNOWN";
         return nullptr;
     }
 
@@ -312,7 +349,8 @@ private:
         for (; attempt <= 5; ++attempt) {
             capture = live_capture(true);
             if (capture.error || capture.selection.status != kit::SelectStatus::kNoFace ||
-                attempt == 5) break;
+                attempt == 5)
+                break;
             vTaskDelay(pdMS_TO_TICKS(150));
         }
         const char *status = capture.status();
@@ -324,8 +362,9 @@ private:
         }
         printf("B3_ENROLL status=%s user=%s tid=%lu det_ms=%.3f feat_ms=%.3f "
                "faces_raw=%zu faces_valid=%zu attempts=%u\n",
-               status, user, static_cast<unsigned long>(tid), ms(capture.det_us), ms(capture.feat_us),
-               capture.selection.raw_count, capture.selection.valid_count, attempt);
+               status, user, static_cast<unsigned long>(tid), ms(capture.det_us),
+               ms(capture.feat_us), capture.selection.raw_count, capture.selection.valid_count,
+               attempt);
         return tid != 0;
     }
 
@@ -343,8 +382,8 @@ private:
                i, status, authenticated ? result.user_id.c_str() : "-",
                static_cast<unsigned long>(authenticated ? result.template_id : 0),
                result.nearest_user_id.empty() ? "-" : result.nearest_user_id.c_str(),
-               static_cast<unsigned long>(result.nearest_template_id),
-               result.best_score, result.second_score, result.has_second_user, result.margin,
+               static_cast<unsigned long>(result.nearest_template_id), result.best_score,
+               result.second_score, result.has_second_user, result.margin,
                capture.selection.raw_count, capture.selection.valid_count, policy(),
                capture.feat_us >= 0, capture.box.x0, capture.box.y0, capture.box.x1, capture.box.y1,
                ms(capture.det_us), ms(capture.feat_us));
@@ -361,12 +400,16 @@ private:
             const auto capture = live_capture(false);
             if (capture.det_us >= 0) {
                 const auto valid = capture.selection.valid_count;
-                if (valid == 0) ++f0;
-                else if (valid == 1) ++f1;
-                else ++fmulti;
+                if (valid == 0)
+                    ++f0;
+                else if (valid == 1)
+                    ++f1;
+                else
+                    ++fmulti;
             }
 
-            if (!log_match(i, capture)) ++errors;
+            if (!log_match(i, capture))
+                ++errors;
 
             if (was_loaded != feature_loaded_) {
                 // Loại frame nạp model khỏi cửa sổ đo ổn định.
@@ -382,12 +425,14 @@ private:
             const HeapFree end;
             det.sort();
             feat.sort();
-            printf("B3_BATCH frames=%u delta_int=%ld delta_psram=%ld min_int=%u largest_dma=%u "
-                   "stack_hwm=%u det_p50_ms=%.3f det_p95_ms=%.3f feat_p50_ms=%.3f "
-                   "f0=%u f1=%u fmulti=%u errors=%u feat_loaded=%d det_samples=%zu feat_samples=%zu\n",
-                   count, end.internal - start.internal, end.psram - start.psram, min_internal(),
-                   largest_dma(), stack_hwm(), det.percentile(50), det.percentile(95),
-                   feat.percentile(50), f0, f1, fmulti, errors, feature_loaded_, det.count, feat.count);
+            printf(
+                "B3_BATCH frames=%u delta_int=%ld delta_psram=%ld min_int=%u largest_dma=%u "
+                "stack_hwm=%u det_p50_ms=%.3f det_p95_ms=%.3f feat_p50_ms=%.3f "
+                "f0=%u f1=%u fmulti=%u errors=%u feat_loaded=%d det_samples=%zu feat_samples=%zu\n",
+                count, end.internal - start.internal, end.psram - start.psram, min_internal(),
+                largest_dma(), stack_hwm(), det.percentile(50), det.percentile(95),
+                feat.percentile(50), f0, f1, fmulti, errors, feature_loaded_, det.count,
+                feat.count);
         }
         return errors == 0;
     }
@@ -395,26 +440,31 @@ private:
     bool execute(std::string_view command, const char *arg, bool extra) {
         if (!extra) {
             if (command == "help" && !arg) {
-                puts("B3_HELP help | selftest | enroll <user_id> | match [1..100] | del <template_id> | "
+                puts("B3_HELP help | selftest | enroll <user_id> | match [1..100] | del "
+                     "<template_id> | "
                      "deluser <user_id> | list | policy reject|largest | mem");
                 return true;
             }
             if (command == "selftest" && !arg) {
                 const auto *failure = selftest_failure();
-                printf("B3_SELFTEST %s reason=%s\n", failure ? "FAIL" : "PASS", failure ? failure : "-");
+                printf("B3_SELFTEST %s reason=%s\n", failure ? "FAIL" : "PASS",
+                       failure ? failure : "-");
                 return !failure;
             }
-            if (command == "enroll" && arg && strlen(arg) <= kit::kMaxUserIdLength) return enroll(arg);
+            if (command == "enroll" && arg && strlen(arg) <= kit::kMaxUserIdLength)
+                return enroll(arg);
             if (command == "match") {
                 const auto count = arg ? positive_number(arg, kMaxMatchFrames) : 1;
-                if (count) return match(count);
+                if (count)
+                    return match(count);
             }
             if (command == "del" && arg) {
                 const auto tid = positive_number(arg, UINT32_MAX);
                 if (tid) {
                     const bool removed = service_.remove_template(tid);
-                    printf("B3_DEL tid=%lu ok=%d size=%zu next_id=%lu\n", static_cast<unsigned long>(tid),
-                           removed, service_.size(), static_cast<unsigned long>(service_.next_template_id()));
+                    printf("B3_DEL tid=%lu ok=%d size=%zu next_id=%lu\n",
+                           static_cast<unsigned long>(tid), removed, service_.size(),
+                           static_cast<unsigned long>(service_.next_template_id()));
                     return removed;
                 }
             }
@@ -425,11 +475,12 @@ private:
                 return removed != 0;
             }
             if (command == "list" && !arg) {
-                printf("B3_LIST count=%zu max=%zu next_id=%lu\n", service_.size(), config_.max_templates,
+                printf("B3_LIST count=%zu max=%zu next_id=%lu\n", service_.size(),
+                       config_.max_templates,
                        static_cast<unsigned long>(service_.next_template_id()));
                 for (const auto &item : service_.templates()) {
-                    printf("B3_ITEM tid=%lu user=%s\n", static_cast<unsigned long>(item.template_id),
-                           item.user_id.c_str());
+                    printf("B3_ITEM tid=%lu user=%s\n",
+                           static_cast<unsigned long>(item.template_id), item.user_id.c_str());
                 }
                 return true;
             }
@@ -437,11 +488,13 @@ private:
                 const std::string_view value(arg);
                 if (value == "reject" || value == "largest") {
                     auto config = config_;
-                    config.match_multi_policy = value == "reject" ? kit::MultiFacePolicy::kReject
-                                                                   : kit::MultiFacePolicy::kPickLargest;
+                    config.match_multi_policy = value == "reject"
+                                                    ? kit::MultiFacePolicy::kReject
+                                                    : kit::MultiFacePolicy::kPickLargest;
                     if (config.match_multi_policy != config_.match_multi_policy) {
                         kit::FaceService replacement(config);
-                        if (replacement.restore(service_.model_version(), service_.next_template_id(),
+                        if (replacement.restore(service_.model_version(),
+                                                service_.next_template_id(),
                                                 service_.templates()) != kit::RestoreStatus::kOk) {
                             puts("B3_ERROR reason=POLICY_RESTORE");
                             return false;
@@ -470,10 +523,10 @@ private:
     void dispatch(char *line) {
         char *save = nullptr;
         const char *command = strtok_r(line, " \t", &save);
-        if (!command) return;
-        constexpr std::string_view commands[] = {
-            "help", "selftest", "enroll", "match", "del", "deluser", "list", "policy", "mem"
-        };
+        if (!command)
+            return;
+        constexpr std::string_view commands[] = {"help",    "selftest", "enroll", "match", "del",
+                                                 "deluser", "list",     "policy", "mem"};
         if (std::find(std::begin(commands), std::end(commands), command) == std::end(commands)) {
             puts("B3_ERROR reason=UNKNOWN_COMMAND");
             done("unknown", false);

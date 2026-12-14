@@ -16,7 +16,8 @@
     "verify": "tsx src/verify-cli.ts",
     "admin": "tsx src/admin-cli.ts",
     "db:migrate": "tsx src/migrate.ts",
-    "db:grant-local": "tsx src/grant-runtime.ts"
+    "db:grant-local": "tsx src/grant-runtime.ts",
+    "test:ui": "node --test test/auto-unlock.browser.mjs"
   },
   "dependencies": {
     "@fastify/static": "10.1.10",
@@ -36,6 +37,7 @@
     "@types/ws": "8.18.1",
     "lv_font_conv": "1.5.3",
     "mqtt-packet": "6.10.0",
+    "playwright": "1.65.2",
     "prettier": "3.6.2",
     "tsx": "4.23.15",
     "typescript": "5.9.3",
