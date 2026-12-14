@@ -21,12 +21,11 @@ uint32_t word(const uint8_t *p) {
     return result;
 }
 
-void check(bool ok) {
-    ESP_ERROR_CHECK(ok ? ESP_OK : ESP_ERR_INVALID_STATE);
-}
+void check(bool ok) { ESP_ERROR_CHECK(ok ? ESP_OK : ESP_ERR_INVALID_STATE); }
 
 // ESP-IDF 5.4 NVS v2 dùng địa chỉ tương đối của từng entry 32 byte làm tweak XTS.
-void crypt(mbedtls_aes_xts_context &ctx, int mode, uint32_t offset, const uint8_t *src, uint8_t *dst) {
+void crypt(mbedtls_aes_xts_context &ctx, int mode, uint32_t offset, const uint8_t *src,
+           uint8_t *dst) {
     uint8_t tweak[16]{};
     memcpy(tweak, &offset, sizeof(offset));
     check(mbedtls_aes_crypt_xts(&ctx, mode, item, tweak, src, dst) == 0);
@@ -123,9 +122,11 @@ void prepare(const esp_partition_t *part, nvs_sec_cfg_t &cfg) {
 void init_secure_nvs() {
     static_assert(CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID == 0);
     check(esp_efuse_get_key_purpose(EFUSE_BLK_KEY0) == ESP_EFUSE_KEY_PURPOSE_HMAC_UP &&
-          esp_efuse_get_key_dis_read(EFUSE_BLK_KEY0) && esp_efuse_get_key_dis_write(EFUSE_BLK_KEY0) &&
+          esp_efuse_get_key_dis_read(EFUSE_BLK_KEY0) &&
+          esp_efuse_get_key_dis_write(EFUSE_BLK_KEY0) &&
           esp_efuse_get_keypurpose_dis_write(EFUSE_BLK_KEY0) && kit::face_cipher_self_test());
-    const auto part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, "nvs");
+    const auto part =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, "nvs");
     check(part && part->address == 0x9000 && part->size == bytes && !part->encrypted);
     nvs_sec_cfg_t cfg{};
     ESP_ERROR_CHECK(nvs_flash_read_security_cfg_v2(nvs_flash_get_default_security_scheme(), &cfg));

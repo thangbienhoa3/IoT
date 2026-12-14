@@ -20,6 +20,7 @@
 #include "driver/gpio.h"
 #include "esp_app_desc.h"
 #include "esp_attr.h"
+#include "esp_efuse.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
@@ -34,7 +35,6 @@
 #include "freertos/task.h"
 #include "nvs.h"
 #include "nvs_flash.h"
-#include "esp_efuse.h"
 #if defined(CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC) && defined(CONFIG_KIT_FACE_STORE_V2)
 void init_secure_nvs();
 #endif
@@ -1016,7 +1016,8 @@ extern "C" void app_main() {
 #else
     // Không mở NVS mã hóa bằng driver bản rõ sau khi hạ phiên bản.
     ESP_ERROR_CHECK(esp_efuse_get_key_purpose(EFUSE_BLK_KEY0) == ESP_EFUSE_KEY_PURPOSE_HMAC_UP
-                        ? ESP_ERR_INVALID_STATE : ESP_OK);
+                        ? ESP_ERR_INVALID_STATE
+                        : ESP_OK);
     ESP_ERROR_CHECK(nvs_flash_init()); // Never erase user NVS on initialization errors.
 #endif
     static StaticQueue_t queue_control;
