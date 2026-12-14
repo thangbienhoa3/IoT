@@ -120,6 +120,7 @@ async function fixture(t: TestContext) {
     (await owner.query("SELECT * FROM access_events WHERE face_event_id=?", [faceEvent]))[0];
   return {
     api, other, live, published, mqtt, recognize, evaluate, access, owner, server,
+    history: () => server.service.door.history(session.user.id, device, undefined, mqtt),
     setClock: (v: number) => (clock = v),
     failPublish: () => (publishOk = false),
     beforeDispatch: (fn?: () => Promise<unknown> | unknown) => (between = fn),
@@ -341,6 +342,8 @@ test("AH01 lịch sử gộp nhận diện và mở từ xa, lọc, phân trang,
       ["recognized", "opened", null],
     ],
   );
+  assert.deepEqual(all.items.map((i: { duration_ms: number | null }) => i.duration_ms),
+    [null, null, 3000, 1500]);
   assert.equal(all.items[2].actor, "test_admin");
   assert.equal(all.items[3].display_name, "Người dùng A");
   assert.equal(all.items[3].ref_id, opened);
@@ -458,3 +461,23 @@ for (const field of ["valid_from", "valid_until"]) {
     assert.deepEqual([invalid.statusCode, person[field]], [400, valid[field]]);
   });
 }
+
+test("Mô phỏng khi ngõ ra tắt, không ghi lệnh hoặc phát MQTT", async (t) => {
+  const f = await fixture(t);
+  f.live.door = { proto_v: 1, enabled: false, state: "locked" };
+  await f.api("PUT", `/permissions/${alice}`, { status: "active" });
+  await f.recognize(bob);
+  await f.recognize(alice, { ts: t0 - 11000 });
+  assert.equal((await f.history()).simulation, null);
+  const id = await f.recognize(alice);
+  assert.equal((await f.access(id)).deny_reason, "AUTO_UNLOCK_DISABLED");
+  assert.equal((await f.history()).simulation?.remaining_ms, 3000);
+  f.setClock(t0 + 3000);
+  await f.api("PUT", `/permissions/${alice}`, { status: "revoked" });
+  await f.recognize(alice);
+  assert.equal((await f.history()).simulation?.remaining_ms, 0);
+  f.live.boot_id = "boot-b";
+  assert.equal((await f.history()).simulation, null);
+  assert.equal((await f.history()).commands.length, 0);
+  assert.deepEqual(f.published, []);
+});

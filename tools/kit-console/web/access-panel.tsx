@@ -1,3 +1,4 @@
+import { Pager } from "./pager.js";
 import { useEffect, useId, useState } from "react";
 import { api, atTime, errorText, pollVisible } from "./api.js";
 import { AlertCircleIcon, RefreshIcon } from "./icons.js";
@@ -18,6 +19,7 @@ export type AccessItem = {
   user_id: string | null;
   display_name: string | null;
   actor: string | null;
+  duration_ms: number | null;
   result: AccessResult;
   reason: string | null;
   score: number | null;
@@ -31,7 +33,7 @@ export const typeLabels: Record<AccessType, string> = {
   ambiguous: "Không chắc chắn",
   remote: "Mở từ xa",
 };
-const resultLabels: Record<AccessResult, [string, string]> = {
+export const resultLabels: Record<AccessResult, [string, string]> = {
   opened: ["Đã mở cửa", "completed"],
   pending: ["Đang mở", "info"],
   failed: ["Mở cửa lỗi", "failed"],
@@ -74,7 +76,7 @@ const nextDay = (value: string) => {
   d.setDate(d.getDate() + 1);
   return d.toISOString();
 };
-const pageSize = 50;
+
 
 export function AccessPanel({
   deviceId,
@@ -92,6 +94,7 @@ export function AccessPanel({
   const [to, setTo] = useState("");
   const [type, setType] = useState("");
   const [user, setUser] = useState("");
+  const [pageSize, setPageSize] = useState(5);
   const [page, setPage] = useState(0);
   const [users, setUsers] = useState<{ user_id: string; display_name: string }[]>([]);
   const [data, setData] = useState<{ key: string; history: History }>();
@@ -304,25 +307,13 @@ export function AccessPanel({
               </tbody>
             </table>
           </div>
-          <div className="pager">
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={page === 0}
-              onClick={() => setPage(page - 1)}
-            >
-              Trang trước
-            </button>
-            <span className="sub-text">Trang {page + 1}</span>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={!history.has_more}
-              onClick={() => setPage(page + 1)}
-            >
-              Trang sau
-            </button>
-          </div>
+          <Pager
+            page={page}
+            pageSize={pageSize}
+            hasMore={history.has_more}
+            setPage={setPage}
+            setPageSize={setPageSize}
+          />
         </>
       )}
     </section>

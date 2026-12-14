@@ -2,36 +2,24 @@ import { useEffect, useId, useState } from "react";
 import { api, errorText, pollVisible } from "./api.js";
 import { AlertCircleIcon } from "./icons.js";
 
-type Settings = { auto_unlock_enabled: boolean; auto_unlock_duration_ms: number };
+type Settings = {
+  auto_unlock_enabled: boolean;
+  auto_unlock_duration_ms: number;
+};
 type Permission = {
   user_id: string;
   display_name: string;
   user_status: "active" | "disabled";
   permission: "none" | "active" | "revoked" | "expired";
-  valid_from: string | null;
-  valid_until: string | null;
 };
-const permissionLabels: Record<Permission["permission"], [string, string]> = {
-  none: ["Chưa cấp", "neutral"],
-  active: ["Được mở cửa", "completed"],
-  revoked: ["Đã thu hồi", "failed"],
-  expired: ["Ngoài khung giờ", "warn"],
-};
-// <input type="datetime-local"> dùng giờ máy người xem; API nhận ISO UTC.
-const toLocalInput = (iso: string | null) => {
-  if (!iso) return "";
-  const d = new Date(iso);
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-};
-const fromLocalInput = (v: string, original: string | null) =>
-  v === toLocalInput(original) ? original : v ? new Date(v).toISOString() : null;
-
 export function AutoUnlockPanel({
   deviceId,
+  outputDisabled,
   csrf,
   endSession,
 }: {
   deviceId: string;
+  outputDisabled: boolean;
   csrf: string;
   endSession: () => void;
 }) {
@@ -41,8 +29,6 @@ export function AutoUnlockPanel({
   const [settings, setSettings] = useState<Settings>();
   const [changes, setChanges] = useState<Partial<Settings>>({});
   const [people, setPeople] = useState<Permission[]>();
-  const [editing, setEditing] = useState<Permission>();
-  const [window, setWindow] = useState({ from: "", until: "" });
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -55,7 +41,12 @@ export function AutoUnlockPanel({
       try {
         const [s, p] = await Promise.all([
           api<Settings>(settingsPath, endSession, undefined, signal),
-          api<{ permissions: Permission[] }>(`kits/${deviceId}/permissions`, endSession, undefined, signal),
+          api<{ permissions: Permission[] }>(
+            `kits/${deviceId}/permissions`,
+            endSession,
+            undefined,
+            signal,
+          ),
         ]);
         if (signal.aborted) return;
         setSettings(s);
@@ -67,19 +58,25 @@ export function AutoUnlockPanel({
     }, 5000);
   }, [deviceId, settingsPath, endSession, busy]);
 
-  async function put(path: string, body: unknown, ok: string) {
+  async function put(path: string, body: unknown) {
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const saved = await api<Settings | Permission>(path, endSession, { body, csrf, method: "PUT" });
+      const saved = await api<Settings | Permission>(path, endSession, {
+        body,
+        csrf,
+        method: "PUT",
+      });
       if ("auto_unlock_enabled" in saved) {
         setSettings(saved);
         setChanges({});
+        setNotice("Đã lưu cấu hình tự mở cửa.");
       } else {
-        setEditing(undefined);
+        setPeople((list) =>
+          list?.map((p) => (p.user_id === saved.user_id ? saved : p)),
+        );
       }
-      setNotice(ok);
     } catch (failure) {
       setError(errorText(failure));
     } finally {
@@ -88,8 +85,10 @@ export function AutoUnlockPanel({
   }
 
   const draft = settings && { ...settings, ...changes };
+  const blocked = outputDisabled && changes.auto_unlock_enabled === true;
   const dirty = Object.keys(changes).length > 0;
   function change<K extends keyof Settings>(key: K, value: Settings[K]) {
+    setNotice("");
     const next = { ...changes, [key]: value };
     if (value === settings?.[key]) delete next[key];
     setChanges(next);
@@ -97,19 +96,12 @@ export function AutoUnlockPanel({
 
   return (
     <section className="door-panel" aria-labelledby={heading}>
-      <div className="section-head">
-        <h3 id={heading} className="section-title">
-          Tự mở cửa bằng khuôn mặt
-        </h3>
-        {settings && (
-          <span className={`badge badge-${settings.auto_unlock_enabled ? "completed" : "neutral"}`}>
-            {settings.auto_unlock_enabled ? "Đang bật" : "Đang tắt"}
-          </span>
-        )}
-      </div>
+      <h3 id={heading} className="section-title">
+        Tự mở cửa bằng khuôn mặt
+      </h3>
       <p className="hint">
-        Khi bật, kit nhận diện đúng người đã được cấp quyền sẽ mở cửa qua máy chủ. Nhận
-        diện khuôn mặt chưa chống được ảnh hoặc video giả; mất mạng thì cửa không tự mở.
+        Kit cần kết nối máy chủ để tự mở cửa cho người có quyền. Nhận diện khuôn
+        mặt có thể bị đánh lừa bằng ảnh hoặc video.
       </p>
       {(error || loadError) && (
         <div role="alert" className="alert alert-error">
@@ -119,10 +111,15 @@ export function AutoUnlockPanel({
           </span>
         </div>
       )}
-      {notice && <p role="status" className="hint">{notice}</p>}
       {!draft || !people ? (
-        !error && !loadError && (
-          <div className="skeleton-stack" role="status" aria-busy="true" aria-label="Đang tải cấu hình">
+        !error &&
+        !loadError && (
+          <div
+            className="skeleton-stack"
+            role="status"
+            aria-busy="true"
+            aria-label="Đang tải cấu hình"
+          >
             <div className="skeleton" />
           </div>
         )
@@ -132,7 +129,7 @@ export function AutoUnlockPanel({
             className="auto-form"
             onSubmit={(e) => {
               e.preventDefault();
-              if (dirty) void put(settingsPath, changes, "Đã lưu cấu hình tự mở cửa.");
+              if (dirty && !blocked) void put(settingsPath, changes);
             }}
           >
             <label className="event-filter" htmlFor={toggleId}>
@@ -140,14 +137,23 @@ export function AutoUnlockPanel({
                 id={toggleId}
                 type="checkbox"
                 checked={draft.auto_unlock_enabled}
-                disabled={busy}
-                onChange={(e) => change("auto_unlock_enabled", e.target.checked)}
+                disabled={
+                  busy ||
+                  (outputDisabled &&
+                    !draft.auto_unlock_enabled &&
+                    !settings?.auto_unlock_enabled)
+                }
+                onChange={(e) =>
+                  change("auto_unlock_enabled", e.target.checked)
+                }
               />
               Bật tự mở cửa
             </label>
             <div className="field">
               <label className="field-label" htmlFor={durationId}>
-                Giữ mở ({(draft.auto_unlock_duration_ms / 1000).toLocaleString("vi-VN")} giây)
+                Giữ mở khóa (
+                {(draft.auto_unlock_duration_ms / 1000).toLocaleString("vi-VN")}{" "}
+                giây)
               </label>
               <input
                 id={durationId}
@@ -156,115 +162,101 @@ export function AutoUnlockPanel({
                 max={5000}
                 step={500}
                 value={draft.auto_unlock_duration_ms}
+                aria-valuetext={`${(draft.auto_unlock_duration_ms / 1000).toLocaleString("vi-VN")} giây`}
                 disabled={busy}
-                onChange={(e) => change("auto_unlock_duration_ms", e.target.valueAsNumber)}
+                onChange={(e) =>
+                  change("auto_unlock_duration_ms", e.target.valueAsNumber)
+                }
               />
             </div>
-            <button className="btn btn-primary btn-sm" disabled={!dirty || busy}>
+            <button
+              className="btn btn-secondary"
+              disabled={!dirty || busy || blocked}
+            >
               Lưu cấu hình
             </button>
           </form>
 
-          <h4 className="subhead">Người được mở cửa</h4>
+          {outputDisabled && (
+            <p className="hint">
+              Ngõ ra khóa cửa trên kit đang tắt. Kit chưa thể tự mở cửa.
+            </p>
+          )}
+          {(dirty || notice) && (
+            <p role="status" className="hint">
+              {dirty ? "Chưa lưu thay đổi." : notice}
+            </p>
+          )}
+          <h4 className="subhead">Quyền mở cửa theo người dùng</h4>
           {people.length === 0 ? (
-            <p className="hint">Kit chưa có người dùng. Thêm người và đăng ký khuôn mặt ở tab Khuôn mặt.</p>
+            <p className="hint">
+              Kit chưa có người dùng. Thêm người và đăng ký khuôn mặt ở tab
+              Khuôn mặt.
+            </p>
           ) : (
-            <ul className="perm-list" aria-label="Quyền mở cửa theo người dùng">
+            <div className="table-wrap">
+              <table
+                className="permissions"
+                aria-label="Quyền mở cửa theo người dùng"
+              >
+                <thead>
+                  <tr>
+                    <th scope="col">Tên</th>
+                    <th scope="col">Quyền mở cửa</th>
+                  </tr>
+                </thead>
+                <tbody>
                   {people.map((p) => {
-                    const [label, tone] = permissionLabels[p.permission];
+                    const granted = p.permission === "active";
+                    const path = `kits/${deviceId}/permissions/${p.user_id}`;
                     return (
-                      <li key={p.user_id}>
-                        <div className="perm-who">
+                      <tr key={p.user_id}>
+                        <td>
                           <strong>{p.display_name}</strong>
-                          <span className={`badge badge-${tone}`}>{label}</span>
-                          {p.user_status !== "active" && <span className="sub-text">Người dùng đang bị khóa</span>}
-                          {(p.valid_from || p.valid_until) && (
-                            <span className="sub-text">
-                              {p.valid_from ? `Từ ${new Date(p.valid_from).toLocaleString("vi-VN")}` : ""}
-                              {p.valid_from && p.valid_until ? " · " : ""}
-                              {p.valid_until ? `Đến ${new Date(p.valid_until).toLocaleString("vi-VN")}` : ""}
-                            </span>
+                          {p.user_status !== "active" && (
+                            <span className="sub-text">Tài khoản bị khóa</span>
                           )}
-                        </div>
-                        <div className="perm-actions">
-                          {editing?.user_id === p.user_id ? (
-                            <form
-                              className="window-form"
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                void put(
-                                  `kits/${deviceId}/permissions/${p.user_id}`,
-                                  {
-                                    status: "active",
-                                    valid_from: fromLocalInput(window.from, editing.valid_from),
-                                    valid_until: fromLocalInput(window.until, editing.valid_until),
-                                  },
-                                  `Đã cấp quyền cho ${p.display_name}.`,
-                                );
-                              }}
-                            >
-                              <label className="field-label">
-                                Từ
-                                <input
-                                  type="datetime-local"
-                                  value={window.from}
-                                  onChange={(e) => setWindow({ ...window, from: e.target.value })}
-                                />
-                              </label>
-                              <label className="field-label">
-                                Đến
-                                <input
-                                  type="datetime-local"
-                                  value={window.until}
-                                  onChange={(e) => setWindow({ ...window, until: e.target.value })}
-                                />
-                              </label>
-                              <span className="sub-text">Để trống nghĩa là không giới hạn.</span>
-                              <div className="row-actions">
-                                <button className="btn btn-primary btn-sm" disabled={busy}>
-                                  Cấp quyền
-                                </button>
-                                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(undefined)}>
-                                  Hủy
-                                </button>
-                              </div>
-                            </form>
-                          ) : (
-                            <div className="row-actions">
+                          {p.permission === "expired" && (
+                            <>
+                              <span className="sub-text">
+                                Chưa có hiệu lực hoặc đã hết hạn
+                              </span>
                               <button
                                 type="button"
-                                className="btn btn-secondary btn-sm"
+                                className="cancel-window"
                                 disabled={busy}
-                                onClick={() => {
-                                  setEditing(p);
-                                  setWindow({ from: toLocalInput(p.valid_from), until: toLocalInput(p.valid_until) });
-                                }}
+                                onClick={() =>
+                                  void put(path, { status: "revoked" })
+                                }
                               >
-                                {p.permission === "none" || p.permission === "revoked" ? "Cấp quyền" : "Đổi khung giờ"}
+                                Hủy quyền theo lịch
                               </button>
-                              {(p.permission === "active" || p.permission === "expired") && (
-                                <button
-                                  type="button"
-                                  className="btn btn-danger-ghost btn-sm"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void put(
-                                      `kits/${deviceId}/permissions/${p.user_id}`,
-                                      { status: "revoked" },
-                                      `Đã thu hồi quyền của ${p.display_name}.`,
-                                    )
-                                  }
-                                >
-                                  Thu hồi
-                                </button>
-                              )}
-                            </div>
+                            </>
                           )}
-                        </div>
-                      </li>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="permission-switch"
+                            role="switch"
+                            aria-label={`Quyền mở cửa của ${p.display_name}`}
+                            aria-checked={granted}
+                            aria-disabled={busy || undefined}
+                            disabled={!granted && p.user_status !== "active"}
+                            onClick={() => {
+                              if (!busy)
+                                void put(path, {
+                                  status: granted ? "revoked" : "active",
+                                });
+                            }}
+                          />
+                        </td>
+                      </tr>
                     );
                   })}
-            </ul>
+                </tbody>
+              </table>
+            </div>
           )}
         </>
       )}

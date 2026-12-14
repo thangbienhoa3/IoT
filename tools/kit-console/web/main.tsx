@@ -24,7 +24,6 @@ import {
 } from "./icons.js";
 import { api, errorText, pollVisible, showTime } from "./api.js";
 import { AccessPanel } from "./access-panel.js";
-import { AutoUnlockPanel } from "./auto-unlock-panel.js";
 import { DoorPanel } from "./door-panel.js";
 import { OverviewPanel } from "./overview-panel.js";
 import type { DoorPresence } from "../src/mqtt-protocol.js";
@@ -972,21 +971,13 @@ function Dashboard({
               )}
 
               {effectiveTab === "door" && (
-                <>
-                  <AutoUnlockPanel
-                    key={`auto-${device.id}`}
-                    deviceId={device.id}
-                    csrf={session.csrf_token}
-                    endSession={endSession}
-                  />
-                  <DoorPanel
-                    key={device.id}
-                    device={device}
-                    fresh={fresh}
-                    csrf={session.csrf_token}
-                    endSession={endSession}
-                  />
-                </>
+                <DoorPanel
+                  key={device.id}
+                  device={device}
+                  fresh={fresh}
+                  csrf={session.csrf_token}
+                  endSession={endSession}
+                />
               )}
 
               {effectiveTab === "device" && (

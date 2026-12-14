@@ -86,7 +86,7 @@ export class AccessService {
       if (user) (where += " AND fe.user_id=?"), args.push(user);
       parts.push(`SELECT fe.received_at AS at, SUBSTRING(fe.event_type,6) AS type,
           fe.user_id, u.display_name, NULL AS actor, ae.result AS access_result,
-          ae.deny_reason, dc.status AS door_status, dc.error_code AS door_error,
+          ae.deny_reason, dc.status AS door_status, dc.error_code AS door_error, dc.duration_ms,
           fe.score, fe.margin, fe.event_id AS ref_id
         FROM face_events fe
         LEFT JOIN users u ON u.id=fe.user_id
@@ -99,7 +99,7 @@ export class AccessService {
       const where = "dc.device_id=? AND dc.trigger_source='manual'" + range("dc.issued_at");
       parts.push(`SELECT dc.issued_at AS at, 'remote' AS type, NULL AS user_id,
           NULL AS display_name, a.username AS actor, NULL AS access_result,
-          NULL AS deny_reason, dc.status AS door_status, dc.error_code AS door_error,
+          NULL AS deny_reason, dc.status AS door_status, dc.error_code AS door_error, dc.duration_ms,
           NULL AS score, NULL AS margin, dc.id AS ref_id
         FROM door_commands dc LEFT JOIN admin_accounts a ON a.id=dc.account_id
         WHERE ${where}`);
@@ -115,6 +115,7 @@ export class AccessService {
       access_result: string | null;
       deny_reason: string | null;
       door_status: string | null;
+      duration_ms: number | null;
       door_error: string | null;
       score: number | null;
       margin: number | null;
@@ -131,6 +132,7 @@ export class AccessService {
         display_name: r.display_name,
         actor: r.actor,
         result: outcome(r),
+        duration_ms: r.duration_ms,
         reason: r.deny_reason ?? r.door_error,
         score: r.score === null ? null : Number(r.score),
         margin: r.margin === null ? null : Number(r.margin),

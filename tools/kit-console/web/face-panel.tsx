@@ -1,6 +1,8 @@
+import { Pager } from "./pager.js";
 import {
   useEffect,
   useId,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -12,8 +14,14 @@ import type {
   FacePoseTag,
   FacePresence,
 } from "../src/mqtt-protocol.js";
-import { api, ApiError, errorText, pollVisible, showTime } from "./api.js";
-import { AlertCircleIcon, RefreshIcon } from "./icons.js";
+import { api, ApiError, errorText, pollVisible, sampleTime } from "./api.js";
+import {
+  AlertCircleIcon,
+  CheckCircleIcon,
+  RefreshIcon,
+  TrashIcon,
+} from "./icons.js";
+import { groupTemplates, type FaceTemplate } from "./face-templates.js";
 import { InfoTip, type InfoTipItem } from "./info-tip.js";
 
 const storeMetricGlossary: readonly InfoTipItem[] = [
@@ -113,15 +121,6 @@ type KitUser = {
   template_count: number;
 };
 
-type FaceTemplate = {
-  store_epoch: number;
-  template_id: number;
-  user_id: string;
-  pose_tag: FacePoseTag | null;
-  display_name: string | null;
-  enrolled_at: string | null;
-};
-
 const poseLabels: Record<FacePoseTag, string> = {
   front: "Thẳng",
   left: "Trái",
@@ -138,6 +137,7 @@ const enrollTimeouts: Record<FaceEnrollMode, { initial: string; max: number }> =
 
 type FaceEvent = {
   event_id: string;
+  store_epoch: number;
   event_type: "face.recognized" | "face.unknown" | "face.ambiguous";
   user_id: string | null;
   display_name: string | null;
@@ -274,40 +274,48 @@ function FaceTable({
   children,
 }: {
   title: string;
-  count?: number;
+  count: number;
   headers: string[];
   empty: string;
   children: ReactNode[];
 }) {
+  const [pageSize, setPageSize] = useState(5);
+  const [page, setPage] = useState(0);
+  const current = Math.min(page, Math.max(0, Math.ceil(count / pageSize) - 1));
+  const start = current * pageSize;
   return (
     <div className="section-block">
       <div className="section-head">
         <h3 className="section-title">
           {title}
-          {typeof count === "number" && (
-            <span className="section-count">({count})</span>
-          )}
+          <span className="section-count">{count} gần nhất</span>
         </h3>
       </div>
       {children.length > 0 ? (
-        <div
-          className="table-wrap table-wrap-scroll"
-          tabIndex={0}
-          role="region"
-          aria-label={title}
-        >
-          <table className="face-table">
-            <thead>
-              <tr>
-                {headers.map((header) => (
-                  <th key={header} scope="col">
-                    {header}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>{children}</tbody>
-          </table>
+        <div role="region" aria-label={title}>
+          <div className="table-wrap">
+            <table className="face-table">
+              <thead>
+                <tr>
+                  {headers.map((header) => (
+                    <th key={header} scope="col">
+                      {header}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>{children.slice(start, start + pageSize)}</tbody>
+            </table>
+          </div>
+          {count > 5 && (
+            <Pager
+              page={current}
+              pageSize={pageSize}
+              hasMore={start + pageSize < count}
+              setPage={setPage}
+              setPageSize={setPageSize}
+            />
+          )}
         </div>
       ) : (
         <p className="hint">{empty}</p>
@@ -344,6 +352,19 @@ export function FacePanel(props: PanelProps) {
 
 function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
   const path = `kits/${encodeURIComponent(device.id)}`;
+  const directoryRef = useRef<HTMLDetailsElement>(null);
+  const [query, setQuery] = useState("");
+  const [incompleteOnly, setIncompleteOnly] = useState(false);
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  const cancelDelete = useRef<HTMLButtonElement>(null);
+  const deleteTitle = useId();
+  const [deletion, setDeletion] = useState<{
+    stamp: StoreStamp;
+    name: string;
+    id: string;
+    count: number;
+    template?: FaceTemplate;
+  }>();
   const nameInputId = useId();
   const timeoutInputId = useId();
   const wipeInputId = useId();
@@ -372,6 +393,18 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
   const [recovery, setRecovery] = useState(false);
 
   const status = data?.status;
+  const directory = new Map<
+    string,
+    { user?: KitUser; templates: FaceTemplate[] }
+  >();
+  for (const user of data?.users ?? [])
+    directory.set(user.user_id, { user, templates: [] });
+  for (const template of status?.templates ?? []) {
+    const group = directory.get(template.user_id);
+    if (group) group.templates.push(template);
+    else directory.set(template.user_id, { templates: [template] });
+  }
+
   const submittedInHistory = status?.commands.find(
     (command) => command.id === submitted?.id,
   );
@@ -447,6 +480,24 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
   const canMutate =
     canSend && !rollback && !syncRequired && !working && !otaBlocked;
   const normalStore = canMutate && face?.health === "healthy";
+  const canDelete =
+    normalStore && deletion && stamp && sameStamp(deletion.stamp, stamp);
+  const search = query.trim().toLowerCase();
+  const filtered = !!search || incompleteOnly;
+  const people = Array.from(directory, ([id, { user, templates }]) => ({
+    id,
+    user,
+    templates,
+    name:
+      user?.display_name ??
+      templates[0]?.display_name ??
+      "Người dùng chưa liên kết",
+    ...groupTemplates(templates, stamp?.epoch),
+  })).filter(
+    (person) =>
+      person.name.toLowerCase().includes(search) &&
+      (!incompleteOnly || person.poseCount < 5),
+  );
   const canEnroll = normalStore && face.camera_ok;
   const canWipe = canMutate && !!face && face.health !== "key_missing";
   const nameBytes = byteLength(name);
@@ -535,7 +586,8 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
     if (!validName) return;
     void post<KitUser>("users", { display_name: name }, () => {
       setName("");
-      setNotice("Đã thêm người dùng vào danh bạ kit.");
+      if (directoryRef.current) directoryRef.current.open = true;
+      setNotice("Đã thêm người dùng.");
     });
   }
 
@@ -558,6 +610,160 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
     wipeMatches &&
     confirmation === device.id &&
     (!recoveryAvailable || recovery);
+
+  function renderPerson({
+    id,
+    user,
+    templates,
+    name,
+    registrations,
+    legacy,
+    pending,
+    poseCount,
+  }: (typeof people)[number]) {
+    const count = templates.length - pending.length;
+    function askDelete(template?: FaceTemplate) {
+      if (!stamp) return;
+      setDeletion({ stamp, name, count, id, template });
+      deleteDialog.current?.showModal();
+      cancelDelete.current?.focus();
+    }
+    function sample(template: FaceTemplate) {
+      const pose = template.pose_tag && poseLabels[template.pose_tag];
+      const waiting = template.store_epoch !== stamp?.epoch;
+      return (
+        <li key={template.store_epoch + "-" + template.template_id}>
+          {pose && !waiting && <CheckCircleIcon />}
+          <div>
+            <strong>{pose || "Mẫu cũ (chưa gắn góc)"}</strong>
+            <div className="face-actions">
+              <span className="sub-text">#{template.template_id}</span>
+              {(!pose || waiting) && (
+                <span className="badge badge-neutral">
+                  Epoch {template.store_epoch}
+                </span>
+              )}
+              {waiting && (
+                <span className="badge badge-warn">Chờ đối soát</span>
+              )}
+            </div>
+            {!pose && (
+              <span className="sub-text">
+                Ghi nhận lúc {sampleTime(template.enrolled_at)}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            className="btn btn-danger-ghost btn-sm"
+            disabled={!normalStore || waiting}
+            aria-label={`Xóa mẫu ${pose ? "góc " + pose : "cũ #" + template.template_id} của ${name}`}
+            onClick={() => askDelete(template)}
+          >
+            <TrashIcon />
+          </button>
+        </li>
+      );
+    }
+    return (
+      <details key={id} className="face-person">
+        <summary>
+          <span className="face-actions">
+            <strong>{name}</strong>
+            <span
+              className={`badge badge-${poseCount === 5 ? "completed" : "warn"}`}
+            >
+              {poseCount}/5 góc
+              {poseCount < 5 && ` · Thiếu ${5 - poseCount} góc`}
+            </span>
+            {user && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={!canEnroll || user.status !== "active"}
+                onClick={() => {
+                  const mode = multiSupported ? "multi_5" : "single";
+                  setEnrollUser(user);
+                  setEnrollMode(mode);
+                  setTimeoutValue(enrollTimeouts[mode].initial);
+                }}
+              >
+                Đăng ký khuôn mặt
+              </button>
+            )}
+          </span>
+          {user && count > 0 && poseCount < 5 && (
+            <span className="sub-text">
+              Xóa mẫu cũ rồi đăng ký lại đủ 5 góc
+            </span>
+          )}
+        </summary>
+        <div className="face-actions">
+          <span className="sub-text" title={id}>
+            {shortId(id)} · {templates.length} mẫu
+          </span>
+          {window.isSecureContext && navigator.clipboard && (
+            <button
+              className="btn btn-ghost btn-sm"
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(id);
+                  setNotice("Đã sao chép ID.");
+                } catch {
+                  setActionError("Không thể sao chép ID.");
+                }
+              }}
+            >
+              Sao chép ID
+            </button>
+          )}
+        </div>
+        {!templates.length && <p className="hint">Chưa lưu mẫu khuôn mặt.</p>}
+        {Array.from(registrations, ([key, group]) => (
+          <div key={key}>
+            <p className="face-actions">
+              Đăng ký lúc {sampleTime(group[0]!.enrolled_at)}
+              <span className="badge badge-neutral">
+                Epoch {group[0]!.store_epoch}
+              </span>
+            </p>
+            <ul className="face-samples">
+              {Object.entries(poseLabels).map(([tag, label]) => {
+                const matches = group.filter((t) => t.pose_tag === tag);
+                return matches.length ? (
+                  matches.map(sample)
+                ) : (
+                  <li key={tag} className="sub-text">
+                    {label}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
+        {(legacy.length > 0 || pending.length > 0) && (
+          <ul className="face-samples">
+            {legacy.map(sample)}
+            {pending.map(sample)}
+          </ul>
+        )}
+        {user && user.template_count > 0 && count > 0 && (
+          <div className="danger-strip">
+            <button
+              type="button"
+              className="btn btn-danger-ghost btn-sm"
+              disabled={!normalStore}
+              onClick={() => askDelete()}
+            >
+              <TrashIcon />
+              Xóa toàn bộ mẫu
+            </button>
+          </div>
+        )}
+      </details>
+    );
+  }
 
   const syncStateLabel = rollback
     ? "Phát hiện lùi kho"
@@ -747,8 +953,7 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
                 aria-pressed={subView === "directory"}
                 onClick={() => setSubView("directory")}
               >
-                Danh bạ &amp; mẫu ({data.users.length} /{" "}
-                {data.status.templates.length})
+                Quản lý người dùng
               </button>
               <button
                 type="button"
@@ -756,8 +961,7 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
                 aria-pressed={subView === "history"}
                 onClick={() => setSubView("history")}
               >
-                Lịch sử nhận diện &amp; lệnh ({data.events.length} /{" "}
-                {commands.length})
+                Lịch sử nhận diện &amp; lệnh
               </button>
             </div>
           </div>
@@ -767,7 +971,7 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
               <form className="face-inline-form" onSubmit={createUser}>
                 <div className="field">
                   <label className="field-label" htmlFor={nameInputId}>
-                    Thêm người dùng vào danh bạ kit
+                    Thêm người dùng
                   </label>
                   <input
                     id={nameInputId}
@@ -913,118 +1117,122 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
                 </div>
               )}
 
-              <FaceTable
-                title="Danh bạ của kit"
-                count={data.users.length}
-                headers={["Người dùng", "Số mẫu", "Thao tác"]}
-                empty="Danh bạ chưa có người dùng."
+              <details className="face-directory" ref={directoryRef}>
+                <summary>
+                  <span className="section-title">Danh sách người dùng</span>{" "}
+                  <span className="section-count">
+                    {data.users.length} người · {data.status.templates.length}{" "}
+                    mẫu
+                  </span>
+                </summary>
+                <div className="face-inline-form">
+                  <label className="field">
+                    <span className="field-label">Tìm theo tên</span>
+                    <input
+                      type="search"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                    />
+                  </label>
+                  <label className="face-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={incompleteOnly}
+                      onChange={(e) => setIncompleteOnly(e.target.checked)}
+                    />
+                    Chỉ hiện người thiếu mẫu
+                  </label>
+                </div>
+                {directory.size === 0 && !filtered && (
+                  <p className="hint">Kit chưa có người dùng.</p>
+                )}
+                {filtered && !people.length && (
+                  <div className="face-actions">
+                    <p>Không có người phù hợp</p>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        setQuery("");
+                        setIncompleteOnly(false);
+                      }}
+                    >
+                      Xóa bộ lọc
+                    </button>
+                  </div>
+                )}
+                {people.map(renderPerson)}
+              </details>
+              <dialog
+                className="door-dialog"
+                ref={deleteDialog}
+                aria-labelledby={deleteTitle}
+                onClose={() => setDeletion(undefined)}
               >
-                {data.users.map((user) => (
-                  <tr key={user.user_id}>
-                    <td>
-                      <strong>{user.display_name}</strong>
-                      <span className="sub-text mono" title={user.user_id}>
-                        {shortId(user.user_id)}
-                      </span>
-                    </td>
-                    <td className="tabular">{user.template_count}</td>
-                    <td>
-                      <div className="face-actions">
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          disabled={!canEnroll || user.status !== "active"}
-                          onClick={() => {
-                            const mode = multiSupported ? "multi_5" : "single";
-                            setEnrollUser(user);
-                            setEnrollMode(mode);
-                            setTimeoutValue(enrollTimeouts[mode].initial);
-                          }}
-                        >
-                          Đăng ký khuôn mặt
-                        </button>
-                        {user.template_count > 0 && (
-                          <button
-                            type="button"
-                            className="btn btn-danger-ghost btn-sm"
-                            disabled={!normalStore}
-                            onClick={() => {
-                              if (
-                                window.confirm(
-                                  `Xóa toàn bộ mẫu của ${user.display_name} trên kit này?`,
-                                )
-                              )
-                                mutate(
-                                  `users/${encodeURIComponent(user.user_id)}/delete`,
-                                  {},
-                                );
-                            }}
-                          >
-                            Xóa toàn bộ mẫu
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </FaceTable>
-
-              <FaceTable
-                title="Mẫu khuôn mặt đang lưu"
-                count={data.status.templates.length}
-                headers={[
-                  "Mẫu",
-                  "Người dùng",
-                  "Góc mặt",
-                  "Epoch",
-                  "Đăng ký lúc",
-                  "Thao tác",
-                ]}
-                empty="Chưa có mẫu khuôn mặt trong danh mục."
-              >
-                {data.status.templates.map((template) => (
-                  <tr key={`${template.store_epoch}-${template.template_id}`}>
-                    <td className="mono tabular">#{template.template_id}</td>
-                    <td>
-                      {template.display_name ?? "Người dùng ngoài danh bạ"}
-                      <span className="sub-text mono" title={template.user_id}>
-                        {shortId(template.user_id)}
-                      </span>
-                    </td>
-                    <td>
-                      {template.pose_tag ? poseLabels[template.pose_tag] : "—"}
-                    </td>
-                    <td className="mono tabular">{template.store_epoch}</td>
-                    <td className="tabular">
-                      {template.enrolled_at
-                        ? showTime(template.enrolled_at)
-                        : "—"}
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="btn btn-danger-ghost btn-sm"
-                        disabled={
-                          !normalStore || template.store_epoch !== stamp?.epoch
-                        }
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              `Xóa mẫu #${template.template_id} khỏi kit này?`,
-                            )
-                          )
-                            mutate(
-                              `templates/${template.template_id}/delete`,
-                              {},
-                            );
-                        }}
-                      >
-                        Xóa mẫu
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </FaceTable>
+                <h3 className="section-title" id={deleteTitle}>
+                  Xác nhận xóa mẫu
+                </h3>
+                {deletion &&
+                  (deletion.template ? (
+                    <>
+                      <p>
+                        Xóa mẫu #{deletion.template.template_id}
+                        {deletion.template.pose_tag &&
+                          " góc " + poseLabels[deletion.template.pose_tag]}{" "}
+                        của {deletion.name} khỏi kit này?
+                      </p>
+                      {deletion.template.pose_tag && (
+                        <p className="alert alert-warn">
+                          Không thể đăng ký bù riêng góc này; muốn đủ 5 góc phải
+                          xóa hết và đăng ký lại.
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <p>
+                      Xóa {deletion.count} mẫu của {deletion.name}? Người này sẽ
+                      không mở cửa bằng khuôn mặt trên kit này cho đến khi đăng
+                      ký lại.
+                    </p>
+                  ))}
+                {deletion && !canDelete && (
+                  <p className="hint">
+                    Kho đã thay đổi hoặc chưa sẵn sàng. Hãy đóng và kiểm tra
+                    lại.
+                  </p>
+                )}
+                <div className="form-actions">
+                  <button
+                    type="button"
+                    ref={cancelDelete}
+                    className="btn btn-secondary"
+                    onClick={() => deleteDialog.current?.close()}
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger-ghost"
+                    disabled={!canDelete}
+                    onClick={() => {
+                      if (!deletion || !canDelete) return;
+                      deleteDialog.current?.close();
+                      if (deletion.template)
+                        mutate(
+                          `templates/${deletion.template.template_id}/delete`,
+                          {},
+                        );
+                      else
+                        mutate(
+                          `users/${encodeURIComponent(deletion.id)}/delete`,
+                          {},
+                        );
+                    }}
+                  >
+                    Xác nhận xóa
+                  </button>
+                </div>
+              </dialog>
 
               <section
                 className="face-danger"
@@ -1132,112 +1340,139 @@ function FaceControls({ device, fresh, csrf, endSession }: PanelProps) {
               <FaceTable
                 title="Lịch sử nhận diện"
                 count={data.events.length}
-                headers={[
-                  "Sự kiện",
-                  "Kết quả",
-                  "Xảy ra trên kit",
-                  "Máy chủ nhận",
-                ]}
+                headers={["Sự kiện", "Kết quả", "Thời điểm"]}
                 empty="Chưa có sự kiện nhận diện."
               >
-                {data.events.map((event) => (
-                  <tr key={event.event_id}>
-                    <td>
-                      <span
-                        className={`badge badge-${eventLabels[event.event_type].tone}`}
-                      >
-                        {eventLabels[event.event_type].label}
-                      </span>
-                    </td>
-                    <td>
-                      {event.user_id && (
-                        <span title={event.user_id}>
-                          {event.display_name ?? shortId(event.user_id)}{" "}
+                {data.events.map((event) => {
+                  const pose = data.status.templates.find(
+                    (t) =>
+                      t.template_id === event.template_id &&
+                      t.store_epoch === event.store_epoch &&
+                      t.user_id === event.user_id,
+                  )?.pose_tag;
+                  const details = [
+                    pose && poseLabels[pose],
+                    event.template_id !== null && `#${event.template_id}`,
+                    event.score !== null && `Điểm ${event.score.toFixed(3)}`,
+                    event.margin !== null &&
+                      `Chênh lệch ${event.margin.toFixed(3)}`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
+                  const delay = event.occurred_at
+                    ? Math.abs(
+                        Date.parse(event.received_at) -
+                          Date.parse(event.occurred_at),
+                      ) / 1000
+                    : null;
+                  const label = eventLabels[event.event_type];
+                  return (
+                    <tr key={event.event_id}>
+                      <td>
+                        <span className={`badge badge-${label.tone}`}>
+                          {label.label}
                         </span>
-                      )}
-                      {event.template_id !== null && (
-                        <span className="mono tabular">
-                          Mẫu #{event.template_id}
-                        </span>
-                      )}
-                      {(event.score !== null || event.margin !== null) && (
-                        <span className="sub-text tabular">
-                          {event.score !== null && (
-                            <span>Điểm {event.score.toFixed(3)} </span>
-                          )}
-                          {event.margin !== null && (
-                            <span>· Chênh lệch {event.margin.toFixed(3)}</span>
-                          )}
-                        </span>
-                      )}
-                      {!event.user_id &&
-                        event.score === null &&
-                        event.margin === null &&
-                        "—"}
-                    </td>
-                    <td className="tabular">
-                      {event.occurred_at
-                        ? showTime(event.occurred_at)
-                        : "Chưa đồng bộ giờ SNTP"}
-                    </td>
-                    <td className="tabular">{showTime(event.received_at)}</td>
-                  </tr>
-                ))}
+                      </td>
+                      <td>
+                        {event.user_id && (
+                          <strong title={event.user_id}>
+                            {event.display_name ?? shortId(event.user_id)}
+                          </strong>
+                        )}
+                        {details && (
+                          <span className="sub-text tabular">{details}</span>
+                        )}
+                        {!event.user_id && !details && "—"}
+                      </td>
+                      <td className="tabular">
+                        {sampleTime(
+                          event.occurred_at ?? event.received_at,
+                          true,
+                        )}
+                        {delay === null ? (
+                          <span className="sub-text">Kit chưa đồng bộ giờ</span>
+                        ) : (
+                          delay > 5 && (
+                            <span className="sub-text">
+                              Máy chủ nhận trễ {Math.round(delay)} giây
+                            </span>
+                          )
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </FaceTable>
 
               <FaceTable
                 title="Lịch sử thao tác Face AI"
                 count={commands.length}
-                headers={[
-                  "Lệnh",
-                  "Trạng thái",
-                  "Kết quả / lỗi",
-                  "Tạo lúc",
-                  "Kết thúc lúc",
-                ]}
+                headers={["Lệnh", "Trạng thái", "Kết quả / lỗi", "Thời điểm"]}
                 empty="Chưa có thao tác nào được ghi nhận."
               >
-                {commands.map((command) => (
-                  <tr key={command.id}>
-                    <td>{commandLabels[command.command_type]}</td>
-                    <td>
-                      <span
-                        className={`badge badge-${command.status === "unconfirmed" ? "warn" : command.status === "capturing" ? "info" : command.status}`}
-                      >
-                        {statusLabels[command.status]}
-                      </span>
-                    </td>
-                    <td>
-                      {command.result_template_id !== null && (
-                        <div className="tabular">
-                          Mẫu #{command.result_template_id}
-                        </div>
-                      )}
-                      {command.result_removed !== null && (
-                        <div className="tabular">
-                          Đã xóa {command.result_removed} mẫu
-                        </div>
-                      )}
-                      {command.error_code && (
-                        <div>
-                          {errorLabels.get(command.error_code) ??
-                            "Kit trả về lỗi."}{" "}
-                          <code className="mono">{command.error_code}</code>
-                        </div>
-                      )}
-                      {command.result_template_id === null &&
-                        command.result_removed === null &&
-                        !command.error_code &&
-                        "—"}
-                    </td>
-                    <td className="tabular">{showTime(command.issued_at)}</td>
-                    <td className="tabular">
-                      {command.finished_at
-                        ? showTime(command.finished_at)
-                        : "—"}
-                    </td>
-                  </tr>
-                ))}
+                {commands.map((command) => {
+                  const user = data.users.find(
+                    (u) => u.user_id === command.user_id,
+                  );
+                  const count = command.result_template_count ?? 0;
+                  const result =
+                    command.command_type === "face.enroll" && count > 1
+                      ? `Đã lưu ${count} mẫu`
+                      : command.result_template_id !== null
+                        ? `Mẫu #${command.result_template_id}`
+                        : null;
+                  return (
+                    <tr key={command.id}>
+                      <td>{commandLabels[command.command_type]}</td>
+                      <td>
+                        <span
+                          className={`badge badge-${command.status === "unconfirmed" ? "warn" : command.status === "capturing" ? "info" : command.status}`}
+                        >
+                          {statusLabels[command.status]}
+                        </span>
+                      </td>
+                      <td>
+                        {user && (
+                          <strong title={user.user_id}>
+                            {user.display_name}
+                          </strong>
+                        )}
+                        {result && <div className="tabular">{result}</div>}
+                        {command.result_removed !== null && (
+                          <div className="tabular">
+                            Đã xóa {command.result_removed} mẫu
+                          </div>
+                        )}
+                        {command.error_code && (
+                          <div>
+                            {errorLabels.get(command.error_code) ??
+                              "Kit trả về lỗi."}{" "}
+                            <code className="mono">{command.error_code}</code>
+                          </div>
+                        )}
+                        {!user &&
+                          !result &&
+                          command.result_removed === null &&
+                          !command.error_code &&
+                          "—"}
+                      </td>
+                      <td className="tabular">
+                        {sampleTime(command.issued_at, true)}
+                        {command.finished_at && (
+                          <span className="sub-text">
+                            mất{" "}
+                            {Math.round(
+                              (Date.parse(command.finished_at) -
+                                Date.parse(command.issued_at)) /
+                                1000,
+                            )}{" "}
+                            giây
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </FaceTable>
             </>
           )}

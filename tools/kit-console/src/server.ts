@@ -489,7 +489,7 @@ export async function createServer(options: {
         return reply.code(202).send(command);
       },
     );
-    app.get<{ Params: { id: string }; Querystring: { limit?: string } }>(
+    app.get<{ Params: { id: string }; Querystring: { limit?: string; offset?: string } }>(
       "/api/kits/:id/door/commands",
       async (req) =>
         service.run(() =>
@@ -498,6 +498,7 @@ export async function createServer(options: {
             req.params.id,
             req.query.limit,
             service.mqtt,
+            req.query.offset,
           ),
         ),
     );

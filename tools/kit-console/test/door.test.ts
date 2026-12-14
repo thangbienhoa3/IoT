@@ -355,7 +355,14 @@ test("Door API giới hạn 6 lệnh/phút và DB rollback trước publish", as
     await until(async () => (await f.row(id))?.status === "completed");
   }
   rejection(await f.unlock(), 429, "DOOR_RATE_LIMITED");
-  assert.equal((await f.history("?limit=3")).json().commands.length, 3);
+  const first = (await f.history("?limit=5&offset=0")).json();
+  const last = (await f.history("?limit=5&offset=5")).json();
+  assert.equal(first.commands.length, 5);
+  assert.equal(first.has_more, true);
+  assert.equal(last.commands.length, 1);
+  assert.equal(last.has_more, false);
+  assert.deepEqual([...first.commands, ...last.commands], (await f.history()).json().commands);
+  rejection(await f.history("?offset=-1"), 400, "INVALID_REQUEST");
   rejection(await f.history("?limit=101"), 400, "INVALID_REQUEST");
   f.moveClock(60001);
   assert.equal((await f.unlock({ confirm: "MO-CUA" })).statusCode, 202);
@@ -413,6 +420,7 @@ test("Simulator MQTT phát triggered, completed và mã lỗi giả lập", asyn
     if (!result) {
       await until(() => f.service.mqtt?.state(device).door?.state === "locked");
       assert.equal((await f.history()).json().block_reason, "DOOR_COOLDOWN");
+      assert.equal((await f.history("?offset=5")).json().block_reason, "DOOR_COOLDOWN");
     }
     sim.stop();
     await until(() => !sim.client.connected);
