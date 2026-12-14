@@ -25,7 +25,7 @@ bash scripts/kit-console-local.sh start
 
 Script dùng bộ MariaDB tại `/opt/homebrew/opt/mariadb@10.6/bin`, có thể chỉ định `MARIADB_BIN` cho đường dẫn khác (cần `../scripts/mariadb-install-db`). Tạo cụm riêng tại `.local/kit-console/mariadb`, chỉ Unix socket, không TCP, thư mục 0700. Tài khoản root/app local không có password và dựa vào quyền thư mục của tài khoản OS; không dùng cách này cho hosting/production. Database `door_local`, app user `kit_console_local` được cấp quyền theo cột, không DELETE/TRUNCATE/DDL.
 
-Lần đầu tạo database mới, chạy migration MariaDB 1–7 và grants. Lần sau dùng dữ liệu cũ, kiểm tra phiên bản; không tự migration/reset. `database` chỉ chạy MariaDB, `status` kiểm tra server. `start` chạy backend 8080; chỉ mở một backend trên cổng này. Dự án chỉ duy trì MariaDB; công cụ nhập và dữ liệu local SQLite/PostgreSQL cũ đã được gỡ theo xác nhận của người dùng.
+Lần đầu tạo database mới, chạy migration MariaDB 1–10 và grants. Lần sau dùng dữ liệu cũ, kiểm tra phiên bản; không tự migration/reset. `database` chỉ chạy MariaDB, `status` kiểm tra server. `start` chạy backend 8080; chỉ mở một backend trên cổng này. Dự án chỉ duy trì MariaDB; công cụ nhập và dữ liệu local SQLite/PostgreSQL cũ đã được gỡ theo xác nhận của người dùng.
 
 Mở `http://localhost:8080` trên laptop. Kit dùng `http://<IPv4-LAN-laptop>:8080`. HTTP/WS LAN chưa mã hóa. Trang quản trị dùng tài khoản và cookie phiên.
 
@@ -159,7 +159,7 @@ Sự kiện chứa payload object, không credential broker/token. Trước khi 
 
 ## D5 — Đăng nhập và quản lý kit theo tài khoản
 
-1. Với database cũ, dừng backend, sao lưu và xác nhận đúng database đích. Chạy `KIT_MIGRATION_UPGRADE=1 npm --prefix tools/kit-console run db:migrate` bằng tài khoản migrator để áp dụng các migration còn thiếu đến schema 7. Với database trống dùng `db:migrate` mặc định. Cấp lại quyền runtime bằng `db:grant-local` hoặc cơ chế tương ứng của hosting. Runtime đọc tài khoản/ownership và chỉ thêm hoặc thu hồi phiên.
+1. Với database cũ, dừng backend, sao lưu và xác nhận đúng database đích. Chạy `KIT_MIGRATION_UPGRADE=1 npm --prefix tools/kit-console run db:migrate` bằng tài khoản migrator để áp dụng các migration còn thiếu đến schema 10. Với database trống dùng `db:migrate` mặc định. Cấp lại quyền runtime bằng `db:grant-local` hoặc cơ chế tương ứng của hosting. Runtime đọc tài khoản/ownership và chỉ thêm hoặc thu hồi phiên.
 2. Khi backend dừng, dùng cấu hình MariaDB của quản trị viên. `KIT_ADMIN_DATABASE_URL` có thể trỏ riêng tới kết nối này. Tạo tài khoản bằng `npm --prefix tools/kit-console run admin -- create <username>`, đọc mật khẩu qua stdin (kết thúc bằng EOF trên pipe) hoặc `KIT_ADMIN_PASSWORD` được cấp từ ngoài shell history. Chọn mật khẩu riêng đủ mạnh. Username phân biệt hoa thường và dùng 1–64 chữ ASCII, chữ số, dấu gạch ngang hoặc gạch dưới.
 3. Dùng `npm --prefix tools/kit-console run admin -- grant <username> <device_id>` hoặc thay `grant` bằng `revoke`. Kit phải có hàng trong registry trước khi gán. Với kit mới, dùng chế độ WebSocket trong LAN để đăng ký, dừng backend để gán quyền, rồi khởi động lại ở chế độ WebSocket và ghép nối bằng mã trên LCD. Sau khi ghép nối, có thể chuyển sang MQTT bằng cùng ID. Khi đã bật MQTT, `POST /api/v1/register` trả `403 MQTT_REGISTRATION_DISABLED` và chỉ kit đã được cấp trong registry mới có thể hoạt động. CLI giữ named lock chung với backend/migration khi sửa tài khoản/quyền. Thu hồi chỉ xóa liên kết ownership, giữ dữ liệu kit và lịch sử.
 4. Khởi động backend. `KIT_WEB_ORIGIN` đặt origin trình duyệt chính xác, gồm scheme, hostname và cổng nếu không mặc định, không có dấu slash cuối. Mặc định dùng `http://localhost:<KIT_PORT>`. Khi chạy qua HTTPS, đặt origin HTTPS công khai. Cookie có Secure nếu origin HTTPS, `NODE_ENV=production` hoặc `KIT_COOKIE_SECURE=1`. `KIT_SESSION_TTL_SECONDS` mặc định 43.200, từ 1 giây đến 30 ngày.
@@ -186,22 +186,22 @@ Trên trang kit, chọn ảnh app `.bin`, nhập đúng phiên bản trong ảnh
 
 Điều kiện trước thử trên bo: đã có firmware chứa updater, bootloader **đang cài** hỗ trợ rollback, ô app hiện tại được chọn và có trạng thái `VALID`. Firmware từ build mặc định báo `disabled` hoặc `valid` và từ chối kích hoạt. Chỉ bật `CONFIG_KIT_OTA_ALLOW_ACTIVATION=y` trong build dành riêng cho bo đã kiểm tra điều kiện. Bật cờ lúc build không đổi bootloader trên bo. Xem [hướng dẫn firmware](../../firmware/kit-console/README.md#ota-qua-wi-fi).
 
-## Tự mở cửa và lịch sử ra vào (schema 9)
+## Tự mở cửa và lịch sử ra vào (schema 10)
 
-Trong tab **Cửa**, bật công tắc **Quyền mở cửa** để cấp quyền ngay đến khi thu hồi, tắt để thu hồi. Công tắc chỉ đổi trạng thái khi máy chủ xác nhận. Với quyền chưa có hiệu lực hoặc đã hết hạn, chọn **Hủy quyền theo lịch** để bỏ lịch cũ. Bật công tắc sẽ thay lịch cũ bằng quyền không giới hạn thời gian. Web không hiển thị ô mô phỏng. Lịch sử ra vào ghi kết quả cửa thật.
+Trong tab **Cửa**, bật công tắc **Quyền mở cửa** để cấp quyền ngay đến khi thu hồi, tắt để thu hồi. Công tắc chỉ đổi trạng thái khi máy chủ xác nhận. Với quyền chưa có hiệu lực hoặc đã hết hạn, chọn **Hủy quyền theo lịch** để bỏ lịch cũ. Bật công tắc sẽ thay lịch cũ bằng quyền không giới hạn thời gian. Nếu ngõ ra tắt và có lượt mô phỏng, chọn **Khóa mô phỏng** để kết thúc. Trạng thái mô phỏng chỉ lưu trong RAM của server theo phiên khởi động kit.
 
 Các bảng lịch sử ở **Cửa**, **Lịch sử ra vào** và **Khuôn mặt** mặc định hiển thị 5 dòng mỗi trang. Dùng mũi tên cuối bảng để chuyển trang. Đổi giữa 5 và 10 dòng sẽ về trang đầu và giữ bộ lọc. Hai bảng ở **Khuôn mặt** phân trang độc lập trong số bản ghi gần nhất đã tải.
 
 Cập nhật backend trước web để phân trang lệnh mở khóa. `GET /api/kits/:id/door/commands` nhận `limit` (1–100, mặc định 20) và `offset` (0–100000, mặc định 0). Trường `has_more` cho biết còn trang sau. Thời gian chờ mở khóa tính theo lệnh vừa hoàn tất, độc lập với trang đang xem.
 
-Triển khai backend trước khi cập nhật web. Tải lại các tab cũ để tránh gửi lại toàn bộ cấu hình. `PUT /api/kits/:id/door/settings` nhận một hoặc cả hai trường `auto_unlock_enabled` và `auto_unlock_duration_ms` (500–5.000 ms). Trường bỏ qua giữ giá trị đang lưu. Nếu kit chưa có cấu hình, mặc định là tắt và 3.000 ms. Khi hai phiên cùng sửa một trường, lần ghi sau có hiệu lực.
-
-Tab **Cửa** làm mới cấu hình và quyền mỗi 5 giây khi hiển thị, giữ riêng các thay đổi chưa lưu. Thống kê mở từ xa chỉ tính lệnh `triggered` hoặc `completed`. Lọc mở từ xa theo người được nhận diện trả danh sách rỗng vì lệnh do quản trị viên gửi.
+Công tắc **Bật tự mở cửa** lưu ngay qua `PUT /api/kits/:id/door/settings`, chỉ nhận `auto_unlock_enabled` kiểu boolean. Mặc định tắt. Tab **Cửa** làm mới cấu hình và quyền mỗi 5 giây. Lượt nhận diện hợp lệ khi đang mở vẫn ghi nhận quyền, không phát thêm lệnh.
 
 ## Mở khóa cửa từ xa
 
-Cập nhật backend và quyền runtime trên schema 7 trước firmware có presence `door`. Với schema cũ, dừng backend, sao lưu, dùng `KIT_MIGRATION_UPGRADE=1 npm run db:migrate --prefix tools/kit-console` bằng tài khoản migrator rồi cấp lại quyền runtime.
+Dừng backend, sao lưu DB, chạy `KIT_MIGRATION_UPGRADE=1 npm run db:migrate --prefix tools/kit-console` bằng tài khoản migrator và cấp lại quyền runtime cho schema 10. Cập nhật backend, web rồi firmware cùng đợt. Tải lại tab cũ. Kit còn giao thức cửa v1 sẽ báo cần cập nhật firmware.
 
-Trong thẻ **Cửa**, chọn thời lượng 1–5 giây và nhập `MO-CUA`. API `POST /api/kits/:id/door/unlock` yêu cầu phiên quản trị, CSRF và ownership. Body có `confirm: "MO-CUA"` và `duration_ms` nguyên 500–5.000 (mặc định 3.000). API trả `202` khi đã ghi và gửi lệnh, `409 DOOR_BUSY` khi còn lệnh hoạt động và `429 DOOR_RATE_LIMITED` khi đã tạo 6 lệnh trong phút qua. `GET /api/kits/:id/door/commands?limit=20` trả lịch sử và lý do kit chưa thể nhận lệnh. Trạng thái `completed` xác nhận ngõ ra đã trở về mức khóa. [Giao thức MQTT](../../docs/reference/kit-console-mqtt-protocol.md#mở-khóa-từ-xa--doorunlock)
+**Mở khóa** gửi `POST /api/kits/:id/door/unlock` với `{"confirm":"MO-CUA"}`. **Khóa cửa** gửi `POST /api/kits/:id/door/lock` với `{}`. Cả hai kiểm tra phiên quản trị, CSRF, quyền sở hữu, lệnh đang chờ và giới hạn 6 lệnh mỗi loại mỗi phút. Mở bằng web hoặc khuôn mặt đều giữ mở khi mất mạng. Muốn khóa từ xa phải chờ có mạng. Cảnh báo sau 10 phút không tự khóa.
 
-Để mô phỏng qua MQTT, đặt `KIT_MQTT_ENABLED=1`, `KIT_SIM_DEVICE_ID` trùng ID kit thử đã ghép nối và cấu hình TLS/ACL riêng cho kit thử ở các biến `KIT_MQTT_*` ngoài Git. Chạy `npm run simulate --prefix tools/kit-console`. Simulator phát presence, `triggered` rồi `completed`; đặt `KIT_SIM_DOOR_ERROR` thành một mã lỗi MQTT cửa (chẳng hạn `DOOR_COOLDOWN`) để thử kết quả `failed`. Dùng broker thử và kit mô phỏng riêng để tránh trùng Client ID với bo thật.
+Web đọc trạng thái ngõ ra từ heartbeat trực tiếp. Thời điểm mở lấy theo giờ phát lệnh tương ứng với `open_command_id`, nếu thiếu thì lấy lúc backend thấy trạng thái mở. Lịch sử lệnh cũ vẫn hiện số giây. Thống kê mở từ xa chỉ tính lệnh mở thành công. [Giao thức MQTT](../../docs/reference/kit-console-mqtt-protocol.md#mở-khóa-từ-xa--doorunlock)
+
+Để mô phỏng qua MQTT, đặt `KIT_MQTT_ENABLED=1`, `KIT_SIM_DEVICE_ID` trùng ID kit thử đã ghép nối và cấu hình TLS/ACL riêng cho kit thử ở các biến `KIT_MQTT_*` ngoài Git. Chạy `npm run simulate --prefix tools/kit-console`. Simulator phát presence, trả `triggered` khi mở và `completed` khi khóa; đặt `KIT_SIM_DOOR_ERROR` thành một mã lỗi MQTT cửa (chẳng hạn `DOOR_COOLDOWN`) để thử kết quả `failed`. Dùng broker thử và kit mô phỏng riêng để tránh trùng Client ID với bo thật.

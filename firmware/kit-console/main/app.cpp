@@ -762,7 +762,6 @@ void update_snapshot() {
     const auto door = door_output::snapshot();
     cJSON_AddStringToObject(root, "door_state", door.presence.unlocked ? "unlocked" : "locked");
     cJSON_AddNumberToObject(root, "door_triggers", door.triggers);
-    cJSON_AddNumberToObject(root, "door_late_lock", door.late_locks);
     const auto delivery = mqtt_transport::diagnostics();
     cJSON_AddNumberToObject(root, "mqtt_stack_free", delivery.mqtt_stack_free);
     cJSON_AddNumberToObject(root, "mqtt_results_pending", delivery.pending);
@@ -871,8 +870,8 @@ void log_memory_health(uint64_t now) {
              static_cast<unsigned>(stack), delivery.mqtt_stack_free,
              static_cast<unsigned>(delivery.pending), delivery.counters.enqueue_failed);
     const auto door = door_output::snapshot();
-    ESP_LOGI("kit_door", "door_state=%s door_triggers=%u door_late_lock=%u",
-             door.presence.unlocked ? "unlocked" : "locked", door.triggers, door.late_locks);
+    ESP_LOGI("kit_door", "door_state=%s door_triggers=%u",
+             door.presence.unlocked ? "unlocked" : "locked", door.triggers);
 }
 #endif
 void process(const Event &e) {
@@ -1103,9 +1102,6 @@ extern "C" void app_main() {
     bool was_mqtt_online = false;
 #endif
     while (true) {
-#ifdef CONFIG_KIT_TRANSPORT_MQTT
-        door_output::tick();
-#endif
         Event e;
 #ifdef CONFIG_KIT_FACE_AI
         constexpr auto app_wait_ms = 20;

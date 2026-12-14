@@ -151,6 +151,6 @@ Khi được phép nghiệm thu riêng trên phần cứng, ghi nhận log `PEND
 
 ## Ngõ ra khóa cửa từ xa
 
-Trong profile `mqtt` hoặc `face`, `CONFIG_KIT_DOOR_LOCK_GPIO=-1` (mặc định) vô hiệu ngõ ra. Chọn chân đã xác minh trên sơ đồ bo và đặt `CONFIG_KIT_DOOR_LOCK_ACTIVE_HIGH` theo cực tính mạch fail-secure. Kit đưa chân về mức khóa trước khi bật chế độ output, giới hạn xung mở ở 5 giây, khóa lại bằng timer một lần và dùng vòng lặp chính làm dự phòng sau thêm 200 ms. OTA ép khóa và chặn lệnh mới trong khi cập nhật hoặc chờ xác minh.
+Profile `mqtt` mặc định tắt ngõ ra (`GPIO=-1`). Profile `face` dùng GPIO14, `CONFIG_KIT_DOOR_LOCK_ACTIVE_HIGH=n`, giả định mạch fail-safe cấp điện giữ khóa ở mức cao. Mở khóa ở mức thấp. Mất nguồn khóa thì chốt nhả. Khi khởi động, kit đưa GPIO về mức khóa trước khi bật output. Phải đo lại bằng LED và xác minh cực tính mạch trước khi đấu tải.
 
-Portal và UART báo `door_state`, `door_triggers` và `door_late_lock`. Các trạng thái này mô tả ngõ ra điều khiển. Phần mềm đã được kiểm thử bằng fixture và build; cần đo bậc A với LED trước khi nối relay. [Kế hoạch và các bậc nghiệm thu](../../docs/plans/ke-hoach-door-unlock.md#6-kiểm-thử)
+`door.unlock` giữ mở kể cả khi mất mạng. `door.lock`, bắt đầu OTA hoặc đổi đích MQTT đưa ngõ ra về mức khóa. Sau khi khóa lại, kit nghỉ 2 giây trước khi cho mở. Portal và UART báo `door_state`, `door_triggers`. Đây là trạng thái điều khiển, chưa có cảm biến cánh cửa. [Kế hoạch và các bậc nghiệm thu](../../docs/plans/ke-hoach-door-unlock.md#6-kiểm-thử)

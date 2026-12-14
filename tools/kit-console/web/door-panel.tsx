@@ -1,6 +1,6 @@
 import { Pager } from "./pager.js";
 import { AutoUnlockPanel } from "./auto-unlock-panel.js";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { DoorPresence } from "../src/mqtt-protocol.js";
 import { api, atTime, errorText, pollVisible } from "./api.js";
 
@@ -14,18 +14,27 @@ type DoorStatus =
   | "timed_out";
 type DoorCommand = {
   id: string;
-  duration_ms: number;
+  action: "unlock" | "lock";
+  duration_ms: number | null;
   status: DoorStatus;
   error_code: string | null;
   issued_at: string;
   trigger_source?: "manual" | "face_auto";
 };
-type DoorHistory = { has_more: boolean; commands: DoorCommand[]; block_reason: string | null };
+type DoorHistory = {
+  has_more: boolean;
+  commands: DoorCommand[];
+  block_reason: string | null;
+  lock_block_reason: string | null;
+  opened_at: string | null;
+  opened_by: string | null;
+  simulation: { opened_at: string } | null;
+};
 
 const statusLabels: Record<DoorStatus, string> = {
   pending: "Đang chờ gửi",
   sent: "Đã gửi",
-  triggered: "Đã bật ngõ ra",
+  triggered: "Đã mở khóa",
   completed: "Hoàn tất",
   failed: "Thất bại",
   unconfirmed: "Chưa xác nhận",
@@ -35,9 +44,10 @@ export const reasons: Record<string, string> = {
   MQTT_OFFLINE: "Chưa nhận được tín hiệu mới từ kit. Kiểm tra kết nối MQTT.",
   MQTT_KIT_UNCLAIMED: "Cần ghép nối kit trước khi mở khóa.",
   DOOR_DISABLED: "Kit chưa bật ngõ ra khóa cửa.",
-  DOOR_BUSY: "Chờ lệnh mở khóa kết thúc.",
+  DOOR_FIRMWARE_REQUIRED: "Cần cập nhật firmware để điều khiển cửa.",
+  DOOR_BUSY: "Chờ kit xử lý lệnh cửa.",
   DOOR_COOLDOWN: "Kit đang nghỉ 2 giây sau khi khóa lại.",
-  DOOR_RATE_LIMITED: "Đã đạt 6 lượt mở khóa trong một phút.",
+  DOOR_RATE_LIMITED: "Đã đạt 6 lệnh cùng loại trong một phút.",
   OTA_BUSY: "Kit đang cập nhật firmware.",
   OTA_PENDING_VERIFY: "Kit đang chờ xác minh firmware.",
   clock_unsynced: "Đồng hồ của kit chưa đồng bộ.",
@@ -58,7 +68,7 @@ export const reasons: Record<string, string> = {
 };
 
 const isActive = (command: DoorCommand) =>
-  ["pending", "sent", "triggered"].includes(command.status);
+  ["pending", "sent"].includes(command.status);
 
 export function DoorPanel({
   device,
@@ -80,7 +90,6 @@ export function DoorPanel({
   const path = `kits/${device.id}/door`;
   const heading = useId(),
     dialogTitle = useId(),
-    durationId = useId(),
     confirmId = useId();
   const reasonId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -96,7 +105,6 @@ export function DoorPanel({
   const [awaitingId, setAwaitingId] = useState("");
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const [duration, setDuration] = useState(3);
   const [confirmation, setConfirmation] = useState("");
 
   useEffect(
@@ -125,33 +133,58 @@ export function DoorPanel({
     [key, endSession, refresh],
   );
 
-  const reason =
-    (busy ? "Đang gửi lệnh mở khóa." : "") ||
+  const online = fresh && device.presence === "online";
+  const simulation = online && !device.door?.enabled && history?.simulation;
+  const known = online && device.door?.enabled && device.door.proto_v === 2;
+  const open = known && device.door?.state === "unlocked";
+  const since = simulation
+    ? simulation.opened_at
+    : open
+      ? history?.opened_at
+      : null;
+  const prolonged = since && Date.now() - Date.parse(since) > 600000;
+  const common =
+    (busy ? "Đang gửi lệnh." : "") ||
     (!device.paired ? reasons.MQTT_KIT_UNCLAIMED : "") ||
-    (!fresh || device.presence !== "online" ? reasons.MQTT_OFFLINE : "") ||
-    (!device.door?.enabled ? reasons.DOOR_DISABLED : "") ||
-    (device.ota_state === "busy" ? reasons.OTA_BUSY : "") ||
-    (device.ota_state === "pending_verify" ? reasons.OTA_PENDING_VERIFY : "") ||
-    (device.door?.state === "unlocked" ? "Đang mở khóa." : "") ||
+    (!online ? reasons.MQTT_OFFLINE : "") ||
+    (device.door && device.door.proto_v !== 2
+      ? reasons.DOOR_FIRMWARE_REQUIRED
+      : "") ||
+    (!device.door?.enabled && !simulation ? reasons.DOOR_DISABLED : "") ||
     (awaitingId ? reasons.DOOR_BUSY : "") ||
     historyError ||
-    (!history ? "Đang kiểm tra trạng thái lệnh." : "") ||
+    (!history ? "Đang kiểm tra trạng thái lệnh." : "");
+  const reason =
+    common ||
+    (open || simulation ? "Đang mở khóa." : "") ||
+    (device.ota_state === "busy" ? reasons.OTA_BUSY : "") ||
+    (device.ota_state === "pending_verify" ? reasons.OTA_PENDING_VERIFY : "") ||
     (history?.block_reason
       ? (reasons[history.block_reason] ?? "Chưa thể mở khóa.")
       : "");
+  const lockReason =
+    common ||
+    (!open && !simulation ? "Đã khóa." : "") ||
+    (history?.lock_block_reason
+      ? (reasons[history.lock_block_reason] ?? "Chưa thể khóa.")
+      : "");
 
-  async function unlock(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (reason || confirmation !== "MO-CUA") return;
+  async function send(action: "unlock" | "lock") {
+    if (action === "lock" ? lockReason : reason || confirmation !== "MO-CUA")
+      return;
     setBusy(true);
     setActionError("");
     try {
-      const accepted = await api<{ id: string }>(path + "/unlock", endSession, {
-        csrf,
-        body: { duration_ms: duration * 1000, confirm: confirmation },
-      });
+      const accepted = await api<{ id?: string }>(
+        path + "/" + action,
+        endSession,
+        {
+          csrf,
+          body: action === "unlock" ? { confirm: confirmation } : {},
+        },
+      );
       setPage(0);
-      setAwaitingId(accepted.id);
+      setAwaitingId(accepted.id ?? "");
       dialog.current?.close();
     } catch (failure) {
       setActionError(errorText(failure));
@@ -165,25 +198,63 @@ export function DoorPanel({
     <>
       <section className="door-control" aria-labelledby={heading}>
         <div>
-          <h3 id={heading} className="section-title">Mở cửa từ xa</h3>
-          <p id={reasonId} role="status" ref={status} tabIndex={-1} className="sub-text">
-            {reason}
+          <h3
+            id={heading}
+            className={"door-state" + (prolonged ? " door-warning" : "")}
+            aria-live="polite"
+          >
+            {simulation
+              ? "Mô phỏng đang mở"
+              : open
+                ? "Đang mở"
+                : known
+                  ? "Đã khóa"
+                  : "Chưa rõ trạng thái khóa"}
+            {since && " từ " + atTime(since).slice(0, 5)}
+            {open && history?.opened_by && ", bởi " + history.opened_by}
+            {prolonged && " · Đã quá 10 phút"}
+          </h3>
+          <p
+            id={reasonId}
+            role="status"
+            ref={status}
+            tabIndex={-1}
+            className="sub-text"
+          >
+            {(open || simulation ? lockReason : reason) ||
+              "Kit giữ mở kể cả khi mất mạng."}
           </p>
+          {actionError && !dialog.current?.open && (
+            <p role="alert">{actionError}</p>
+          )}
         </div>
-        <button
-          ref={opener}
-          className="btn btn-primary"
-          type="button"
-          disabled={!!reason}
-          aria-describedby={reasonId}
-          onClick={() => {
-            setConfirmation("");
-            setActionError("");
-            dialog.current?.showModal();
-          }}
-        >
-          Mở cửa
-        </button>
+        <div className="door-actions">
+          <button
+            ref={opener}
+            className={reason ? "btn btn-secondary" : "btn btn-primary"}
+            title={reason || undefined}
+            type="button"
+            disabled={!!reason}
+            aria-describedby={reasonId}
+            onClick={() => {
+              setConfirmation("");
+              setActionError("");
+              dialog.current?.showModal();
+            }}
+          >
+            Mở khóa
+          </button>
+          <button
+            type="button"
+            className={lockReason ? "btn btn-secondary" : "btn btn-primary"}
+            disabled={!!lockReason}
+            title={lockReason || undefined}
+            aria-describedby={reasonId}
+            onClick={() => void send("lock")}
+          >
+            {simulation ? "Khóa mô phỏng" : "Khóa cửa"}
+          </button>
+        </div>
       </section>
       <AutoUnlockPanel
         outputDisabled={device.door?.enabled === false}
@@ -192,18 +263,20 @@ export function DoorPanel({
         endSession={endSession}
       />
       <section className="door-panel">
-        <h3 className="section-title">Lịch sử lệnh mở khóa</h3>
+        <h3 className="section-title">Lịch sử lệnh cửa</h3>
         {historyError && <p role="alert">{historyError}</p>}
         {!historyError && !history?.commands.length && (
-          <p className="hint">{history ? "Chưa có lệnh mở khóa." : "Đang tải lịch sử…"}</p>
+          <p className="hint">
+            {history ? "Chưa có lệnh cửa." : "Đang tải lịch sử…"}
+          </p>
         )}
         {!!history?.commands.length && (
           <div className="table-wrap">
-            <table className="stack-table" aria-label="Lịch sử lệnh mở khóa">
+            <table className="stack-table" aria-label="Lịch sử lệnh cửa">
               <thead>
                 <tr>
                   <th scope="col">Thời điểm</th>
-                  <th scope="col">Nguồn và thời lượng</th>
+                  <th scope="col">Hành động</th>
                   <th scope="col">Kết quả</th>
                 </tr>
               </thead>
@@ -212,10 +285,14 @@ export function DoorPanel({
                   <tr key={command.id}>
                     <td className="tabular">{atTime(command.issued_at)}</td>
                     <td>
+                      {command.action === "lock" ? "Khóa" : "Mở"} ·{" "}
                       {command.trigger_source === "face_auto"
                         ? "Khuôn mặt"
                         : "Từ xa"}
-                      {" · "}{(command.duration_ms / 1000).toLocaleString("vi-VN")} giây
+                      {command.duration_ms != null &&
+                        " · " +
+                          (command.duration_ms / 1000).toLocaleString("vi-VN") +
+                          " giây"}
                     </td>
                     <td>
                       <span
@@ -235,15 +312,17 @@ export function DoorPanel({
             </table>
           </div>
         )}
-        {history && !awaitingId && (page > 0 || history.commands.length > 0) && (
-          <Pager
-            page={page}
-            pageSize={pageSize}
-            hasMore={history.has_more}
-            setPage={setPage}
-            setPageSize={setPageSize}
-          />
-        )}
+        {history &&
+          !awaitingId &&
+          (page > 0 || history.commands.length > 0) && (
+            <Pager
+              page={page}
+              pageSize={pageSize}
+              hasMore={history.has_more}
+              setPage={setPage}
+              setPageSize={setPageSize}
+            />
+          )}
       </section>
       <dialog
         ref={dialog}
@@ -258,26 +337,20 @@ export function DoorPanel({
           else status.current?.focus();
         }}
       >
-        <form onSubmit={(event) => void unlock(event)}>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void send("unlock");
+          }}
+        >
           <h3 id={dialogTitle} className="section-title">
             Xác nhận mở khóa cửa
           </h3>
           <p className="sub-text">Kit {device.id}</p>
-          <div className="field">
-            <label htmlFor={durationId} className="field-label">
-              Thời lượng mở khóa ({duration} giây)
-            </label>
-            <input
-              id={durationId}
-              type="range"
-              min={1}
-              max={5}
-              step={1}
-              value={duration}
-              aria-valuetext={`${duration} giây`}
-              onChange={(event) => setDuration(event.target.valueAsNumber)}
-            />
-          </div>
+          <p>
+            Kit sẽ giữ mở cho đến khi có lệnh khóa. Nếu mất mạng, bạn sẽ không
+            thể khóa từ xa.
+          </p>
           <div className="field">
             <label htmlFor={confirmId} className="field-label">
               Nhập MO-CUA để xác nhận

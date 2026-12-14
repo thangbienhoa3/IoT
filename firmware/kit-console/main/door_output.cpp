@@ -39,11 +39,10 @@ static_assert(pin == -1 || available_pin(pin), "GPIO khóa không dùng được
 
 StaticSemaphore_t mutex_storage;
 SemaphoreHandle_t mutex;
-esp_timer_handle_t timer;
 bool enabled;
 Lock lock;
+char open_command_id[65] = {};
 kit::mqtt::DoorCommandDedupCache cache;
-kit::mqtt::DoorCommandDedupCache::Entry *active;
 
 struct Guard {
     Guard() { xSemaphoreTake(mutex, portMAX_DELAY); }
@@ -56,13 +55,6 @@ void apply_lock(Action action) {
     if (action != Action::kLock)
         return;
     gpio_set_level(gpio, !active_level);
-    esp_timer_stop(timer); // One-shot có thể đã hết hạn.
-    active->status = Status::kCompleted;
-}
-
-void timer_callback(void *) {
-    Guard guard;
-    apply_lock(lock.timer(now_ms()));
 }
 } // namespace
 
@@ -72,17 +64,13 @@ void init() {
     if constexpr (pin < 0) {
         return;
     } else {
-        esp_timer_create_args_t args{};
-        args.callback = timer_callback;
-        args.name = "kit_door";
         gpio_config_t config{};
         config.pin_bit_mask = 1ULL << pin;
         config.mode = GPIO_MODE_OUTPUT;
         config.pull_up_en = active_level ? GPIO_PULLUP_DISABLE : GPIO_PULLUP_ENABLE;
         config.pull_down_en = active_level ? GPIO_PULLDOWN_ENABLE : GPIO_PULLDOWN_DISABLE;
         config.intr_type = GPIO_INTR_DISABLE;
-        if (gpio_set_level(gpio, !active_level) != ESP_OK || gpio_config(&config) != ESP_OK ||
-            esp_timer_create(&args, &timer) != ESP_OK) {
+        if (gpio_set_level(gpio, !active_level) != ESP_OK || gpio_config(&config) != ESP_OK) {
             ESP_LOGE("kit_door", "Không khởi tạo được ngõ ra khóa");
             return;
         }
@@ -93,6 +81,7 @@ void init() {
 Report command(const kit::mqtt::DoorParse &parsed, bool ota_busy, bool pending_verify) {
     const auto &cmd = parsed.command;
     Report report;
+    report.lock = cmd.lock;
     std::memcpy(report.id, cmd.id, sizeof(report.id));
     report.error = parsed.error;
     // Điểm thoát duy nhất: mọi nhánh trả kết quả đều phát chuông qua chính sách trong core/.
@@ -107,7 +96,7 @@ Report command(const kit::mqtt::DoorParse &parsed, bool ota_busy, bool pending_v
     }
 
     Guard guard;
-    const auto reservation = cache.reserve(cmd, time(nullptr), active);
+    const auto reservation = cache.reserve(cmd, time(nullptr));
     switch (reservation.outcome) {
     case kit::mqtt::ReserveOutcome::kInserted:
         break;
@@ -123,26 +112,16 @@ Report command(const kit::mqtt::DoorParse &parsed, bool ota_busy, bool pending_v
 
     auto &entry = *reservation.entry;
     const auto now = now_ms();
-    entry.error = parsed.error == Error::kExpired
-                      ? Error::kExpired
-                      : lock.check(now, enabled, ota_busy, pending_verify);
-    if (entry.error == Error::kNone && active)
-        entry.error = Error::kDoorBusy;
-    const auto duration = std::min(cmd.duration_ms, kMaxUnlockMs);
+    entry.error = cmd.lock ? Error::kNone : lock.check(now, enabled, ota_busy, pending_verify);
+    if (parsed.error == Error::kExpired || time(nullptr) >= cmd.expires)
+        entry.error = Error::kExpired;
     if (entry.error == Error::kNone) {
-        if (esp_timer_start_once(timer, duration * 1000ULL) != ESP_OK)
-            entry.error = Error::kBusy;
-        else {
-            cache.remember_trigger(entry);
-            if (time(nullptr) >= cmd.expires) {
-                esp_timer_stop(timer);
-                entry.status = Status::kFailed;
-                entry.error = Error::kExpired;
-            } else {
-                active = &entry;
-                if (lock.unlock(now, duration) == Action::kUnlock)
-                    gpio_set_level(gpio, active_level);
-            }
+        cache.remember_trigger(entry);
+        if (cmd.lock)
+            apply_lock(lock.lock(now));
+        else if (lock.unlock() == Action::kUnlock) {
+            std::memcpy(open_command_id, cmd.id, sizeof(open_command_id));
+            gpio_set_level(gpio, active_level);
         }
     }
     report.status = entry.status;
@@ -150,33 +129,18 @@ Report command(const kit::mqtt::DoorParse &parsed, bool ota_busy, bool pending_v
     return finish(false);
 }
 
-bool completed(Report &report) {
-    Guard guard;
-    if (!active || active->status != Status::kCompleted)
-        return false;
-    std::memcpy(report.id, active->command.id, sizeof(report.id));
-    report.status = Status::kCompleted;
-    report.error = Error::kNone;
-    active = nullptr;
-    return true;
-}
-
-void tick() {
-    if (!enabled)
-        return;
-    Guard guard;
-    apply_lock(lock.tick(now_ms()));
-}
-
 void force_lock() {
     if (!enabled)
         return;
     Guard guard;
-    apply_lock(lock.force_lock(now_ms()));
+    apply_lock(lock.lock(now_ms()));
 }
 
 Snapshot snapshot() {
     Guard guard;
-    return {{enabled, lock.unlocked()}, lock.triggers, lock.late_locks};
+    Snapshot result{{enabled, lock.unlocked()}, lock.triggers};
+    if (lock.unlocked())
+        std::memcpy(result.presence.open_command_id, open_command_id, sizeof(open_command_id));
+    return result;
 }
 } // namespace door_output

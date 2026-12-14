@@ -3,7 +3,6 @@ import { identifier, record } from "./protocol.ts";
 import {
   type parseDoorResult,
   stamp,
-  validDoorDuration,
 } from "./mqtt-protocol.ts";
 import { activeOtaStates } from "./ota.ts";
 import { type AutoUnlockFacts, autoUnlockDeny, eventStale, permissionDeny } from "./auto-unlock.ts";
@@ -11,7 +10,7 @@ import type { FaceRecognitionEvent } from "./mqtt-protocol.ts";
 import type { MqttBackend } from "./mqtt-backend.ts";
 import type { Store } from "./store.ts";
 
-const activeStates = "'pending','sent','triggered'";
+const activeStates = "'pending','sent'";
 // MariaDB trả DATETIME dạng "YYYY-MM-DD HH:MM:SS.mmm" theo UTC (dateStrings).
 const utc = (v: string) => Date.parse(v.replace(" ", "T") + "Z");
 const commandTtl = 10000;
@@ -32,7 +31,7 @@ const liveFaceTrusted = (
   live.face.generation === generation;
 
 export class DoorService {
-  private simulations = new Map<string, { boot: string; openedAt: number; until: number }>();
+  private simulations = new Map<string, { boot: string; openedAt: number }>();
 
   constructor(
     private store: Store,
@@ -40,22 +39,24 @@ export class DoorService {
   ) {}
 
   private requireSchema() {
-    if (this.store.schemaVersion < 7) throw new Error("DOOR_SCHEMA_REQUIRED");
+    if (this.store.schemaVersion < 10) throw new Error("DOOR_SCHEMA_REQUIRED");
   }
 
   private async blockReason(
     device: string,
     live: ReturnType<MqttBackend["state"]> | undefined,
+    action: "unlock" | "lock" = "unlock",
   ) {
     const kit = await this.store.get(device);
     if (!kit || kit.status !== "active" || !kit.paired || !kit.token_hash)
       return "MQTT_KIT_UNCLAIMED";
     if (!live?.online || !live.boot_id) return "MQTT_OFFLINE";
-    if (live.door?.proto_v !== 1 || !live.door.enabled) return "DOOR_DISABLED";
+    if (live.door && live.door.proto_v !== 2) return "DOOR_FIRMWARE_REQUIRED";
+    if (!live.door?.enabled) return "DOOR_DISABLED";
 
     const now = new Date(this.now());
     if (
-      live.ota?.ota_state === "busy" ||
+      action === "unlock" && (live.ota?.ota_state === "busy" ||
       (
         await this.store.query(
           `SELECT 1 FROM ota_jobs WHERE device_id=? AND status IN (${activeOtaStates}) AND expires_at>?
@@ -63,10 +64,10 @@ export class DoorService {
        LIMIT 1`,
           [device, now, now],
         )
-      ).length
+      ).length)
     )
       return "OTA_BUSY";
-    if (live.ota?.ota_state === "pending_verify") return "OTA_PENDING_VERIFY";
+    if (action === "unlock" && live.ota?.ota_state === "pending_verify") return "OTA_PENDING_VERIFY";
 
     if (
       (
@@ -74,21 +75,21 @@ export class DoorService {
           `SELECT 1 FROM door_commands WHERE device_id=? AND status IN (${activeStates}) AND result_expires_at>? LIMIT 1`,
           [device, now],
         )
-      ).length ||
-      live.door.state === "unlocked"
+      ).length
     )
       return "DOOR_BUSY";
 
     const [rate] = await this.store.query<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM door_commands WHERE device_id=? AND issued_at>=?",
-      [device, new Date(this.now() - 60000)],
+      "SELECT COUNT(*) AS n FROM door_commands WHERE device_id=? AND action=? AND issued_at>=?",
+      [device, action, new Date(this.now() - 60000)],
     );
     return rate && rate.n < 6 ? null : "DOOR_RATE_LIMITED";
   }
 
-  async unlock(
+  async command(
     account: string,
     device: string,
+    action: "unlock" | "lock",
     body: unknown,
     mqtt?: MqttBackend,
   ) {
@@ -96,30 +97,37 @@ export class DoorService {
     const command = await this.store.transaction(async () => {
       await this.store.requireOwner(account, device);
       this.requireSchema();
-      const { duration_ms = 3000, confirm } = record(body);
-      if (confirm !== "MO-CUA") throw new Error("DOOR_CONFIRMATION_REQUIRED");
-      if (!validDoorDuration(duration_ms))
-        throw new Error("DOOR_DURATION_INVALID");
-
+      const input = record(body);
+      if ("duration_ms" in input) throw new Error("DOOR_DURATION_INVALID");
+      if (action === "unlock" && input.confirm !== "MO-CUA")
+        throw new Error("DOOR_CONFIRMATION_REQUIRED");
+      if (Object.keys(input).length !== (action === "lock" ? 0 : 1))
+        throw new Error("INVALID_REQUEST");
       const live = mqtt?.state(device);
-      const blocked = await this.blockReason(device, live);
+      const blocked = await this.blockReason(device, live, action);
+      if (action === "lock" && blocked === "DOOR_DISABLED" && live?.door?.enabled === false &&
+          this.simulations.get(device)?.boot === live.boot_id) {
+        this.simulations.delete(device);
+        return null;
+      }
       if (blocked) throw new Error(blocked);
       if (!live?.boot_id) throw new Error("MQTT_OFFLINE");
 
-      return this.insertCommand(device, live.boot_id, duration_ms, { account });
+      return this.insertCommand(device, live.boot_id, action, { account });
     });
 
+    if (!command) return { status: "completed", simulation: true };
     const refused = await this.publish(device, command, mqtt);
     if (refused) throw new Error(refused);
-    const { id, duration_ms } = command;
-    return { id, status: "pending" as const, duration_ms };
+    const { id } = command;
+    return { id, status: "pending" as const, action };
   }
 
   // Ghi door_commands rồi trả dữ liệu cần publish; chạy trong transaction của caller.
   private async insertCommand(
     device: string,
     boot: string,
-    duration_ms: number,
+    action: "unlock" | "lock",
     source: { account: string } | { faceEvent: string },
     deadline?: number,
   ) {
@@ -129,14 +137,14 @@ export class DoorService {
     const auto = "faceEvent" in source;
     await this.store.query(
       `INSERT INTO door_commands
-       (id,device_id,account_id,target_boot_id,duration_ms,issued_at,command_expires_at,result_expires_at${auto ? ",trigger_source,face_event_id" : ""})
+       (id,device_id,account_id,target_boot_id,action,issued_at,command_expires_at,result_expires_at${auto ? ",trigger_source,face_event_id" : ""})
        VALUES(?,?,?,?,?,?,?,?${auto ? ",'face_auto',?" : ""})`,
       [
         id,
         device,
         auto ? null : source.account,
         boot,
-        duration_ms,
+        action,
         new Date(issued),
         new Date(expires),
         new Date(expires + resultGrace),
@@ -153,38 +161,37 @@ export class DoorService {
     return {
       id,
       boot,
-      duration_ms,
+      action,
       issued,
       expires,
       faceEvent: auto ? source.faceEvent : undefined,
     };
   }
 
-  // Sau COMMIT: publish door.unlock, trả null khi đã giao cho MQTT. Bị từ chối thì đánh failed
+  // Sau COMMIT: publish lệnh cửa, trả null khi đã giao cho MQTT. Bị từ chối thì đánh failed
   // với đúng lý do (OTA, cửa bận, khởi động lại...) để không treo DOOR_BUSY và lịch sử không sai.
   private async publish(
     device: string,
     command: Awaited<ReturnType<DoorService["insertCommand"]>>,
     mqtt?: MqttBackend,
   ) {
-    const { id, boot, duration_ms, issued, expires } = command;
+    const { id, boot, action, issued, expires } = command;
     const payload = JSON.stringify({
       v: 1,
       device_id: device,
       command_id: id,
-      type: "door.unlock",
+      type: "door." + action,
       target_boot_id: boot,
       issued_at: stamp(issued),
       command_expires_at: stamp(expires),
       payload: {
-        duration_ms,
         ...(command.faceEvent && mqtt?.state(device).face?.access_notice === 1
           ? { face_event_id: command.faceEvent }
           : {}),
       },
     });
     const refused = mqtt
-      ? mqtt.publishDoor(device, id, boot, expires, payload)
+      ? mqtt.publishDoor(device, id, boot, expires, payload, action)
       : "MQTT_OFFLINE";
     if (refused) await this.fail(id, refused);
     return refused;
@@ -199,21 +206,19 @@ export class DoorService {
   }
 
   private requireAutoSchema() {
-    if (this.store.schemaVersion < 9)
+    if (this.store.schemaVersion < 10)
       throw new Error("DOOR_AUTO_SCHEMA_REQUIRED");
   }
 
   private async readSettings(device: string) {
     const [row] = await this.store.query<{
       auto_unlock_enabled: number;
-      auto_unlock_duration_ms: number;
     }>(
-      "SELECT auto_unlock_enabled,auto_unlock_duration_ms FROM device_door_settings WHERE device_id=?",
+      "SELECT auto_unlock_enabled FROM device_door_settings WHERE device_id=?",
       [device],
     );
     return {
       auto_unlock_enabled: row?.auto_unlock_enabled === 1,
-      auto_unlock_duration_ms: Number(row?.auto_unlock_duration_ms ?? 3000),
     };
   }
 
@@ -226,31 +231,23 @@ export class DoorService {
 
   async updateSettings(account: string, device: string, body: unknown) {
     identifier(device);
-    const { auto_unlock_enabled: enabled, auto_unlock_duration_ms: duration } = record(body);
+    const input = record(body);
+    const enabled = input.auto_unlock_enabled;
     return this.store.transaction(async () => {
       await this.store.requireOwner(account, device);
       this.requireAutoSchema();
-      if (enabled === undefined && duration === undefined)
+      if (typeof enabled !== "boolean" || Object.keys(input).length !== 1)
         throw new Error("INVALID_REQUEST");
-      if (enabled !== undefined && typeof enabled !== "boolean")
-        throw new Error("INVALID_REQUEST");
-      if (duration !== undefined && !validDoorDuration(duration))
-        throw new Error("DOOR_DURATION_INVALID");
       // Không dùng ON DUPLICATE KEY: MariaDB đòi quyền UPDATE cả cột khóa.
       const [current] = await this.store.query(
-        "SELECT auto_unlock_enabled,auto_unlock_duration_ms FROM device_door_settings WHERE device_id=? FOR UPDATE",
+        "SELECT auto_unlock_enabled FROM device_door_settings WHERE device_id=? FOR UPDATE",
         [device],
       );
-      const values = [
-        enabled === undefined ? (current?.auto_unlock_enabled ?? 0) : Number(enabled),
-        duration ?? current?.auto_unlock_duration_ms ?? 3000,
-        account,
-      ];
       await this.store.query(
         current
-          ? "UPDATE device_door_settings SET auto_unlock_enabled=?,auto_unlock_duration_ms=?,updated_by_account_id=? WHERE device_id=?"
-          : "INSERT INTO device_door_settings(auto_unlock_enabled,auto_unlock_duration_ms,updated_by_account_id,device_id) VALUES(?,?,?,?)",
-        [...values, device],
+          ? "UPDATE device_door_settings SET auto_unlock_enabled=?,updated_by_account_id=? WHERE device_id=?"
+          : "INSERT INTO device_door_settings(auto_unlock_enabled,updated_by_account_id,device_id) VALUES(?,?,?)",
+        [Number(enabled), account, device],
       );
       return this.readSettings(device);
     });
@@ -362,7 +359,7 @@ export class DoorService {
     event: FaceRecognitionEvent,
     live: ReturnType<MqttBackend["state"]> | undefined,
   ) {
-    if (this.store.schemaVersion < 9 || event.type !== "face.recognized") return null;
+    if (this.store.schemaVersion < 10 || event.type !== "face.recognized") return null;
     const device = event.device_id;
     const user = event.payload.user_id;
     const [seen] = await this.store.query(
@@ -408,7 +405,7 @@ export class DoorService {
       [device, new Date(queriedAt)],
     );
     const [rate] = await this.store.query<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM door_commands WHERE device_id=? AND issued_at>=?",
+      "SELECT COUNT(*) AS n FROM door_commands WHERE device_id=? AND action='unlock' AND issued_at>=?",
       [device, new Date(queriedAt - 60000)],
     );
     // SQL có thể chậm: hạn quyền và độ mới sự kiện xét theo giờ sau khi đã đọc xong dữ liệu.
@@ -445,14 +442,14 @@ export class DoorService {
     };
     let deny = autoUnlockDeny(facts);
     // Sau làm tròn xuống giây, hạn quyền đã qua thì kit chắc chắn từ chối: ghi từ chối luôn.
-    if (deny === null && commandExpiry(Math.floor(now / 1000) * 1000, deadline) <= now)
+    if (deny === null && facts.door?.state !== "unlocked" && commandExpiry(Math.floor(now / 1000) * 1000, deadline) <= now)
       deny = "PERMISSION_EXPIRED";
     const command =
-      deny === null
+      deny === null && facts.door?.state !== "unlocked"
         ? await this.insertCommand(
             device,
             event.boot_id,
-            settings.auto_unlock_duration_ms,
+            "unlock",
             { faceEvent: event.event_id },
             deadline,
           )
@@ -475,7 +472,7 @@ export class DoorService {
     if (facts.door?.enabled === false && autoUnlockDeny({
       ...facts, enabled: true, door: { ...facts.door, enabled: true },
     }) === null) {
-      return { simulation: { boot: event.boot_id, openedAt: now, until: now + settings.auto_unlock_duration_ms } };
+      return { simulation: { boot: event.boot_id, openedAt: now } };
     }
     return (
       command && {
@@ -529,7 +526,8 @@ export class DoorService {
     mqtt?: MqttBackend,
   ) {
     if (command.simulation) {
-      this.simulations.set(device, command.simulation);
+      if (this.simulations.get(device)?.boot !== command.simulation.boot)
+        this.simulations.set(device, command.simulation);
       return;
     }
     try {
@@ -623,23 +621,32 @@ export class DoorService {
     await this.expire(device);
     const blocked = await this.blockReason(device, mqtt?.state(device));
     const commands = await this.store.query(
-      `SELECT id,device_id,account_id,target_boot_id,duration_ms,status,error_code,issued_at,
-        command_expires_at,result_expires_at,dispatched_at,triggered_at,finished_at
-        ${this.store.schemaVersion >= 9 ? ",trigger_source" : ""}
+      `SELECT id,device_id,account_id,target_boot_id,action,duration_ms,status,error_code,issued_at,
+        command_expires_at,result_expires_at,dispatched_at,triggered_at,finished_at,trigger_source
        FROM door_commands WHERE device_id=? ORDER BY issued_at DESC,id LIMIT ? OFFSET ?`,
       [device, size + 1, Number(offset)],
     );
     // Thời gian chờ luôn tính theo lệnh vừa hoàn tất, kể cả khi xem trang cũ.
     const coolingDown = !blocked && (await this.store.query(
-      "SELECT 1 FROM door_commands WHERE device_id=? AND status='completed' AND finished_at>? LIMIT 1",
+      "SELECT 1 FROM door_commands WHERE device_id=? AND action='lock' AND status='completed' AND finished_at>? LIMIT 1",
       [device, new Date(this.now() - 2000)],
     )).length > 0;
     const live = mqtt?.state(device);
     const last = this.simulations.get(device);
     const simulation = live?.online && live.door?.enabled === false && last && last.boot === live.boot_id
-      ? { opened_at: new Date(last.openedAt).toISOString(), remaining_ms: Math.max(0, last.until - this.now()) }
+      ? { opened_at: new Date(last.openedAt).toISOString() }
       : null;
+    const since = live?.online ? live.doorOpenedAt : undefined;
+    const openId = live?.door?.open_command_id;
+    const [opened] = !openId || since === undefined ? [] : await this.store.query(
+      `SELECT d.trigger_source,a.username,d.issued_at FROM door_commands d LEFT JOIN admin_accounts a ON a.id=d.account_id
+       WHERE d.device_id=? AND d.target_boot_id=? AND d.action='unlock' AND d.id=? AND d.dispatched_at IS NOT NULL`,
+      [device, live?.boot_id, openId],
+    );
     return {
+      opened_at: since === undefined ? null : new Date(opened ? utc(opened.issued_at) : since).toISOString(),
+      opened_by: opened?.trigger_source === "face_auto" ? "khuôn mặt" : opened?.username ?? null,
+      lock_block_reason: simulation ? null : await this.blockReason(device, live, "lock"),
       simulation,
       commands: commands.slice(0, size),
       has_more: commands.length > size,
@@ -648,7 +655,7 @@ export class DoorService {
   }
 
   async expire(device?: string) {
-    if (this.store.schemaVersion < 7) return;
+    if (this.store.schemaVersion < 10) return;
     const now = new Date(this.now());
     await this.store.query(
       // dispatched_at NULL: lệnh chưa từng giao cho MQTT (lỗi trước publish), nên là failed chứ không phải unconfirmed.
@@ -672,28 +679,14 @@ export class DoorService {
     device: string,
     result: ReturnType<typeof parseDoorResult>,
   ) {
-    if (this.store.schemaVersion < 7) return;
+    if (this.store.schemaVersion < 10) return;
     const now = new Date(this.now());
-    const match =
-      "id=? AND device_id=? AND target_boot_id=? AND dispatched_at IS NOT NULL";
-    const key = [result.commandId, device, result.bootId];
-    if (result.status === "triggered") {
-      await this.store.query(
-        `UPDATE door_commands SET triggered_at=COALESCE(triggered_at,?),
-           status=IF(status IN ('pending','sent') AND result_expires_at>?, 'triggered', status)
-         WHERE ${match} AND status IN ('pending','sent','triggered','unconfirmed','completed')`,
-        [now, now, ...key],
-      );
-    } else {
-      await this.store.query(
-        `UPDATE door_commands SET status=?,error_code=?,finished_at=?
-         WHERE ${match} AND ${
-           result.status === "completed"
-             ? "status IN ('pending','sent','triggered','unconfirmed')"
-             : "status IN ('pending','sent','unconfirmed') AND triggered_at IS NULL"
-         }`,
-        [result.status, result.error, now, ...key],
-      );
-    }
+    await this.store.query(
+      `UPDATE door_commands SET status=?,error_code=?,finished_at=?,
+         triggered_at=IF(?='triggered',?,NULL)
+       WHERE id=? AND device_id=? AND target_boot_id=? AND action=? AND dispatched_at IS NOT NULL
+         AND status IN ('pending','sent','unconfirmed')`,
+      [result.status, result.error, now, result.status, now, result.commandId, device, result.bootId, result.action],
+    );
   }
 }

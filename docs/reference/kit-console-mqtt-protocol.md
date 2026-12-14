@@ -294,21 +294,26 @@ Bản v1.2 mở rộng tương thích ngược v1.1, giữ `v: 1` ở mọi enve
 
 ## Mở khóa từ xa — `door.unlock`
 
-Dùng topic `commands` và `results`, QoS 1, retain tắt, giới hạn 1.024 byte. Lệnh dùng envelope B5, với `type: "door.unlock"` và toàn bộ payload là `{"duration_ms":3000}`. Thời lượng là số nguyên từ 500 đến 5.000 ms. Kit yêu cầu đồng hồ đã đồng bộ, đúng phiên khởi động, TTL dương tối đa 10 giây và `issued_at <= now + 2 s`. Kit kiểm tra lại `now < command_expires_at` ngay trước khi bật ngõ ra. Khóa JSON lạ hoặc trùng bị từ chối.
+Phần cửa dùng `door.proto_v: 2`. Topic vẫn là `door/v1/devices/{id}/commands` và `results`, envelope B5 phiên bản 1, QoS 1, không retain, tối đa 1.024 byte. Backend chỉ phát lệnh sau heartbeat trực tiếp, còn hạn, có ngõ ra bật và đúng phiên. Với v1, API báo cần cập nhật firmware.
 
-Presence online có thể mang `"door":{"proto_v":1,"enabled":true,"state":"locked"}`. Trạng thái còn lại là `unlocked`. Backend yêu cầu heartbeat trực tiếp, còn tươi, đúng phiên và khóa được bật. Firmware lưu ID trước khi kích, gửi lại kết quả đã lưu khi nhận bản sao, giữ mục hoạt động ít nhất đến hạn lệnh cộng 2 giây và trả `busy` khi cache đầy.
+| Lệnh | Payload | Kết quả thành công |
+| --- | --- | --- |
+| `door.unlock` | `{}`, hoặc `{"face_event_id":"boot-abc-1"}` khi tự mở và kit hỗ trợ thông báo quyền | `triggered` kết thúc lệnh. Giữ mở, không gửi thêm `completed`. |
+| `door.lock` | `{}` | `completed` kết thúc lệnh, kể cả khi đã khóa. |
 
-Kết quả dùng envelope B5 với `type: "door.unlock"`. `triggered` xác nhận đã bật ngõ ra và `completed` xác nhận ngõ ra đã trở lại mức khóa. Cả hai mang `error_code: null`. Không có cảm biến xác nhận trạng thái vật lý của cửa. `failed` mang một trong các mã `invalid_command`, `wrong_boot_id`, `clock_unsynced`, `expired`, `duplicate_conflict`, `unsupported_type`, `busy`, `DOOR_DISABLED`, `DOOR_BUSY`, `DOOR_COOLDOWN`, `OTA_BUSY`, `OTA_PENDING_VERIFY`. Sau khi khóa lại, Kit nghỉ 2 giây trước lần kích kế tiếp. Bắt đầu OTA ép ngõ ra về mức khóa.
+Kit từ chối `duration_ms`, khóa JSON lạ hoặc trùng. Cả hai lệnh cần đúng boot, đồng hồ đồng bộ, TTL dương tối đa 10 giây, `issued_at <= now + 2 s` và `now < command_expires_at`. Hạn gửi lệnh không giới hạn thời gian giữ mở. Cache giữ kết quả ít nhất đến hạn cộng 2 giây. Bản sao nhận kết quả cũ. Đổi hành động trên cùng ID bị từ chối.
 
-**Tự mở cửa bằng khuôn mặt (từ 13/12/2026, schema v9):** không thêm message mới trên dây. Khi nhận `face.recognized` mới, máy chủ tự quyết định và, nếu cho phép, gửi đúng lệnh `door.unlock` như trên. Kit không phân biệt lệnh thủ công với lệnh tự động; nguồn lệnh chỉ lưu ở `door_commands.trigger_source` trên máy chủ. Mất kết nối máy chủ thì cửa không tự mở.
+Presence báo `"door":{"proto_v":2,"enabled":true,"state":"locked"}`. Khi `unlocked`, kit gửi thêm `open_command_id` của lần thực sự chuyển sang mở. Mở lần nữa không đổi ID hoặc tăng bộ đếm. Trạng thái chỉ phản ánh ngõ ra. Mất mạng giữ nguyên trạng thái. Khi khởi động, bắt đầu OTA hoặc đổi đích MQTT, kit yêu cầu khóa. Sau khi chuyển từ mở sang khóa, chờ 2 giây trước lần mở mới. Lệnh khóa không bị chặn bởi OTA hay thời gian nghỉ.
 
-Backend publish một lần sau COMMIT, đối chiếu ID lệnh và boot ID của kết quả, và chuyển lệnh chưa xác nhận sang `unconfirmed` sau hạn lệnh cộng 10 giây. Kết quả đến muộn có thể cập nhật lịch sử. Fixture giữ nguyên JSON trên dây để kiểm thử C++ và TypeScript. [Fixture MQTT Door v1](../../tests/fixtures/mqtt-door-v1.json)
+Kết quả giữ nguyên loại lệnh. Thành công có `error_code: null`. Khi `failed`, mã có thể là `invalid_command`, `wrong_boot_id`, `clock_unsynced`, `expired`, `duplicate_conflict`, `unsupported_type`, `busy`, `DOOR_DISABLED`, `DOOR_BUSY`, `DOOR_COOLDOWN`, `OTA_BUSY` hoặc `OTA_PENDING_VERIFY`. Backend phát một lần sau COMMIT, đối chiếu thiết bị, ID, boot và hành động. Sau hạn cộng 10 giây, lệnh đã phát chưa có kết quả chuyển sang `unconfirmed` và vẫn nhận kết quả muộn.
+
+Khi cửa đang mở, lượt nhận diện đủ điều kiện vẫn ghi `granted` và ACK tương ứng, không tạo lệnh mới. [Bộ dữ liệu kiểm thử C++ và TypeScript](../../tests/fixtures/mqtt-door-v1.json) dùng envelope v1 và giao thức cửa v2.
 
 ## Kết quả xét quyền trên LCD (14/12/2026)
 
-Cập nhật backend trước firmware vì parser presence cũ kiểm tra đúng tập khóa. Kit mới thêm `face.access_notice: 1` vào heartbeat. Khi kit đang online với năng lực này và schema từ v9, backend mở rộng ACK cho `face.recognized` sau COMMIT và sau lần xét quyền cuối. ACK của kit cũ và các sự kiện khác giữ nguyên năm trường. Giới hạn vẫn là 512 byte, QoS 1, không retain.
+Cập nhật backend trước firmware vì parser presence cũ kiểm tra đúng tập khóa. Kit mới thêm `face.access_notice: 1` vào heartbeat. Khi kit đang online với năng lực này và schema từ v10, backend mở rộng ACK cho `face.recognized` sau COMMIT và sau lần xét quyền cuối. ACK của kit cũ và các sự kiện khác giữ nguyên năm trường. Giới hạn vẫn là 512 byte, QoS 1, không retain.
 
-- `"access":"granted"` cho biết lệnh đã được chuyển cho MQTT. Trạng thái cảm biến cửa không nằm trong ACK.
+- `"access":"granted"` cho biết quyền đã được duyệt và lệnh đã chuyển cho MQTT hoặc ngõ ra đã mở sẵn. Trạng thái cảm biến cửa không nằm trong ACK.
 - `"access":"denied","deny_reason":"PERMISSION_DENIED"` là ví dụ từ chối. Backend dùng quyết định từ `access_events`. Nếu đã tạo lệnh nhưng lần xét cuối chặn gửi, lấy lỗi từ `door_commands` có `dispatched_at IS NULL`. Cả lần đầu và lần phát lại đều đọc cùng nguồn. Giữ nhật ký chỉ ghi thêm.
 - Lệnh tự mở gửi cho kit hỗ trợ có thêm `payload.face_event_id`. Lệnh thủ công giữ nguyên. Kit chỉ kết thúc chờ với đúng sự kiện. Lệnh đã kích ngõ ra và ACK đến sau chỉ phát một tiếng chuông. Từ chối khóa trùng trong JSON, kể cả trường tùy chọn.
 - ACK hợp lệ có phần quyền sai vẫn xác nhận giao sự kiện, LCD báo “Chưa mở được cửa”. Khi không có trường mở rộng, giữ lời chào tương thích. Không dùng ACK để kích ngõ ra.

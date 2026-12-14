@@ -54,7 +54,7 @@ async function fixture(t: TestContext) {
   const live = {
     online: true,
     boot_id: boot,
-    door: { proto_v: 1, enabled: true, state: "locked" },
+    door: { proto_v: 2, enabled: true, state: "locked" },
     ota: { ota_state: "idle" },
     face: { health: "healthy", epoch: 1, generation: 3 },
   } as Record<string, unknown>;
@@ -120,6 +120,7 @@ async function fixture(t: TestContext) {
     (await owner.query("SELECT * FROM access_events WHERE face_event_id=?", [faceEvent]))[0];
   return {
     api, other, live, published, mqtt, recognize, evaluate, access, owner, server,
+    lock: () => server.service.door.command(session.user.id, device, "lock", {}, mqtt),
     history: () => server.service.door.history(session.user.id, device, undefined, mqtt),
     setClock: (v: number) => (clock = v),
     failPublish: () => (publishOk = false),
@@ -148,20 +149,19 @@ test("AU02 cấu hình và quyền: kiểm biên, ownership, CSRF", async (t) =>
   const f = await fixture(t);
   assert.deepEqual((await f.api("GET", "/door/settings")).json(), {
     auto_unlock_enabled: false,
-    auto_unlock_duration_ms: 3000,
   });
   for (const body of [
-    { auto_unlock_enabled: "yes", auto_unlock_duration_ms: 3000 },
+    { auto_unlock_enabled: "yes" },
     { auto_unlock_enabled: true, auto_unlock_duration_ms: 499 },
     { auto_unlock_enabled: true, auto_unlock_duration_ms: 5001 },
   ])
     assert.equal((await f.api("PUT", "/door/settings", body)).statusCode, 400);
-  assert.equal((await f.api("PUT", "/door/settings", { auto_unlock_enabled: true, auto_unlock_duration_ms: 1500 }, f.other.headers)).statusCode, 403);
+  assert.equal((await f.api("PUT", "/door/settings", { auto_unlock_enabled: true }, f.other.headers)).statusCode, 403);
   const noCsrf = { cookie: (await login(f.server.app)).headers.cookie };
-  assert.equal((await f.api("PUT", "/door/settings", { auto_unlock_enabled: true, auto_unlock_duration_ms: 1500 }, noCsrf as never)).statusCode, 403);
-  const ok = await f.api("PUT", "/door/settings", { auto_unlock_enabled: true, auto_unlock_duration_ms: 1500 });
+  assert.equal((await f.api("PUT", "/door/settings", { auto_unlock_enabled: true }, noCsrf as never)).statusCode, 403);
+  const ok = await f.api("PUT", "/door/settings", { auto_unlock_enabled: true });
   assert.equal(ok.statusCode, 200, ok.body);
-  assert.deepEqual(ok.json(), { auto_unlock_enabled: true, auto_unlock_duration_ms: 1500 });
+  assert.deepEqual(ok.json(), { auto_unlock_enabled: true });
 
   const list = (await f.api("GET", "/permissions")).json().permissions;
   assert.deepEqual(list.map((p: { permission: string }) => p.permission), ["none", "none"]);
@@ -180,7 +180,7 @@ test("AU02 cấu hình và quyền: kiểm biên, ownership, CSRF", async (t) =>
 
 test("AU03 đủ điều kiện: tạo door_commands face_auto, granted, publish đúng payload", async (t) => {
   const f = await fixture(t);
-  await f.api("PUT", "/door/settings", { auto_unlock_enabled: true, auto_unlock_duration_ms: 1500 });
+  await f.api("PUT", "/door/settings", { auto_unlock_enabled: true });
   await f.api("PUT", `/permissions/${alice}`, { status: "active" });
   const id = await f.recognize(alice);
   const row = await f.access(id);
@@ -190,13 +190,13 @@ test("AU03 đủ điều kiện: tạo door_commands face_auto, granted, publish
   assert.equal(cmd.trigger_source, "face_auto");
   assert.equal(cmd.account_id, null);
   assert.equal(cmd.face_event_id, id);
-  assert.equal(cmd.duration_ms, 1500);
+  assert.equal(cmd.duration_ms, null);
   assert.equal(cmd.target_boot_id, boot);
   assert.equal(f.published.length, 1);
   const payload = JSON.parse(f.published[0]!);
   assert.equal(payload.type, "door.unlock");
   assert.equal(payload.command_id, cmd.id);
-  assert.deepEqual(payload.payload, { duration_ms: 1500 });
+  assert.deepEqual(payload.payload, {});
   // Lệnh đang chạy: lượt nhận diện kế tiếp bị DOOR_BUSY, không có lệnh thứ hai.
   const next = await f.recognize(alice);
   assert.equal((await f.access(next)).deny_reason, "DOOR_BUSY");
@@ -221,7 +221,7 @@ test("AU03 đủ điều kiện: tạo door_commands face_auto, granted, publish
 
 test("AU04 từ chối đúng mã: chưa cấp quyền, thu hồi, hết hạn, xả outbox, kit offline, kho không tin cậy", async (t) => {
   const f = await fixture(t);
-  await f.api("PUT", "/door/settings", { auto_unlock_enabled: true, auto_unlock_duration_ms: 1500 });
+  await f.api("PUT", "/door/settings", { auto_unlock_enabled: true });
   const reason = async (user: string, extra = {}) => (await f.access(await f.recognize(user, extra))).deny_reason;
   assert.equal(await reason(alice), "PERMISSION_DENIED");
   await f.api("PUT", `/permissions/${alice}`, { status: "revoked" });
@@ -246,7 +246,7 @@ test("AU04 từ chối đúng mã: chưa cấp quyền, thu hồi, hết hạn, 
 
 test("AU05 publish lỗi: lệnh face_auto thành failed MQTT_OFFLINE, không treo DOOR_BUSY", async (t) => {
   const f = await fixture(t);
-  await f.api("PUT", "/door/settings", { auto_unlock_enabled: true, auto_unlock_duration_ms: 1500 });
+  await f.api("PUT", "/door/settings", { auto_unlock_enabled: true });
   await f.api("PUT", `/permissions/${alice}`, { status: "active" });
   f.failPublish();
   const row = await f.access(await f.recognize(alice));
@@ -256,7 +256,7 @@ test("AU05 publish lỗi: lệnh face_auto thành failed MQTT_OFFLINE, không tr
 
 test("AU06 trước publish: kho mặt đổi thì hủy lệnh; dispatched_at chỉ có khi thật sự phát", async (t) => {
   const f = await fixture(t);
-  await f.api("PUT", "/door/settings", { auto_unlock_enabled: true, auto_unlock_duration_ms: 1500 });
+  await f.api("PUT", "/door/settings", { auto_unlock_enabled: true });
   await f.api("PUT", `/permissions/${alice}`, { status: "active" });
   const command = async (faceEvent: string) => {
     const row = await f.access(faceEvent);
@@ -293,7 +293,7 @@ test("AU06 trước publish: kho mặt đổi thì hủy lệnh; dispatched_at c
 
 test("AU07 hạn lệnh tự động không vượt valid_until, làm tròn xuống giây", async (t) => {
   const f = await fixture(t);
-  await f.api("PUT", "/door/settings", { auto_unlock_enabled: true, auto_unlock_duration_ms: 1500 });
+  await f.api("PUT", "/door/settings", { auto_unlock_enabled: true });
   // Quyền hết lúc t0+3.5s: lệnh phải hết hạn t0+3s (firmware từ chối khi time() >= hạn, theo giây).
   await f.api("PUT", `/permissions/${alice}`, { status: "active", valid_until: new Date(t0 + 3500).toISOString() });
   const row = await f.access(await f.recognize(alice));
@@ -313,7 +313,7 @@ test("AU07 hạn lệnh tự động không vượt valid_until, làm tròn xu�
 
 test("AH01 lịch sử gộp nhận diện và mở từ xa, lọc, phân trang, ownership", async (t) => {
   const f = await fixture(t);
-  await f.api("PUT", "/door/settings", { auto_unlock_enabled: true, auto_unlock_duration_ms: 1500 });
+  await f.api("PUT", "/door/settings", { auto_unlock_enabled: true });
   await f.api("PUT", `/permissions/${alice}`, { status: "active" });
   f.setClock(t0 - 60000);
   const opened = await f.recognize(alice);
@@ -343,7 +343,7 @@ test("AH01 lịch sử gộp nhận diện và mở từ xa, lọc, phân trang,
     ],
   );
   assert.deepEqual(all.items.map((i: { duration_ms: number | null }) => i.duration_ms),
-    [null, null, 3000, 1500]);
+    [null, null, 3000, null]);
   assert.equal(all.items[2].actor, "test_admin");
   assert.equal(all.items[3].display_name, "Người dùng A");
   assert.equal(all.items[3].ref_id, opened);
@@ -406,7 +406,7 @@ test("AH02 thống kê theo giờ VN: ranh giới 0 giờ, khoảng trống bằ
 test("P1 hai phiên cùng đọc cấu hình, phiên cũ chỉ đổi thời lượng sau khi phiên kia tắt tự mở", async (t) => {
   const f = await fixture(t);
   const path = "/door/settings";
-  const initial = { auto_unlock_enabled: true, auto_unlock_duration_ms: 3000 };
+  const initial = { auto_unlock_enabled: true };
   assert.equal((await f.api("PUT", path, initial)).statusCode, 200);
   const second = await login(f.server.app);
   assert.deepEqual((await f.api("GET", path)).json(), initial);
@@ -418,7 +418,7 @@ test("P1 hai phiên cùng đọc cấu hình, phiên cũ chỉ đổi thời lư
   const final = (await f.api("GET", path)).json();
   assert.deepEqual([disable.statusCode, afterDisable, resize.statusCode, final], [
     200, { ...initial, auto_unlock_enabled: false },
-    200, { auto_unlock_enabled: false, auto_unlock_duration_ms: 1500 },
+    400, { auto_unlock_enabled: false },
   ]);
 });
 
@@ -441,6 +441,11 @@ test("P2 chỉ cộng triggered và completed vào số lần mở từ xa theo 
       [device, admin.id, boot, status, sql(at), sql(at + 10000), sql(at + 20000)],
     );
   }
+  await f.owner.query(
+    `INSERT INTO door_commands(id,device_id,account_id,target_boot_id,action,status,issued_at,command_expires_at,result_expires_at)
+     VALUES(UUID(),?,?,?,'lock','completed',?,?,?)`,
+    [device, admin.id, boot, sql(t0), sql(t0 + 10000), sql(t0 + 20000)],
+  );
   const response = await f.api("GET", "/access/stats?range=today");
   assert.equal(response.statusCode, 200, response.body);
   const { series, totals } = response.json();
@@ -464,18 +469,23 @@ for (const field of ["valid_from", "valid_until"]) {
 
 test("Mô phỏng khi ngõ ra tắt, không ghi lệnh hoặc phát MQTT", async (t) => {
   const f = await fixture(t);
-  f.live.door = { proto_v: 1, enabled: false, state: "locked" };
+  f.live.door = { proto_v: 2, enabled: false, state: "locked" };
   await f.api("PUT", `/permissions/${alice}`, { status: "active" });
   await f.recognize(bob);
   await f.recognize(alice, { ts: t0 - 11000 });
   assert.equal((await f.history()).simulation, null);
   const id = await f.recognize(alice);
   assert.equal((await f.access(id)).deny_reason, "AUTO_UNLOCK_DISABLED");
-  assert.equal((await f.history()).simulation?.remaining_ms, 3000);
+  assert.equal((await f.history()).simulation?.opened_at, new Date(t0).toISOString());
   f.setClock(t0 + 3000);
   await f.api("PUT", `/permissions/${alice}`, { status: "revoked" });
   await f.recognize(alice);
-  assert.equal((await f.history()).simulation?.remaining_ms, 0);
+  assert.equal((await f.history()).simulation?.opened_at, new Date(t0).toISOString());
+  assert.equal((await f.lock()).status, "completed");
+  assert.equal((await f.history()).simulation, null);
+  await f.api("PUT", `/permissions/${alice}`, { status: "active" });
+  await f.recognize(alice);
+  assert.ok((await f.history()).simulation);
   f.live.boot_id = "boot-b";
   assert.equal((await f.history()).simulation, null);
   assert.equal((await f.history()).commands.length, 0);

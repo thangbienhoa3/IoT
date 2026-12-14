@@ -65,14 +65,15 @@ export function autoUnlockDeny(f: AutoUnlockFacts): DenyReason | null {
   if (eventStale(f.occurredAt, f.now)) return "EVENT_STALE";
   if (!f.deviceActive || !f.online) return "DEVICE_OFFLINE";
   if (f.eventBoot !== f.liveBoot) return "BOOT_MISMATCH";
-  if (f.door?.proto_v !== 1 || !f.door.enabled) return "DOOR_DISABLED";
+  if (f.door?.proto_v !== 2 || !f.door.enabled) return "DOOR_DISABLED";
   if (f.otaJobActive || f.otaState === "busy") return "OTA_BUSY";
   if (f.otaState === "pending_verify") return "OTA_PENDING_VERIFY";
   if (!f.storeTrusted) return "FACE_STORE_UNTRUSTED";
   if (!f.userActive) return "USER_DISABLED";
   const denied = permissionDeny(f.permission, f.now);
   if (denied) return denied;
-  if (f.doorCommandActive || f.door.state === "unlocked") return "DOOR_BUSY";
+  if (f.door.state === "unlocked") return null;
+  if (f.doorCommandActive) return "DOOR_BUSY";
   if (f.recentCommands >= maxCommandsPerMinute) return "DOOR_RATE_LIMITED";
   return null;
 }

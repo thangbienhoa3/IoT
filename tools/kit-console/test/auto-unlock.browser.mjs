@@ -16,14 +16,14 @@ after(async () => {
   await vite?.close();
 });
 
-async function panel(t) {
+async function panel(t, open = false) {
   const page = await browser.newPage();
   t.after(() => page.close());
   page.setDefaultTimeout(4000);
   const now = new Date("2026-12-14T09:59:55+07:00");
   await page.clock.install({ time: new Date(now.getTime() - 60000) });
   await page.clock.pauseAt(now);
-  const settings = { auto_unlock_enabled: true, auto_unlock_duration_ms: 3000 };
+  const settings = { auto_unlock_enabled: true };
   const person = {
     user_id: "alice",
     display_name: "Alice",
@@ -48,7 +48,8 @@ async function panel(t) {
     await route.fulfill({ json: { permissions: [{ ...person, permission }] } });
   });
   const commands = Array.from({ length: 12 }, (_, i) => ({
-    id: String(i), status: "completed", duration_ms: 3000,
+    id: String(i), status: i === 0 && open ? "triggered" : "completed",
+    action: i === 1 ? "lock" : "unlock", duration_ms: i < 2 ? null : 3000,
     issued_at: new Date(now.getTime() - i * 60000).toISOString(),
   }));
   await page.route("**/api/kits/demo/door/commands?*", (route) => {
@@ -56,51 +57,74 @@ async function panel(t) {
     const start = Number(q.get("offset"));
     const end = start + Number(q.get("limit"));
     return route.fulfill({ json: {
+      opened_at: open ? new Date(now.getTime() - 601000).toISOString() : null,
+      opened_by: open ? "admin" : null, lock_block_reason: null,
       commands: commands.slice(start, end), has_more: end < commands.length, block_reason: null,
     } });
   });
   const body = await vite.transformIndexHtml(
-    "/panel",
-    `<div id="root" class="tab-panel" style="background:white"></div><script type="module">
+    open ? "/panel-open" : "/panel",
+    `<meta name="viewport" content="width=device-width,initial-scale=1"><div id="root" class="tab-panel" style="background:white"></div><script type="module">
       import "/style.css";
       import { createElement } from "react";
       import { createRoot } from "react-dom/client";
       import { DoorPanel } from "/door-panel.tsx";
       createRoot(document.querySelector("#root")).render(createElement(DoorPanel,
-        { device: { id: "demo", paired: 1, presence: "online", door: { enabled: true, state: "locked" } },
+        { device: { id: "demo", paired: 1, presence: "online", door: { proto_v: 2, enabled: true, state: "${open ? "unlocked" : "locked"}" } },
           fresh: true, csrf: "test", endSession() {} }));
     </script>`,
   );
-  await page.route("**/panel", (route) =>
+  await page.route(open ? "**/panel-open" : "**/panel", (route) =>
     route.fulfill({ contentType: "text/html", body }),
   );
-  await page.goto(vite.resolvedUrls.local[0] + "panel");
+  await page.goto(vite.resolvedUrls.local[0] + (open ? "panel-open" : "panel"));
   await page.getByRole("switch", { name: "Quyền mở cửa của Alice", checked: true }).waitFor();
-  const slider = page.getByRole("slider");
-  await slider.press("Home");
-  await slider.press("ArrowRight");
-  await slider.press("ArrowRight");
-  assert.equal(await slider.inputValue(), "1500");
-  return { page, slider, settings };
+  assert.equal(await page.getByRole("slider").count(), 0);
+  return { page, settings };
 }
+
+test("DL-18 Giữ mở quá 10 phút, khóa ngay không cần xác nhận", async (t) => {
+  const { page } = await panel(t, true);
+  await page.locator(".door-warning").filter({ hasText: /admin.*10 phút/ }).waitFor();
+  const lock = page.getByRole("button", { name: "Khóa cửa", exact: true });
+  assert.ok(await lock.isEnabled());
+  assert.ok(await page.getByRole("button", { name: "Mở khóa", exact: true }).isDisabled());
+  for (const width of [375, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+    if (process.env.KIT_DOOR_SCREENSHOTS)
+      await page.screenshot({ path: process.env.KIT_DOOR_SCREENSHOTS + "/door-" + width + ".png", fullPage: true });
+  }
+  await page.route("**/door/lock", r => r.fulfill({ status: 202, json: { id: "lock" } }));
+  const request = page.waitForRequest(r => r.url().endsWith("/door/lock"));
+  await lock.click();
+  assert.deepEqual((await request).postDataJSON(), {});
+  assert.equal(await page.locator("dialog").isVisible(), false);
+});
 
 test("Cửa tách trạng thái hiện tại khỏi lịch sử và yêu cầu xác nhận", async (t) => {
   const { page } = await panel(t);
   await page.setViewportSize({ width: 375, height: 812 });
   await page.getByText("Hoàn tất").first().waitFor();
-  assert.equal(await page.locator(".door-control [role=status]").innerText(), "");
-  await page.getByText("Chưa lưu thay đổi.").waitFor();
+  assert.ok(await page.getByRole("button", { name: "Khóa cửa", exact: true }).isDisabled());
+  await page.getByText("Đã khóa", { exact: true }).waitFor();
   await page.clock.runFor(15000);
   await page.getByText("Chưa có hiệu lực hoặc đã hết hạn").waitFor();
   await page.locator(".permissions strong").evaluate((el) => el.textContent = "A".repeat(80));
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
-  await page.getByRole("button", { name: "Mở cửa", exact: true }).click();
+  await page.getByRole("button", { name: "Mở khóa", exact: true }).click();
   const submit = page.getByRole("button", { name: "Xác nhận mở khóa" });
   assert.ok(await submit.isDisabled());
   await page.getByLabel("Nhập MO-CUA để xác nhận").fill("MO-CUA");
   assert.ok(await submit.isEnabled());
   await page.keyboard.press("Escape");
   assert.equal(await page.locator("dialog").isVisible(), false);
+  await page.route("**/door/unlock", r => r.fulfill({ status: 202, json: { id: "unlock" } }));
+  await page.getByRole("button", { name: "Mở khóa", exact: true }).click();
+  await page.getByLabel("Nhập MO-CUA để xác nhận").fill("MO-CUA");
+  const request = page.waitForRequest(r => r.url().endsWith("/door/unlock"));
+  await submit.click();
+  assert.deepEqual((await request).postDataJSON(), { confirm: "MO-CUA" });
 });
 
 test("Lệnh mở khóa phân trang 5/10, đổi cỡ về đầu và dừng ở trang cuối", async (t) => {
@@ -127,25 +151,22 @@ test("Lệnh mở khóa phân trang 5/10, đổi cỡ về đầu và dừng ở
   await page.getByText("Trang 1", { exact: true }).waitFor();
 });
 
-test("P1 phiên cũ chỉ gửi thời lượng khi lưu", async (t) => {
-  const { page, settings } = await panel(t);
-  settings.auto_unlock_enabled = false;
+test("P1 lưu công tắc tự mở ngay, không gửi thời lượng", async (t) => {
+  const { page } = await panel(t);
   const put = page.waitForRequest(
     (r) => r.method() === "PUT" && r.url().endsWith("/door/settings"),
   );
-  await page.getByText("Lưu cấu hình").click();
+  await page.getByLabel("Bật tự mở cửa").click();
   assert.deepEqual((await put).postDataJSON(), {
-    auto_unlock_duration_ms: 1500,
+    auto_unlock_enabled: false,
   });
 });
 
-test("P2 quyền hết hạn khi đang sửa, nhãn đổi và bản nháp vẫn lưu được", async (t) => {
-  const { page, slider } = await panel(t);
+test("P2 quyền hết hạn, nhãn đổi và vẫn hủy được lịch", async (t) => {
+  const { page } = await panel(t);
   await page.clock.runFor(15000);
   await page.getByText("Chưa có hiệu lực hoặc đã hết hạn").waitFor();
   assert.equal(await page.getByRole("switch").isChecked(), false);
-  assert.equal(await slider.inputValue(), "1500");
-  assert.ok(await page.getByText("Lưu cấu hình").isEnabled());
   const request = page.waitForRequest((r) => r.method() === "PUT");
   await page.getByRole("button", { name: "Hủy quyền theo lịch" }).click();
   assert.deepEqual((await request).postDataJSON(), { status: "revoked" });
