@@ -492,7 +492,7 @@ Bước tiếp theo: triển khai D6 (`https://iot.vuquangthang.xyz` qua Mắt B
 - **Nghiệm thu phần cứng B4.0 & B4 trên ESP32-S3 thật (03/12/2026):**
   - Đã kiểm tra chỉ-đọc `otadata` (`ota_0 seq=3 VALID`), sao lưu toàn flash 16 MiB ngoài Git (SHA-256 `ddb7da47...`, xác nhận `0xFC0000–0xFFFFFF` trống 100% `0xFF`) và chạy `scripts/migrate-partition-table-face-store.sh` chỉ ghi `3.072 B` tại `0x8000` (`verify_flash` đạt, SHA-256 `0x0000–0x7FFF` và `0x9000–0x1FFFF` khớp 100%). Reset xác nhận `kit-console 0.2.2` vẫn boot bình thường (`state=VALID`, giữ nguyên NVS Wi-Fi, nhận IP STA `192.168.16.30`).
   - Đã nạp app-only `face_ai.bin` B4 (`2.632.048 B`, SHA-256 `51217c49...`) vào `ota_0 (0x20000)` qua `scripts/flash-kit-app-only.sh --confirm-app-only` (SHA-256 vùng bảo vệ `0x00000–0x1FFFF` khớp 100%: `d576406c...`).
-  - Đạt **7/7 ca nghiệm thu trên bo thật** (log lưu ngoài Git tại `.local/b4-hw-2026-12-03/b4-uart-session.log`, `0600`):
+  - Đạt **7/7 ca nghiệm thu trên bo thật** (log lưu ngoài Git tại `.local/nghiem-thu-bo/2026-12-03-b4-hw/b4-uart-session.log`, `0600`):
     - **Khởi động & `selftest`:** `B4_READY health=HEALTHY store=EMPTY epoch=1`, `B4_SELFTEST PASS`.
     - **Ca 1 (Reboot giữ mẫu + match):** `enroll u01` (`tid=1,2`, `gen=1,2`) → hard-reset RTS → giữ đúng `count=2 next_id=3 slot=B`, `match 3` đạt **3/3 `MATCHED user=u01`** (`epoch=5 gen=2`).
     - **Ca 2 (Xóa vật lý F09 + không lệch ID + reboot):** `del 1` và `deluser u01` đều xác nhận `slot=B state=EMPTY` (xóa vật lý slot cũ), `enroll u03` tăng đơn điệu `tid=3 next_id=4`, sau hard-reset `list` chỉ còn `u03 (tid=3)` và `match` trả **`MATCHED user=u03 tid=3 epoch=6 gen=5`**.
@@ -598,7 +598,7 @@ Bước tiếp theo: triển khai D6 (`https://iot.vuquangthang.xyz` qua Mắt B
   - Build & verify đủ 4 cấu hình (`kit_console` default `1.135.200 B`, `mqtt` `1.260.448 B`, `face` `3.609.520 B`, `face_recognition --profile b4` `2.640.016 B`): **PASS**.
   - Cổng ngân sách bộ nhớ Face: `sram_iram_used_bytes = 82.950 B` (`≤ 86.016 B`), `diram_free_bytes = 217.305 B` (`≥ 195.000 B`), `app_free_bytes = 519.248 B` (`≥ 450.000 B`) — **PASS** (chênh lệch `0 B` cả 3 chỉ số so với mục 48).
   - `clang-format --dry-run --Werror` trên 3 tệp C++ đã sửa: **PASS**. `ruff` và `shellcheck` không có sẵn trong `PATH` trên máy local (không sửa script Python/Bash trong phiên này).
-- **Nghiệm thu phần cứng trên ESP32-S3 thật (08/12/2026, cổng `/dev/cu.usbmodem5C931537861`, log UART lưu ngoài Git tại `.local/kit-console/uart-b0-0-ota2-20261208.log` với `umask 077`):**
+- **Nghiệm thu phần cứng trên ESP32-S3 thật (08/12/2026, cổng `/dev/cu.usbmodem5C931537861`, log UART lưu ngoài Git tại `.local/kit-console/lich-su/uart/uart-b0-0-ota2-20261208.log` với `umask 077`):**
   - **Đọc chỉ-đọc `otadata` & nạp app-only `ota_0`:** `otadata (0xD000)` xác nhận `ota_0` active (`seq=0x3, VALID`). Build ngoài Git 2 ảnh Face bật `CONFIG_KIT_OTA_ALLOW_ACTIVATION=y` (`0.1.0-ota2` SHA-256 `170b919e...`, `0.1.1-ota2` SHA-256 `fb8fd015...`, đều `3.624.128 B`). Nạp `0.1.0-ota2` vào `ota_0 (0x20000)` qua `scripts/flash-kit-app-only.sh --confirm-app-only --require-mqtt` (`verify_flash` OK, SHA-256 vùng bảo vệ `0x00000–0x1FFFF` trùng khớp 100%: `e2dc0bcd...`). Baseline steady-state sau `mfn_ready` tái hiện đúng trạng thái 07/12: `free_internal = 118.207–118.311 B`, `min_internal = 88.907 B`, `largest_internal = largest_dma = 31.744 B`, `oom_cnt = 0`, `pressure = WARN`.
   - **Ca thành công 1 (`ota_0 → ota_1`, `0.1.0-ota2 → 0.1.1-ota2`):** Vượt qua cổng `ota_postpause_ready()` ở mức `WARN` (không còn `OTA_LOW_MEMORY`). Trong lúc tải (`read_chunk` ở PSRAM, `RX_BA_WIN=12`): `free_internal = 137.167 B` ổn định tuyệt đối, `min_internal = 88.907 B` không giảm thêm, `free_psram = 3.407.764–3.414.832 B`, `oom_cnt = 0`. Tổng thời gian tải + ghi flash + SHA-256 cho `3.624.128 B` qua HTTPS + Cloudflare Tunnel là **`~78,0 s`** (`~46,5 KiB/s`, dư > 100 s so với hạn `180 s`; mục 32 bản MQTT `0.2.1` không ghi số đo thời gian tải riêng). Boot `ota_1` vào `PENDING_VERIFY (1)` → tự kiểm `LCD, IP và MQTT/TLS` đạt lúc `8,1 s` (`mark_app_valid`), `CAM_INIT_OK`, `oom_cnt = 0`, job Web Console đạt `completed (100%)`.
   - **Ca thành công 2 (`ota_1 → ota_0`, `0.1.1-ota2 → 0.1.0-ota2`):** Tải + ghi `~75,0 s` (`~48,3 KiB/s`), `free_internal = 137.867 B`, `min_internal = 89.007 B`, `oom_cnt = 0`; boot `ota_0` đạt `PENDING_VERIFY → VALID` ở `6,5 s`, `CAM_INIT_OK`, đưa bo quay về `ota_0 (VALID)` (sẵn sàng nạp USB nếu cần).
@@ -622,8 +622,8 @@ Bước tiếp theo: triển khai D6 (`https://iot.vuquangthang.xyz` qua Mắt B
   - Đối chiếu `bread-compact-wifi-s3cam/config.h` và `compact_wifi_board_s3cam.cc` của nhà bán: trên PCB kit, `GPIO1/2/42` nối micro INMP441 (`WS/SCK/DIN`); **`GPIO14`** (`LAMP_GPIO` ví dụ, không nối linh kiện cố định) là chân trống duy nhất lộ sẵn ở hàng ngoài bên trái và được chọn cho Bậc A.
 - **Nạp an toàn & kiểm tra phần mềm:**
   - Đọc chỉ-đọc `otadata (0xD000)` trên `/dev/cu.usbmodem5C931537861` (ESP32-S3 QFN56 rev v0.2): `ota_0` active (`seq=0x5, VALID`), `ota_1` (`seq=0x4, VALID`).
-  - Build ảnh thử nghiệm Bậc A ngoài Git (`.local/kit-door-tier-a/build-face/kit_console.bin`, `3.618.832 B`, `CONFIG_KIT_DOOR_LOCK_GPIO=14`, `CONFIG_KIT_DOOR_LOCK_ACTIVE_HIGH=y`, giữ nguyên mặc định `-1` trong Git) và nạp app-only `ota_0 (0x20000)` qua `scripts/flash-kit-app-only.sh --confirm-app-only --require-mqtt`: `verify_flash` OK, SHA-256 vùng bảo vệ `0x00000–0x1FFFF` trước/sau nạp trùng khớp 100% (`49a59376...`).
-  - Log UART boot (`.local/kit-door-tier-a/uart-gpio14-boot-20261209.log`, `umask 077`): `GPIO[14]| InputEn: 0| OutputEn: 1| OpenDrain: 0| Pullup: 0| Pulldown: 1| Intr:0` ở `717 ms` (trước Wi-Fi/LCD/Camera), `door_state=locked door_triggers=0 door_late_lock=0`.
+  - Build ảnh thử nghiệm Bậc A ngoài Git (`.local/nghiem-thu-bo/2026-12-09-kit-door-tier-a/build-face/kit_console.bin`, `3.618.832 B`, `CONFIG_KIT_DOOR_LOCK_GPIO=14`, `CONFIG_KIT_DOOR_LOCK_ACTIVE_HIGH=y`, giữ nguyên mặc định `-1` trong Git) và nạp app-only `ota_0 (0x20000)` qua `scripts/flash-kit-app-only.sh --confirm-app-only --require-mqtt`: `verify_flash` OK, SHA-256 vùng bảo vệ `0x00000–0x1FFFF` trước/sau nạp trùng khớp 100% (`49a59376...`).
+  - Log UART boot (`.local/nghiem-thu-bo/2026-12-09-kit-door-tier-a/uart-gpio14-boot-20261209.log`, `umask 077`): `GPIO[14]| InputEn: 0| OutputEn: 1| OpenDrain: 0| Pullup: 0| Pulldown: 1| Intr:0` ở `717 ms` (trước Wi-Fi/LCD/Camera), `door_state=locked door_triggers=0 door_late_lock=0`.
   - Kiểm tra sau sửa `door_output.cpp`: `bash tests/host/run.sh`, `bash scripts/kit-console.sh test-core`, `clang-format --dry-run --Werror`, build/verify cả 4 cấu hình (`default` `1.135.200 B`, `mqtt` `1.270.112 B`, `face` `3.618.000 B`, `face_recognition --profile b4` `2.640.016 B`, không cảnh báo) và cổng bộ nhớ Face (`sram_iram_used_bytes = 82.950 B`, `diram_free_bytes = 214.817 B`, `app_free_bytes = 510.768 B`, delta `0 B`) đều **PASS**.
 - **Kết quả nghiệm thu Bậc A trên bo thật (`GPIO14`, LED + điện trở hạn dòng, `boot_id = 79a2c268189342da`):**
   - **A1 (Glitch boot/reset):** Không thấy LED nháy khi cấp nguồn hoặc nhấn `RST` *(kiểm tra bằng mắt trên LED; chưa đo xung µs bằng logic analyzer/oscilloscope)*.
@@ -848,6 +848,66 @@ Kết quả trên MariaDB 10.6.28: `bash scripts/test-face-security.sh` **103/10
 - Trước khi sửa, 5 ca API và 2 ca Chromium mới đều thất bại. Sau khi sửa, build đạt, MariaDB tạm đạt 206/206 và Chromium với API giả đạt 2/2. Kiểm tra Chromium bổ sung xác nhận lưu quyền vẫn giữ mốc giờ chính xác và bản nháp 1.500 ms qua lần làm mới tiếp theo. SHA-256 của bộ test và hai tệp package không đổi.
 - Bước tiếp theo khi triển khai là cập nhật backend trước web, tải lại các tab cũ và thử hai phiên trên LAN. Chưa triển khai, đổi dữ liệu thật hay thử trên bo.
 
+### 14/12/2026 — Nâng database Kit Console đang chạy lên schema 9
+
+- Xác nhận không có tác vụ đang xử lý, dừng backend và tunnel, sao lưu schema 8 của `door_mqtt_local` vào thư mục riêng dưới `.local/kit-console/backups/` (tệp SQL 0600, kiểm tra SHA-256). Chạy migration 009 và cấp lại quyền runtime. Giữ nguyên MariaDB 10.6.28 và database riêng `door_local` ở schema 1.
+- Đã kiểm tra đủ phiên bản 1–9 và bốn ràng buộc mới có tên. Dữ liệu các cột cũ của hai bảng bị sửa có cùng SHA-256 trước và sau. Cả 5 lệnh cũ mang nguồn `manual`, chưa bật tự mở cửa cho kit nào.
+- Sau khi khởi động lại, tunnel từng trả 502 khi phiên lệnh kết thúc. Đã chạy lại script trong phiên riêng và kiểm tra hai lần sau khi thoát. Trang công khai và health backend đều trả HTTP 200.
+- Chưa thử khôi phục bản sao lưu hoặc điều khiển bo. Bước tiếp theo là kiểm tra lịch sử và quyền bằng tài khoản chủ kit, sau đó nghiệm thu trên bo khi được phép.
+
+### 14/12/2026 — Mô phỏng cửa trên web khi kit tắt ngõ ra
+
+- Quyền đang có hiệu lực. Ba lần nhận diện lúc 11 giờ 24 (giờ Việt Nam) bị từ chối với `DOOR_DISABLED`. Heartbeat MQTT trực tiếp xác nhận `door.enabled=false`. Lúc 11 giờ 28, tự mở cửa thật đã tắt (`AUTO_UNLOCK_DISABLED`).
+- Tab Cửa hiển thị mô phỏng riêng khi kit báo tắt ngõ ra. Máy chủ kiểm tra quyền và độ mới của sự kiện, cập nhật RAM sau commit, giữ nguyên kết quả cửa thật. Không nạp bo, đổi GPIO, bật tự mở hay sửa quyền. Thời lượng đang lưu là 5 giây.
+- Build web đạt, MariaDB tạm đạt 109/109 ca kiểm tra quyền và khuôn mặt, Chromium dùng API giả đạt 3/3. Đã khởi động lại bằng script tunnel, kiểm tra backend và trang công khai HTTP 200, đúng bản JS mới.
+- Bước tiếp theo là thử nhận diện trực tiếp với tab Cửa đang mở, kiểm tra trạng thái Đang mở → Đã khóa và mốc giờ mô phỏng. Chưa xác minh lượt nhận diện mới trên bo sau triển khai.
+
+### 14/12/2026 — Rút gọn tab Cửa và phân trang lịch sử
+
+- Bỏ ô mô phỏng, thông báo cấp/thu hồi và biểu mẫu khung giờ. Trạng thái quyền hiển thị cạnh tên. Cấp mới không giới hạn thời gian. Giữ nguyên quyền đã lưu và logic máy chủ, kể cả mô phỏng trong RAM.
+- Bảng Lịch sử ra vào mặc định 5 dòng, chọn được 5 hoặc 10 dòng mỗi trang. Đổi số dòng giữ bộ lọc và quay về trang đầu.
+- Build đạt, 4/4 ca Chromium với API giả đạt, gồm kiểm tra chiều rộng 375 px. Trang công khai trả HTTP 200, SHA-256 của JS khớp bản build. Chưa thao tác trên quyền thật hay bo. Khi nghiệm thu trực tiếp, tải lại trang để dùng giao diện mới.
+
+### 14/12/2026 — Nạp lại Kit Console bật GPIO14
+
+- Trước khi nạp, heartbeat trực tiếp báo `door.enabled=false`, không có lệnh cửa hay OTA đang chạy. Đọc riêng otadata cho hai seq 5 và 4, CRC hợp lệ, ô đang chạy là `ota_0` VALID.
+- Build `kit_console --profile face` (MQTT, Face AI, DIO, GPIO14 active-high), 3.671.696 byte, SHA-256 `3676c4c62772f271697bec38cc3a0c6ddeef89b1f7c9032dbdb0a8a8b70bcee3`. Nạp qua script app-only có kiểm tra MQTT tại 0x20000. verify_flash đạt, SHA-256 vùng bảo vệ 0x00000–0x1FFFF trùng trước/sau. Bản sao riêng trong `.local/kit-console/flash-guard-rwH6qLLV/`.
+- Sau nạp lần kiểm tra đầu chỉ nhận bản tin lưu cũ. Reset qua RTS để thu UART, GPIO14 OutputEn=1, Pulldown=1, door_triggers=0. Heartbeat trực tiếp sau đó báo `ota_0` valid, Face healthy, `door.enabled=true`, `state=locked`. Backend đã nhận heartbeat. Giữ tự mở cửa tắt. Chưa gửi lệnh mở cửa hoặc đo ngõ ra. Bước tiếp theo khi được phép là thử mở từ xa với LED và xác nhận tự khóa lại.
+
+### 14/12/2026 — Gộp người dùng và mẫu khuôn mặt
+
+- Trong **Khuôn mặt → Quản lý người dùng**, bấm **Danh sách người dùng** để xem mẫu theo từng người. Danh sách tự mở sau khi thêm người. Nhóm theo ID, giữ nhóm riêng cho mẫu chưa liên kết. Không thay đổi API, dữ liệu hoặc điều kiện xóa.
+- Build đạt, Chromium với API giả đạt 5/5, gồm trường hợp trùng tên, chưa có mẫu, mẫu khác epoch và màn hình 375 px. Trang công khai HTTP 200, SHA-256 của JS trùng bản build. Chưa đăng ký hay xóa mẫu trên bo. Bước tiếp theo khi nghiệm thu là đối chiếu danh sách với số mẫu trên kit.
+
+### 14/12/2026 — Danh sách mẫu và lịch sử Face AI trên web
+
+- Trong **Quản lý người dùng**, tìm theo tên hoặc lọc người thiếu góc. Mỗi người có một dòng mở rộng theo ID. Chỉ đếm góc khác nhau trong chu kỳ kho hiện tại. Mẫu chưa gắn góc dùng thời điểm ghi nhận. Dòng khác chu kỳ chờ đối soát và không tính vào số mẫu cần xóa. Hộp thoại chặn xác nhận nếu kho đổi epoch hoặc generation.
+- Trong **Lịch sử nhận diện & lệnh**, hai bảng dùng giờ địa phương đến giây. Tra góc theo mã mẫu, người dùng và chu kỳ kho. Khi kit chưa đồng bộ giờ, hiển thị giờ máy chủ nhận. Lệnh đăng ký nhiều góc hiển thị số mẫu đã lưu.
+- Build đạt. Chạy npm test qua `bash scripts/test-kit-mariadb.sh` với MariaDB tạm đạt 213/213. Chromium với API giả đạt 6/6. Đã kiểm tra ảnh ở 375 và 1440 px, trạng thái sau khi làm mới và tiêu đề khi đủ 50 sự kiện, 30 lệnh. Chưa thử trên bo. Bước tiếp theo là đối chiếu góc và thời điểm với lịch sử thực tế của kit.
+
+### 14/12/2026 — Trang Cửa trên Kit Console
+
+- Đưa Mở cửa từ xa lên đầu trang. Trạng thái ngõ ra lấy từ tín hiệu mới của kit. Lịch sử ghi “Hoàn tất” khi lệnh kết thúc, không xác nhận vị trí cửa vật lý. Giữ bước nhập `MO-CUA`.
+- Cấu hình tự mở bằng khuôn mặt báo khi chưa lưu. Cấp và thu hồi quyền vẫn có hiệu lực ngay khi máy chủ chấp nhận.
+- Build đạt. Chromium với API giả đạt 7/7. Đã xem trang ở 375 và 1100 px, kiểm tra tên dài và quyền hết hạn. Chưa thử khóa thật. Khi nghiệm thu, đối chiếu tín hiệu ngõ ra và lịch sử trong một chu kỳ mở khóa trên kit.
+
+### 14/12/2026 — Bảng quyền và phân trang lịch sử
+
+- Trang Cửa hiển thị tên, quyền hiện tại và thao tác theo từng người. Người chưa được cấp quyền hoặc đã bị thu hồi đều hiện “Không có quyền”. Bỏ dòng mô tả ngõ ra khi ở mức khóa, giữ thông báo khi chưa thể gửi lệnh.
+- Dùng chung bộ chọn 5/10 dòng và mũi tên ở cuối bảng lịch sử lệnh mở khóa, lịch sử ra vào và hai bảng lịch sử Face AI. Face AI phân trang trong dữ liệu gần nhất đã tải. API lệnh mở khóa nhận thêm `offset`, trả `has_more` và kiểm tra thời gian chờ độc lập với trang đang xem.
+- Build đạt, MariaDB tạm đạt 213/213, Chromium với API giả đạt 9/9. Đã xem ảnh trang Cửa ở 375 và 1100 px. Chưa triển khai hay thử trên bo. Khi triển khai, cập nhật backend trước web rồi đối chiếu các trang lịch sử lệnh trên kit.
+
+### 14/12/2026 — Sự kiện gần nhất trong Tổng quan
+
+- Đặt sự kiện cạnh bảng xếp hạng trên màn hình rộng, xếp dọc trên điện thoại. Hiển thị tối đa 5 dòng từ 20 sự kiện mới nhất. Gộp các lần mở thành công bằng khuôn mặt liên tiếp cùng ID và thời lượng trong 30 giây cùng ngày. Lịch sử chi tiết vẫn giữ từng lượt.
+- API lịch sử trả thêm `duration_ms` từ lệnh. Khi chưa xác nhận, giao diện ghi thời lượng yêu cầu. Thời điểm hiển thị theo giờ địa phương, thêm ngày nếu khác hôm nay.
+- Build đạt. Lần kiểm thử đầu MariaDB tạm dừng với signal 11, chạy lại trên cụm tạm mới đạt 213/213. Chromium đạt 10/10. Kiểm tra riêng danh sách với API giả trên Chromium, Firefox và WebKit ở 320, 375, 820 và 1440 px đều đạt. Chưa triển khai hay thử trên bo. Bước tiếp theo là đối chiếu thời lượng và số lượt với lịch sử thực sau khi cập nhật backend và web.
+
+### 14/12/2026 — Công tắc quyền mở cửa
+
+- Bảng còn hai cột Tên và Quyền mở cửa. Công tắc gửi thay đổi ngay, hiển thị theo phản hồi máy chủ. Giữ thao tác hủy lịch cho quyền chưa có hiệu lực hoặc đã hết hạn. Bật lại sẽ cấp quyền không giới hạn thời gian như thao tác cấp quyền cũ.
+- Build đạt, Chromium với API giả đạt 10/10, gồm chuột, phím Space và lỗi lưu. Đã xem hai trạng thái ở 375 px. Chưa thay đổi quyền trên kit thật. Khi nghiệm thu, đối chiếu quyền sau khi tải lại trang.
+
 ### 14/12/2026 — Kết quả xét quyền trên kit và kho v2 thử nghiệm
 
 - Cập nhật backend trước kit. Heartbeat trực tiếp có `face.access_notice: 1` cho phép gửi kết quả cuối trong ACK. Đối chiếu ID của sự kiện với lệnh tự mở. Khi ngõ ra tắt nhưng tự mở bật, web vẫn mô phỏng, kit báo “Chưa mở được cửa”. Từ mốc 3 giây bỏ qua kết quả hiển thị trễ. Web báo “Cần đăng ký lại” cho mẫu cũ khi epoch tăng và kho mới khỏe, rỗng.
@@ -872,3 +932,9 @@ Kết quả trên MariaDB 10.6.28: `bash scripts/test-face-security.sh` **103/10
 - Bảng phân vùng khớp bản build. Hai bản ghi otadata có seq 5 và 4, CRC hợp lệ, `ota_0 valid`. Nạp Face MQTT qua script app-only tại `0x20000`, 3.676.144 byte, SHA-256 `8761d03dd3ef944d44e49729b8e6785cbe8ec09c29901a5d30076e5a10b241fc`. Verify đạt, SHA-256 vùng bảo vệ trước/sau giống nhau. Bản sao lưu ở `.local/kit-console/flash-guard-YH3QtB5i/`.
 - Sau 42 giây chưa thấy heartbeat trực tiếp, reset RTS một lần. UART báo khóa với 0 lần kích rồi mở với 1 lần kích. Heartbeat xác nhận `ota_0 valid`, Face khỏe, giao thức cửa v2. DB có thêm một lệnh `face_auto` đã `triggered`, sau 84 giây kit vẫn báo `unlocked`. Không gửi lệnh thử cửa. Tunnel từng trả 530/502 khi shell đóng, đã chạy lại script start trong phiên tách riêng và kiểm tra nhiều lần HTTP 200, DB sẵn sàng.
 - Cần nghiệm thu LED theo cực tính mới, khóa từ web, giữ mở 10 phút, mất mạng và OTA. Chưa xác minh trạng thái vật lý của chốt.
+
+### 14/12/2026 — Chuyển Nấc 1 trên kit thật
+
+- Đã cấp HMAC_UP KEY0 một lần, xác minh khóa đọc/ghi và mục đích. Nạp profile secure vào ota_0 bằng script app-only có MQTT, giữ pinout và bảng phân vùng. Firmware đã chuyển NVS sang AES-XTS và xóa 5 mẫu v1 theo xác nhận. Kho mặt v2 dùng AES-256-GCM. Secure Boot và Flash Encryption vẫn tắt.
+- UART mở lại NVS và v2 qua 5/5 reset. MQTT trực tiếp báo healthy, camera OK, 0 mẫu, epoch 8, generation 0 và locked. Xem [bằng chứng và giới hạn](../tests/kich-ban-kiem-thu-bao-mat-va-tu-choi.md).
+- Từ nay chỉ nạp hoặc OTA profile secure, không đặt biến digest chuyển đổi. Bước tiếp theo là đăng ký lại, thử nhận diện sau reset và kiểm tra trạng thái vật lý của chốt. Bảo vệ các bản sao cũ vì NVS trong đó chưa mã hóa.

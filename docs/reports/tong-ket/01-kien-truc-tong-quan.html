@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>01 Kiến trúc tổng quan · Báo cáo tổng kết</title>
+<link rel="stylesheet" href="bao-cao.css">
+<style>
+  .chart svg.diagram { min-width: 880px; }
+</style>
+</head>
+<body>
+<main>
+  <nav class="topnav" aria-label="Điều hướng báo cáo">
+    <a href="index.html">← Mục lục báo cáo tổng kết</a>
+    <span class="muted">Trang 01/08</span>
+  </nav>
+
+  <h1>01. Kiến trúc tổng quan</h1>
+  <p class="meta">Nguồn: <code>docs/explanation/tong-quan.md</code>, <code>docs/plans/ke-hoach-mqtt-cloud-va-nhan-dien.md</code>, <code>docs/reference/kit-console-mqtt-protocol.md</code>, sổ tiến độ <code>docs/plans/ke-hoach-ket-noi-server-rieng.md</code> · Cập nhật 14/12/2026</p>
+  <p class="lead">Hệ thống chia làm bốn phần: Web, Backend, MQTT broker và bo ESP32-S3. Bo nhận diện khuôn mặt ngay trên chip, nên ảnh và vector khuôn mặt không rời khỏi bo. Backend giữ quyền truy cập và quyết định có mở cửa hay không. Bo chỉ mở ngõ ra khóa khi nhận lệnh hợp lệ, còn hạn, đúng phiên khởi động. Mất kết nối máy chủ thì bo vẫn nhận diện và hiện tên, nhưng cửa không tự mở.</p>
+
+  <div class="kpis">
+    <div class="kpi"><b>5</b><span>topic MQTT cho mỗi kit, ACL riêng từng kit</span></div>
+    <div class="kpi"><b>≈ 291 ms</b><span>phát hiện và trích đặc trưng một khung, p50 (B1, 30/11)</span></div>
+    <div class="kpi"><b>10 s</b><span>hạn tối đa của lệnh mở cửa</span></div>
+    <div class="kpi"><b>32</b><span>mẫu khuôn mặt tối đa trên kit, 5 mẫu mỗi người</span></div>
+  </div>
+
+  <h2>1. Bài toán</h2>
+  <p>Một cửa ra vào cần biết ai được phép vào, mở khóa cho đúng người, ghi lại lịch sử và cho người quản lý điều khiển từ xa. Đồ án dùng một bộ kit ESP32-S3 có camera, màn hình và loa, với ba yêu cầu thiết kế:</p>
+  <ul class="plain">
+    <li><b>Nhận diện tại kit.</b> Không gửi ảnh khuôn mặt lên máy chủ mỗi lần có người đứng trước cửa. Vector đặc trưng vẫn là dữ liệu sinh trắc nên chỉ lưu trong phân vùng <code>face_store</code> trên flash của kit.</li>
+    <li><b>Điều khiển được từ mạng khác.</b> Kit chủ động kết nối ra broker, nên không cần mở cổng router nơi đặt kit. Người quản lý vào web qua HTTPS từ điện thoại 4G/5G.</li>
+    <li><b>An toàn khi lỗi.</b> Lệnh có hạn dùng và gắn với phiên khởi động. Cửa tự khóa lại bằng timer trên kit, kể cả khi mất mạng giữa chừng.</li>
+  </ul>
+
+  <h2>2. Phạm vi</h2>
+  <div class="card table-wrap">
+    <table>
+      <thead><tr><th>Chức năng</th><th>Thuộc phạm vi</th><th>Trạng thái</th></tr></thead>
+      <tbody>
+        <tr><td>Cấu hình Wi-Fi qua portal trên kit, hiển thị LCD tiếng Việt</td><td>Có</td><td><span class="tag ok">Đã nghiệm thu trên bo</span></td></tr>
+        <tr><td>Web Console: đăng nhập, ghép nối kit, quyền sở hữu theo kit</td><td>Có</td><td><span class="tag ok">Đã nghiệm thu trên bo</span></td></tr>
+        <tr><td>MQTT/TLS hai chiều, truy cập qua domain HTTPS từ mạng khác</td><td>Có</td><td><span class="tag ok">Đã nghiệm thu trên bo</span></td></tr>
+        <tr><td>OTA qua Wi-Fi, tự kiểm 60 giây sau khi khởi động</td><td>Có</td><td><span class="tag ok">Đã nghiệm thu trên bo</span> <span class="tag warn">Chưa thử rollback thật</span></td></tr>
+        <tr><td>Phát hiện, nhận diện khuôn mặt, kho mẫu bền vững</td><td>Có</td><td><span class="tag ok">Đã nghiệm thu trên bo</span></td></tr>
+        <tr><td>Mở cửa từ xa</td><td>Có</td><td><span class="tag ok">Bậc A (LED) trên bo</span> <span class="tag warn">Chưa thử relay, khóa thật</span></td></tr>
+        <tr><td>Đăng ký 5 góc, xác nhận người lạ qua 3 khung, chuông loa</td><td>Có</td><td><span class="tag info">Đã test phần mềm</span></td></tr>
+        <tr><td>Tự mở cửa khi nhận diện đúng người có quyền</td><td>Có</td><td><span class="tag info">Đã test phần mềm</span></td></tr>
+        <tr><td>Mã PIN, cảm biến trạng thái cửa</td><td>Không, để mốc sau</td><td>Chưa làm</td></tr>
+        <tr><td>Chống giả mạo (ảnh in, màn hình), Secure Boot, mã hóa flash</td><td>Không</td><td>Chưa làm, ghi ở trang 07</td></tr>
+        <tr><td>Đồng bộ mẫu khuôn mặt giữa nhiều cửa (PA3 Hybrid)</td><td>Không, đã có kế hoạch</td><td>Chưa làm, ghi ở trang 08</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>3. Sơ đồ khối</h2>
+  <p>Trình duyệt chỉ nói chuyện với Backend. Backend là thành phần duy nhất giữ tài khoản broker phía máy chủ và quyết định quyền. EMQX chỉ chuyển tin, không chứa logic nghiệp vụ.</p>
+  <div class="card">
+    <div class="chart">
+      <svg class="diagram" viewBox="0 0 960 470" role="img" aria-label="Sơ đồ khối: trình duyệt qua Cloudflare tới Backend trên máy Mac, Backend nối MariaDB và EMQX, EMQX nối bo ESP32-S3">
+        <defs>
+          <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" style="fill: var(--muted)"/>
+          </marker>
+          <marker id="ah-tls" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" style="fill: var(--accent)"/>
+          </marker>
+        </defs>
+
+        <rect class="box" x="510" y="14" width="436" height="222" rx="8"/>
+        <text class="group" x="524" y="34">Máy Mac tại nhà, một instance</text>
+        <rect class="box" x="16" y="262" width="688" height="198" rx="8"/>
+        <text class="group" x="30" y="282">Bo ESP32-S3-N16R8, firmware Kit Console (ESP-IDF 5.4.3)</text>
+
+        <rect class="node" x="20" y="50" width="190" height="64" rx="6"/>
+        <text x="32" y="76">Trình duyệt</text><text class="sub" x="32" y="96">điện thoại 4G/5G hoặc PC</text>
+
+        <rect class="node" x="270" y="50" width="200" height="64" rx="6"/>
+        <text x="282" y="76">Cloudflare</text><text class="sub" x="282" y="96">iot.vuquangthang.xyz</text>
+
+        <rect class="node" x="530" y="50" width="170" height="64" rx="6"/>
+        <text x="542" y="76">cloudflared</text><text class="sub" x="542" y="96">Named Tunnel, nối ra</text>
+
+        <rect class="node info" x="750" y="50" width="176" height="72" rx="6"/>
+        <text x="762" y="74">Backend Fastify</text><text class="sub" x="762" y="93">Node.js 22, REST, web</text><text class="sub" x="762" y="110">React, worker MQTT</text>
+
+        <rect class="node" x="530" y="150" width="170" height="64" rx="6"/>
+        <text x="542" y="176">MariaDB</text><text class="sub" x="542" y="196">schema v9, Unix socket</text>
+
+        <rect class="node info" x="750" y="290" width="176" height="72" rx="6"/>
+        <text x="762" y="314">EMQX Serverless</text><text class="sub" x="762" y="333">MQTT 3.1.1, TLS 8883</text><text class="sub" x="762" y="350">ACL riêng từng kit</text>
+
+        <rect class="node" x="36" y="298" width="156" height="64" rx="6"/>
+        <text x="48" y="324">Camera OV3660</text><text class="sub" x="48" y="344">320×240, RGB565</text>
+
+        <rect class="node ok" x="232" y="298" width="200" height="64" rx="6"/>
+        <text x="244" y="324">Nhận diện tại kit</text><text class="sub" x="244" y="344">MSR+MNP, MFN 512 chiều</text>
+
+        <rect class="node" x="492" y="298" width="196" height="64" rx="6"/>
+        <text x="504" y="324">MQTT client</text><text class="sub" x="504" y="344">TLS, hàng đợi sự kiện</text>
+
+        <rect class="node" x="36" y="384" width="156" height="64" rx="6"/>
+        <text x="48" y="410">LCD ST7789, loa</text><text class="sub" x="48" y="430">tên người, chuông</text>
+
+        <rect class="node" x="232" y="384" width="200" height="64" rx="6"/>
+        <text x="244" y="410">Phân vùng face_store</text><text class="sub" x="244" y="430">256 KiB, tối đa 32 mẫu</text>
+
+        <rect class="node warn" x="492" y="384" width="196" height="64" rx="6"/>
+        <text x="504" y="410">Ngõ ra khóa GPIO14</text><text class="sub" x="504" y="430">tự khóa bằng timer</text>
+
+        <path class="wire" d="M210,82 L268,82" marker-end="url(#ah)" marker-start="url(#ah)"/>
+        <text class="edge" x="216" y="74">HTTPS</text>
+        <path class="wire" d="M470,82 L528,82" marker-end="url(#ah)" marker-start="url(#ah)"/>
+        <text class="edge" x="476" y="74">tunnel</text>
+        <path class="wire" d="M700,82 L748,82" marker-end="url(#ah)" marker-start="url(#ah)"/>
+        <text class="edge" x="706" y="74">HTTP</text>
+        <path class="wire" d="M750,108 C724,108 726,182 702,182" marker-end="url(#ah)" marker-start="url(#ah)"/>
+        <text class="edge" x="728" y="160">SQL</text>
+        <path class="wire tls" d="M838,122 L838,288" marker-end="url(#ah-tls)" marker-start="url(#ah-tls)"/>
+        <text class="edge" x="846" y="262">MQTT/TLS</text>
+        <path class="wire tls" d="M750,330 L690,330" marker-end="url(#ah-tls)" marker-start="url(#ah-tls)"/>
+        <path class="wire" d="M590,298 L590,250 L370,250 L370,116" marker-end="url(#ah)" stroke-dasharray="5 4"/>
+        <text class="edge" x="378" y="206">HTTPS: tải ảnh OTA</text>
+
+        <path class="wire" d="M192,330 L230,330" marker-end="url(#ah)"/>
+        <path class="wire" d="M432,330 L490,330" marker-end="url(#ah)" marker-start="url(#ah)"/>
+        <path class="wire" d="M332,362 L332,382" marker-end="url(#ah)" marker-start="url(#ah)"/>
+        <path class="wire" d="M232,352 C212,352 212,416 194,416" marker-end="url(#ah)"/>
+        <path class="wire" d="M590,362 L590,382" marker-end="url(#ah)"/>
+      </svg>
+    </div>
+    <div class="legend">
+      <span><i style="background:var(--accent)"></i>Kết nối MQTT/TLS</span>
+      <span><i style="background:var(--ok)"></i>Dữ liệu sinh trắc chỉ nằm trong khung bo</span>
+      <span><i style="background:var(--warn)"></i>Ngõ ra tác động vật lý</span>
+    </div>
+    <p class="caption">Mọi kết nối đều do phía trong chủ động mở ra ngoài: <code>cloudflared</code> nối tới Cloudflare, Backend và kit nối tới EMQX. Máy Mac và nơi đặt kit không mở cổng nào. MariaDB chạy <code>--skip-networking</code>, chỉ nhận kết nối qua Unix socket. Trên điện thoại, vuốt ngang để xem hết sơ đồ.</p>
+  </div>
+
+  <h2>4. Thành phần và công nghệ</h2>
+  <div class="card table-wrap">
+    <table>
+      <thead><tr><th>Thành phần</th><th>Công nghệ</th><th>Vai trò</th><th>Mã nguồn</th></tr></thead>
+      <tbody>
+        <tr><td>Firmware kit</td><td>ESP-IDF 5.4.3, C++17, LVGL, ESP-DL</td><td>Wi-Fi và portal, MQTT/TLS, LCD, loa, camera, nhận diện, kho mẫu, ngõ ra khóa, OTA</td><td><code>firmware/kit-console/</code></td></tr>
+        <tr><td>Model khuôn mặt</td><td>ESP-DL: MSR+MNP S8 phát hiện mặt, MFN S8 trích đặc trưng</td><td>Phát hiện mặt và 5 điểm mốc, tạo vector 512 chiều để so khớp</td><td><code>firmware/face-ai/</code> (harness đo)</td></tr>
+        <tr><td>Broker</td><td>EMQX Serverless, MQTT 3.1.1 qua TLS</td><td>Chuyển lệnh, kết quả, trạng thái, sự kiện. ACL theo username, mỗi kit chỉ đọc ghi topic của mình</td><td>Cấu hình trên EMQX Cloud</td></tr>
+        <tr><td>Backend</td><td>Node.js 22, Fastify 5, thư viện <code>mqtt</code> 4</td><td>Đăng nhập, CSRF, quyền sở hữu kit, quyết định mở cửa, outbox lệnh, nhận sự kiện và ACK sau COMMIT</td><td><code>tools/kit-console/src/</code></td></tr>
+        <tr><td>Web Console</td><td>React 19, Vite 6, không tải font hay CDN ngoài</td><td>6 mục: Tổng quan, Lịch sử ra vào, Khuôn mặt, Cửa, Cập nhật OTA, Thiết bị</td><td><code>tools/kit-console/web/</code></td></tr>
+        <tr><td>Database</td><td>MariaDB, 9 migration <code>001</code>–<code>009</code></td><td>Tài khoản, kit, lệnh, sự kiện, mẫu khuôn mặt (chỉ metadata), quyền, lịch sử ra vào</td><td><code>database/mariadb/</code></td></tr>
+        <tr><td>Truy cập công khai</td><td>Cloudflare Named Tunnel</td><td>Đưa <code>https://iot.vuquangthang.xyz</code> về <code>127.0.0.1:8080</code> trên máy Mac</td><td><code>scripts/kit-console-tunnel.sh</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>5. Giao tiếp giữa Backend và kit</h2>
+  <p>Mỗi kit có đúng năm topic dưới <code>door/v1/devices/{device_id}/</code>. Mọi tin dùng QoS 1 và tối đa 1.024 byte JSON. Lệnh mang <code>command_id</code>, <code>target_boot_id</code> và hạn dùng. Kit từ chối lệnh sai phiên, hết hạn hoặc trùng ID khác nội dung.</p>
+  <div class="card table-wrap">
+    <table>
+      <thead><tr><th>Topic</th><th>Chiều</th><th>Retain</th><th>Nội dung</th></tr></thead>
+      <tbody>
+        <tr><td><code>commands</code></td><td>Backend → kit</td><td>Tắt</td><td><code>display.set</code>, <code>ota.update</code>, <code>face.enroll</code>, <code>face.delete_*</code>, <code>face.wipe</code>, <code>face.sync</code>, <code>door.unlock</code></td></tr>
+        <tr><td><code>results</code></td><td>Kit → Backend</td><td>Tắt</td><td>Kết quả theo <code>command_id</code>, ví dụ <code>triggered</code>, <code>completed</code>, <code>failed</code> kèm mã lỗi</td></tr>
+        <tr><td><code>presence</code></td><td>Kit → Backend</td><td>Bật</td><td><code>online</code> mỗi 15 giây, kèm phiên bản app, trạng thái OTA, kho mặt, cửa. LWT báo <code>offline</code></td></tr>
+        <tr><td><code>events</code></td><td>Kit → Backend</td><td>Tắt</td><td><code>face.recognized</code>, <code>face.unknown</code>, <code>face.ambiguous</code>, <code>face.command_result</code>, <code>face.catalog</code>, <code>device.test</code></td></tr>
+        <tr><td><code>event-acks</code></td><td>Backend → kit</td><td>Tắt</td><td>Xác nhận đã lưu sự kiện vào database. Kit chỉ xóa sự kiện khỏi hàng đợi khi nhận ACK này</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="caption">Backend coi kit là <code>stale</code> và ngừng gửi lệnh sau 45 giây không nhận <code>online</code> trực tiếp. Chi tiết trường, mã lỗi và ACL ở trang 03 và trong <code>docs/reference/kit-console-mqtt-protocol.md</code>.</p>
+
+  <h2>6. Các luồng chính</h2>
+
+  <h3>6.1. Nhận diện và tự mở cửa</h3>
+  <p>Đây là luồng quan trọng nhất. Kit chỉ báo "đây là ai". Backend mới quyết định người đó có được vào lúc này không. Kit không phân biệt lệnh mở thủ công với lệnh tự động.</p>
+  <div class="card">
+    <div class="chart" id="c-seq-mo-cua"></div>
+    <p class="caption">Tin giữa kit và Backend đều đi qua EMQX; sơ đồ bỏ làn broker cho gọn. Backend từ chối với một trong 14 lý do trong <code>src/auto-unlock.ts</code>, ví dụ tắt tự mở, kit offline, sự kiện cũ hơn 10 giây, người dùng bị khóa, ngoài khung giờ được cấp, đang OTA, kho mặt không tin cậy, quá 6 lệnh mỗi phút. Lần từ chối nào cũng ghi vào lịch sử ra vào.</p>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h3>6.2. Đăng ký khuôn mặt 5 góc</h3>
+      <ol class="steps">
+        <li>Quản trị viên chọn người trên Web. Backend gửi <code>face.enroll</code> kèm <code>expected_epoch</code>, <code>expected_generation</code> của kho mà họ đang xem.</li>
+        <li>Kit mở camera, LCD chỉ hướng cho từng góc. Mỗi góc giữ yên 1,2 giây, lấy 2 mẫu.</li>
+        <li>Đủ 5 góc thì ghi một lần vào <code>face_store</code>. Thiếu một góc thì không ghi gì.</li>
+        <li>Kit gửi <code>face.command_result</code>. Backend lưu metadata, không lưu vector.</li>
+      </ol>
+      <p class="caption"><span class="tag info">Đã test phần mềm</span> Chưa nghiệm thu luồng 5 góc trên bo.</p>
+    </div>
+    <div class="card">
+      <h3>6.3. Cập nhật firmware qua OTA</h3>
+      <ol class="steps">
+        <li>Quản trị viên tải tệp <code>.bin</code> lên Web. Backend kiểm kích thước, chip đích và tạo token tải dùng một lần, hết hạn sau 90 giây.</li>
+        <li>Backend gửi <code>ota.update</code> có URL, SHA-256, kích thước.</li>
+        <li>Kit tải qua HTTPS, kiểm SHA-256, ghi vào ô OTA còn lại rồi khởi động lại.</li>
+        <li>Bản mới phải tự kiểm trong 60 giây. Backend chỉ báo thành công khi thấy <code>presence</code> mới đúng phiên bản.</li>
+      </ol>
+      <p class="caption"><span class="tag ok">Đã nghiệm thu trên bo</span> Bản <code>0.2.1</code>, 27/11/2026.</p>
+    </div>
+  </div>
+
+  <h2>7. Khi mất mạng, mất điện hoặc lệnh đến muộn</h2>
+  <div class="card table-wrap">
+    <table>
+      <thead><tr><th>Tình huống</th><th>Hệ thống làm gì</th><th>Bằng chứng</th></tr></thead>
+      <tbody>
+        <tr><td>Mất Wi-Fi khi cửa đang mở</td><td>Timer trên kit vẫn tự khóa đúng hạn</td><td><span class="tag ok">Bậc A, 09/12</span></td></tr>
+        <tr><td>Lệnh mở cửa đến muộn, phát lại hoặc gửi cho phiên khởi động cũ</td><td>Từ chối <code>expired</code>, <code>wrong_boot_id</code>. Lệnh trùng ID chỉ trả lại kết quả cũ, không mở lần nữa</td><td><span class="tag ok">Bậc A, 09/12</span></td></tr>
+        <tr><td>Kit mất kết nối máy chủ hoặc broker</td><td>Vẫn nhận diện và hiện tên trên LCD. Sự kiện nằm trong hàng đợi KFEO trên flash (28 chỗ, giữ 24 giờ) và gửi lại khi có mạng. Cửa không tự mở vì không có đường quyết định offline</td><td><span class="tag info">Đã test phần mềm</span></td></tr>
+        <tr><td>Backend khởi động lại</td><td>Không phát lại lệnh LCD đã hết hạn</td><td><span class="tag ok">D6, 25/11</span></td></tr>
+        <tr><td>Mất điện khi đang ghi kho mẫu</td><td>Ghi hai pha. Nếu phát hiện ghi dở hoặc kho bị quay về bản cũ thì khóa nhận diện, không tự format</td><td><span class="tag ok">B4, tiêm lỗi rồi reset</span> <span class="tag warn">Chưa rút nguồn thật</span></td></tr>
+        <tr><td>Bản OTA mới lỗi</td><td>Không tự kiểm được trong 60 giây thì quay về bản cũ</td><td><span class="tag warn">Chưa thử trên bo</span></td></tr>
+        <tr><td>Mất điện toàn bộ</td><td>Ngõ ra về mức khóa. Cửa mở hay đóng khi mất điện còn tùy loại khóa thật</td><td><span class="tag warn">Chưa thử relay, khóa thật</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>8. Giới hạn của kiến trúc</h2>
+  <ul class="plain">
+    <li><b>Nhận diện không chống giả mạo.</b> Camera RGB đơn không phân biệt người thật với ảnh in hoặc màn hình.</li>
+    <li><b>Một máy chủ.</b> Backend và MariaDB chạy trên một máy Mac. Máy tắt thì web không vào được và cửa không tự mở. Kit vẫn nhận diện, xếp sự kiện chờ gửi.</li>
+    <li><b>Mẫu khuôn mặt nằm trên từng kit.</b> Thêm cửa thứ hai phải đăng ký lại. Kế hoạch đồng bộ PA3 Hybrid ở trang 08.</li>
+    <li><b>Ngưỡng nhận diện chưa hiệu chuẩn đủ.</b> Đang dùng <code>match_threshold = 0,55</code>, <code>match_margin = 0,08</code>. Chưa đo tỷ lệ nhận đúng, nhận sai trên nhiều người.</li>
+    <li><b>Bảo vệ phần cứng còn tắt.</b> Secure Boot và Flash Encryption chưa bật. Ai cầm được bo có thể đọc flash.</li>
+  </ul>
+
+  <nav class="pager" aria-label="Chuyển trang">
+    <a href="index.html">← Mục lục</a>
+    <span class="muted">02 Phần cứng kit: dự kiến 15/12</span>
+  </nav>
+</main>
+<script src="bieu-do.js"></script>
+<script>
+seq("c-seq-mo-cua",
+  [{ id: "kit", title: "Kit ESP32-S3" }, { id: "be", title: "Backend" }, { id: "db", title: "MariaDB" }],
+  [
+    { from: "kit", text: "Khung đạt chất lượng, so khớp mẫu: đúng người" },
+    { from: "kit", text: "LCD hiện tên, sự kiện vào hàng đợi KFEO" },
+    { from: "kit", to: "be", text: "events: face.recognized" },
+    { from: "be", text: "Kiểm tra 14 điều kiện tự mở" },
+    { from: "be", to: "db", text: "Ghi lịch sử và lệnh cửa, 1 transaction" },
+    { from: "be", to: "kit", text: "event-acks (sau COMMIT)", dashed: true },
+    { from: "be", to: "kit", text: "commands: door.unlock, hạn 10 giây" },
+    { from: "kit", text: "Kiểm hạn, phiên; bật GPIO14, hẹn giờ khóa" },
+    { from: "kit", to: "be", text: "results: triggered, rồi completed" },
+    { from: "be", to: "db", text: "Cập nhật trạng thái lệnh" }
+  ]);
+</script>
+</body>
+</html>

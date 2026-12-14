@@ -358,14 +358,14 @@ Build Face sạch ở mục 2.2 đạt Kconfig và cả ba ngưỡng Cổng 1. S
 
 ### 6.3. Nghiệm thu trên bo ESP32-S3 thật *(đã chạy ngày 07/12/2026)*
 - [x] Đọc chỉ-đọc `otadata (0xD000)` xác nhận `ota_0` active; nạp app-only `0x20000` qua `scripts/flash-kit-app-only.sh --confirm-app-only --require-mqtt` (SHA-256 vùng bảo vệ `0x00000–0x1FFFF` trùng khớp 100%).
-- [x] **Đo Steady-State ≥ 10 phút** (`21` mẫu / `600,4 s`, `mfn_ready` tại `2.857 ms`, log lưu `.local/kit-console/uart-b0-0-steady-20261207.log` với `umask 077`):
+- [x] **Đo Steady-State ≥ 10 phút** (`21` mẫu / `600,4 s`, `mfn_ready` tại `2.857 ms`, log lưu `.local/kit-console/lich-su/uart/uart-b0-0-steady-20261207.log` với `umask 077`):
   - **Đạt:** `min_internal = 88.879 B` (`≥ 80 KiB`), `free_internal ≈ 118,1 KiB`, `oom_cnt = 0`, `min_stack_free = 6.412 B`, `min_mqtt_stack_free = 3.024 B`, `min_stack_face = 8.572 B` (đều `≥ 1.536 B`).
   - **Đạt về rò rỉ PSRAM:** `free_psram = 3.141.068 → 3.141.088 B` (`+20 B`, phẳng suốt 8,5 phút cuối — giải tỏa hoàn toàn nghi vấn `-53.168 B`), nhưng `verify-kit-memory-uart.py` báo FAIL do đang kiểm tra chặt `drift != 0`.
   - **Chưa đạt (Tech Debt `TD-B0-1`):** `largest_internal = 31.744 B` (`< 51.200 B`) và `largest_dma = 31.744 B` (`< 36.864 B`) do phân mảnh RAM nội.
 - [x] **Đo Stress biên Portal & LCD:** boot `STA` không mở AP, giữ `BOOT` 3 s mở Portal + quét Wi-Fi (`oom_cnt = 0`), ngắt Wi-Fi 60 s tự mở AP và tự nối lại — **PASS**.
 - [x] **OTA qua Wi-Fi (đã nghiệm thu ngày 08/12/2026 sau khi đổi cổng `ota_postpause_ready()`):**
   - *07/12/2026 (trước khi sửa cổng):* thử `0.1.0-ota → 0.1.1-b00` bị chặn ở `0%` với `OTA_LOW_MEMORY` do `largest_internal = largest_dma = 31.744 B` (`WARN`).
-  - *08/12/2026 (sau khi bỏ chặn `WARN`, ưu tiên PSRAM cho `read_chunk`, tự reboot khi lỗi sau khi task chạy, log `.local/kit-console/uart-b0-0-ota2-20261208.log`):* đạt trọn **2 lượt OTA hai chiều `ota_0 → ota_1 → ota_0`** (`0.1.0-ota2 ↔ 0.1.1-ota2`, `3.624.128 B`, tải + ghi **`~75–78 s`**, `free_internal = 137,2–137,9 KiB`, `min_internal = 88,9–89,0 KiB`, `oom_cnt = 0`, tự kiểm `PENDING_VERIFY → VALID`, `CAM_INIT_OK`) và **ca lỗi giả lập `OTA_HTTP_ERROR`** (`HTTP 530` khi dừng tunnel): báo `failed`, giữ `working=true` không bật camera trước reboot, tự khởi động lại sau **`3,01 s`** về đúng slot cũ `ota_0 (VALID)`, `CAM_INIT_OK`, `oom_cnt = 0`.
+  - *08/12/2026 (sau khi bỏ chặn `WARN`, ưu tiên PSRAM cho `read_chunk`, tự reboot khi lỗi sau khi task chạy, log `.local/kit-console/lich-su/uart/uart-b0-0-ota2-20261208.log`):* đạt trọn **2 lượt OTA hai chiều `ota_0 → ota_1 → ota_0`** (`0.1.0-ota2 ↔ 0.1.1-ota2`, `3.624.128 B`, tải + ghi **`~75–78 s`**, `free_internal = 137,2–137,9 KiB`, `min_internal = 88,9–89,0 KiB`, `oom_cnt = 0`, tự kiểm `PENDING_VERIFY → VALID`, `CAM_INIT_OK`) và **ca lỗi giả lập `OTA_HTTP_ERROR`** (`HTTP 530` khi dừng tunnel): báo `failed`, giữ `working=true` không bật camera trước reboot, tự khởi động lại sau **`3,01 s`** về đúng slot cũ `ota_0 (VALID)`, `CAM_INIT_OK`, `oom_cnt = 0`.
 - [x] Cập nhật số liệu thực đo và nợ kỹ thuật vào mục 6.4 bên dưới và [Sổ tiến độ](../plans/ke-hoach-ket-noi-server-rieng.md).
 
 ### 6.4. Nợ kỹ thuật (Tech Debt) tạm gác sau B0.0

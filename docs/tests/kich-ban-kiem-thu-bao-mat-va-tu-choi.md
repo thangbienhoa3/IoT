@@ -1,12 +1,19 @@
 # Kịch bản kiểm thử: thông báo từ chối mở cửa và mã hóa dữ liệu kit
 
-Ngày lập: 14/12/2026. Đi kèm [kế hoạch](../plans/ke-hoach-bao-mat-kit-va-thong-bao-tu-choi.md). Trạng thái: **đã chạy kiểm thử phần mềm, chưa nghiệm thu bo**. Bản HTML: `.local/kich-ban-kiem-thu-bao-mat-va-tu-choi/index.html`.
+Ngày lập: 14/12/2026. Đi kèm [kế hoạch](../plans/ke-hoach-bao-mat-kit-va-thong-bao-tu-choi.md). Trạng thái: **đã thử chuyển đổi Nấc 1 trên bo, còn thiếu thử mẫu thật**. Bản HTML: `.local/kich-ban-kiem-thu-bao-mat-va-tu-choi/index.html`.
 
 Theo quy ước dự án: viết test host cho bảng tình huống, chạy thấy **fail** rồi mới code. Logic quyết định nằm ở `core/` (hàm thuần), `main/` chỉ nối dây.
 
-**Cập nhật sau nạp 14/12.** Face thường đã chạy trên `ota_0`, heartbeat trực tiếp báo `healthy` và `access_notice=1` sau reset RTS. Giữ kho v1. Chưa thử nhận diện người thật, LCD, chuông hay mức 2.
+**Mốc Face thường trước chuyển đổi.** Face thường đã chạy trên `ota_0`, heartbeat trực tiếp báo `healthy` và `access_notice=1` sau reset RTS. Giữ kho v1. Chưa thử nhận diện người thật, LCD, chuông hay mức 2.
 
-## Kết quả ngày 14/12/2026
+## Nấc 1 trên bo ngày 14/12/2026
+
+- Python đạt 25/25, host đạt MH-H01..09. Build và verify Face thường, secure và secure kèm digest đạt. eFuse ảo chặn lần ghi thứ hai.
+- Đã duyệt KEY0, chuyển NVS và xóa 5 mẫu. Hai bản sao vùng bảo vệ khớp SHA-256, giữ ở `.local/n1-e36hs883/` quyền 0600. KEY0 đã khóa đọc, ghi và mục đích HMAC_UP. Nạp app-only MQTT `ota_0` 3.626.992 byte, SHA-256 `6b4edc3d071a55fe5634b5f3eda4590f8b31c01adbcedb1fb19ce4f74e867482`. Verify đạt và vùng bảo vệ trùng 100% trước khi chạy app.
+- UART lần chuyển báo `NVS migration verified`, `NVS HMAC_UP KEY0 encrypted=1`, `face_store v2 HMAC_UP block=4 read_locked=1 nvs_encrypted=1`. 5/5 reset RTS tiếp theo mở lại kho, không lặp chuyển đổi. MQTT trực tiếp sau chuyển và sau chuỗi reset báo ota_0 valid, camera hoạt động, healthy, 0 mẫu, epoch 8, generation 0, trạng thái locked. MQTT dùng ID cấu hình riêng, không suy ra từ MAC.
+- MH-B04 đạt. MH-B03 mới kiểm tra mở kho rỗng. Chưa thử đăng ký và nhận diện lại, đọc đối chứng canary, mất điện thật, OTA mới hoặc chốt vật lý. Không dump nội dung NVS.
+
+## Kết quả trước chuyển đổi ngày 14/12/2026
 
 - Host ASan/UBSan đạt, gồm 10.000 nonce riêng biệt và kiểm thử cắt nguồn mô phỏng. MariaDB tạm đạt 225/225, không bỏ qua ca nào. Chạy lại nhóm phản hồi quyền đạt 13/13. Chromium dùng API giả đạt 11/11 sau khi giới hạn “Cần đăng ký lại” cho epoch mới có kho rỗng. Đã giữ assertion “Chờ đối soát” cho kho khác epoch chưa xác nhận rỗng.
 - TLS mô phỏng đạt 100/100, p50 22,56 ms và p95 44,83 ms trong lượt hồi quy đầy đủ. Giữ ngưỡng p95 dưới 1.500 ms. Không suy ra độ trễ EMQX thực từ phép đo này.
@@ -170,7 +177,7 @@ Host dùng OpenSSL như `face_mac` hiện tại; trên chip dùng mbedTLS. Thêm
 
 ### B3. Trên bo (L5/L6, cần duyệt ghi eFuse)
 
-`AGENTS.md` cấm đọc/in NVS và cấm `espefuse.py`. Vì vậy trạng thái eFuse và NVS được kiểm qua **log firmware tự báo** (purpose khối khóa, `nvs_encrypted`), không qua dump.
+Không đọc/in nội dung NVS. Ngoại lệ KEY0 trong AGENTS.md chỉ cho phép script cấp khóa đã duyệt. Kiểm tra lại trạng thái qua log firmware.
 
 | ID | Thao tác | Kỳ vọng |
 |---|---|---|

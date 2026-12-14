@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Báo cáo tuần 07/12 – 12/12/2026</title>
+<style>
+  /* Token: thay bằng token design system của dự án nếu có. */
+  :root {
+    --bg: #f7f7f5; --card: #fff; --ink: #1d1f21; --muted: #5f6368; --line: #e3e3df; --soft: #f0f0ec;
+    --ok: #2f7d4f; --ok-soft: #dcefe3; --bad: #b3261e; --bad-soft: #f7dedb;
+    --warn: #9a6400; --warn-soft: #f6ead2; --accent: #1f5f8b; --accent-soft: #dbe8f2; --gray: #9aa0a6;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 40px 24px 64px; }
+  h1 { font-size: 30px; line-height: 1.25; margin: 0 0 8px; }
+  h2 { font-size: 21px; margin: 48px 0 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 0 0 10px; }
+  p { margin: 0 0 12px; max-width: 75ch; }
+  .meta { color: var(--muted); font-size: 14px; }
+  .lead { font-size: 16px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 24px 0 0; }
+  .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+  .kpi b { display: block; font-size: 28px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .kpi span { color: var(--muted); font-size: 13px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 18px; margin-top: 16px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .chart { width: 100%; overflow-x: auto; }
+  .chart svg { display: block; width: 100%; height: auto; min-width: 520px; }
+  .chart.small svg { min-width: 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: var(--muted); margin-top: 8px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+  .caption { font-size: 13px; color: var(--muted); margin-top: 8px; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: 13px; background: #fafaf8; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--soft); padding: 1px 5px; border-radius: 4px; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 10px; white-space: nowrap; }
+  .tag.ok { background: var(--ok-soft); color: var(--ok); }
+  .tag.bad { background: var(--bad-soft); color: var(--bad); }
+  .tag.warn { background: var(--warn-soft); color: var(--warn); }
+  .tag.info { background: var(--accent-soft); color: var(--accent); }
+  .callout { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 12px 16px; border-radius: 0 8px 8px 0; margin-top: 16px; }
+  .callout.warn { border-color: var(--warn); background: var(--warn-soft); }
+  .timeline { list-style: none; margin: 0; padding: 0; }
+  .timeline li { display: grid; grid-template-columns: 110px 1fr; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .timeline li:last-child { border-bottom: 0; }
+  .timeline time { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .timeline p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+  .gauge { margin-bottom: 18px; }
+  .gauge .row { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
+  .bar { position: relative; height: 12px; background: #eeeeea; border-radius: 6px; margin-top: 6px; }
+  .bar > div { height: 100%; border-radius: 6px; }
+  .bar > em { position: absolute; top: -4px; width: 2px; height: 20px; background: var(--ink); }
+  ul.plain { margin: 0; padding-left: 20px; }
+  ul.plain li { margin-bottom: 6px; }
+  footer { margin-top: 48px; color: var(--muted); font-size: 13px; }
+  @media (max-width: 760px) {
+    main { padding: 24px 16px 48px; }
+    h1 { font-size: 24px; }
+    .kpis { grid-template-columns: repeat(2, 1fr); }
+    .grid2 { grid-template-columns: 1fr; gap: 0; }
+    .timeline li { grid-template-columns: 1fr; gap: 2px; }
+  }
+  @media print {
+    body { background: #fff; }
+    main { max-width: none; padding: 0; }
+    .card, .kpi { break-inside: avoid; }
+    .chart svg { min-width: 0; }
+  }
+  .toc { position: sticky; top: 0; z-index: 5; display: flex; gap: 4px; overflow-x: auto; background: rgba(247,247,245,.94); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); margin: -40px -24px 28px; padding: 10px 24px; }
+  .toc a { color: var(--muted); text-decoration: none; font-size: 14px; padding: 4px 10px; border-radius: 6px; white-space: nowrap; }
+  .toc a:hover { background: var(--soft); color: var(--ink); }
+  h2 { scroll-margin-top: 56px; }
+  .kpi.warn b { color: var(--warn); }
+  .kpi b { font-size: 24px; }
+  .week { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+  .day { border-top: 3px solid var(--line); padding-top: 8px; }
+  .day.has { border-color: var(--accent); }
+  .day.hw { border-color: var(--ok); }
+  .day h4 { margin: 0; font-size: 14px; display: flex; justify-content: space-between; }
+  .day h4 small { color: var(--muted); font-weight: 400; }
+  .day .cbar { height: 6px; background: var(--accent-soft); border-radius: 3px; margin: 6px 0 8px; }
+  .day .cbar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+  .day ul { margin: 0; padding-left: 16px; font-size: 13px; color: var(--ink); }
+  .day li { margin-bottom: 4px; }
+  .day .pr { font-size: 12px; color: var(--muted); }
+  .grid-split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .stack { display: flex; height: 26px; border-radius: 6px; overflow: hidden; margin: 6px 0 10px; }
+  .stack span { display: flex; align-items: center; justify-content: center; color: #fff; font-size: 13px; font-weight: 600; }
+  .vlist { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+  .vlist li { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+  .vlist li:last-child { border-bottom: 0; }
+  .decisions { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .dec { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--ok); border-radius: 8px; padding: 16px 18px; margin-top: 16px; }
+  .dec.pending { border-left-color: var(--accent); }
+  .dec h3 { margin-bottom: 4px; }
+  .dec .ctx { color: var(--muted); font-size: 14px; margin-bottom: 10px; }
+  .dec dl { display: grid; grid-template-columns: 78px 1fr; gap: 6px 12px; margin: 0; font-size: 14px; }
+  .dec dt { color: var(--muted); font-weight: 600; font-size: 13px; padding-top: 1px; }
+  .dec dd { margin: 0; }
+  .dec .alt { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--gray); }
+  td.c, th.c { text-align: center; }
+  td.yes { color: var(--ok); font-weight: 600; }
+  td.no { color: var(--bad); font-weight: 600; }
+  tr.chosen td { background: #f4f9f6; }
+  .note { color: var(--muted); font-size: 12px; }
+  .legend i.dash { background: none; border-top: 2px dashed var(--bad); height: 0; width: 16px; border-radius: 0; vertical-align: 3px; }
+  .lessons { display: grid; grid-template-columns: 1fr 1fr; gap: 0 32px; counter-reset: l; }
+  .lesson { padding: 16px 0 16px 44px; border-bottom: 1px solid var(--line); position: relative; }
+  .lesson::before { counter-increment: l; content: counter(l); position: absolute; left: 0; top: 16px; width: 28px; height: 28px; border-radius: 50%; background: var(--soft); color: var(--ink); font-weight: 700; font-size: 14px; display: grid; place-items: center; }
+  .lesson b { display: block; margin-bottom: 4px; }
+  .lesson p { margin: 0 0 6px; font-size: 14px; color: var(--muted); }
+  .lesson .apply { font-size: 14px; color: var(--ink); margin: 0; }
+  .lesson .apply::before { content: "Áp dụng: "; font-weight: 600; color: var(--accent); }
+  @media (max-width: 760px) {
+    .toc { margin: -24px -16px 20px; padding: 6px 12px; flex-wrap: wrap; gap: 0; }
+    .toc a { padding: 3px 7px; font-size: 13px; }
+    .week { grid-template-columns: 1fr 1fr; gap: 14px 12px; }
+    .grid-split, .decisions, .lessons { grid-template-columns: 1fr; }
+    .dec dl { grid-template-columns: 1fr; gap: 0; }
+    .dec dt { margin-top: 6px; }
+  }
+  @media print { .toc { display: none; } }
+</style>
+</head>
+<body>
+<main>
+  <nav class="toc">
+    <a href="#tong-quan">Tổng quan</a><a href="#da-lam">Đã làm</a><a href="#quyet-dinh">Quyết định</a><a href="#ket-qua">Kết quả</a><a href="#kinh-nghiem">Kinh nghiệm</a><a href="#con-mo">Còn mở</a>
+  </nav>
+  <h1 id="tong-quan">Báo cáo tuần 07/12 – 12/12/2026</h1>
+  <p class="meta">Đồ án kiểm soát cửa ESP32-S3 · PR #18 → #24 · Nguồn: git, GitHub Actions, nhật ký tiến độ mục 48–58</p>
+  <p class="lead">Tuần này kit đi từ "nhận diện được khuôn mặt" tới "mở được cửa và cập nhật OTA an toàn". OTA bản Face được gỡ chặn và chạy thông 2 chiều trên bo thật. Lệnh mở cửa từ xa đạt nghiệm thu bậc A (LED trên <code>GPIO14</code>). Đăng ký 5 góc, chuông loa và cổng chống báo nhầm "Người lạ" đã xong phần mềm nhưng chưa thử trên bo. Rủi ro lớn nhất cho tuần sau: phân vùng <code>ota_0</code> chỉ còn dư khoảng 8 KB so với ngưỡng.</p>
+
+  <div class="kpis">
+    <div class="kpi"><b>7 PR</b><span>23 commit, 102 file, +8.869 / −833 dòng</span></div>
+    <div class="kpi"><b>2/2</b><span>lượt OTA hai chiều đạt trên bo thật</span></div>
+    <div class="kpi"><b>5/5</b><span>ca nghiệm thu cửa bậc A đạt</span></div>
+    <div class="kpi"><b>85 → 96</b><span>test Kit Console, đều pass</span></div>
+    <div class="kpi warn"><b>8.176 B</b><span>dư của <code>ota_0</code> so với ngưỡng 450.000 B</span></div>
+  </div>
+
+  <div class="card">
+    <h3>Tuần qua theo ngày</h3>
+    <div class="week" id="week"></div>
+    <p class="caption">Số trên mỗi cột là số commit (không tính merge). Thứ 5 (10/12) không có commit; ngày này dùng để chốt đặc tả chuông loa.</p>
+  </div>
+
+  <h2 id="da-lam">1. Đã làm những gì</h2>
+  <p>Cột "Mức xác minh" tách rõ: <span class="tag ok">Đo bo thật</span> có log UART trên ESP32-S3; <span class="tag info">Pass phần mềm</span> đạt test và build nhưng chưa chạy trên bo.</p>
+  <div class="grid-split">
+    <div class="card">
+      <h3>Mức xác minh của 10 đầu việc</h3>
+      <div id="verify"></div>
+    </div>
+    <div class="card">
+      <h3>Khối lượng theo PR (dòng thêm)</h3>
+      <div class="chart small" id="c-pr"></div>
+      <p class="caption">PR #21 (cửa + 5 góc) chiếm 74% số dòng thêm của các PR trong tuần.</p>
+    </div>
+  </div>
+  <div class="table-wrap card">
+    <table>
+      <thead><tr><th>Ngày</th><th>Đầu việc</th><th>PR</th><th>Kết quả chính</th><th>Mức xác minh</th></tr></thead>
+      <tbody id="work"></tbody>
+    </table>
+  </div>
+
+  <h2 id="quyet-dinh">2. Quyết định thiết kế và phân tích</h2>
+  <p>Sáu quyết định có ảnh hưởng lớn nhất trong tuần. Mỗi thẻ ghi lý do chọn, cái giá phải trả và kết quả đến giờ.</p>
+  <div id="decisions"></div>
+  <div class="table-wrap card">
+    <h3>Ví dụ phân tích phương án: đăng ký khuôn mặt 5 góc</h3>
+    <table>
+      <thead><tr><th>Phương án</th><th>Cách làm</th><th class="c">Ghi nguyên tử</th><th class="c">Lần ghi flash</th><th class="c">Chọn 1/5 góc trên Web</th><th class="c">Tầng phải sửa</th><th>Quyết định</th></tr></thead>
+      <tbody>
+        <tr class="chosen"><td><b>PA1</b></td><td>Kit chạy trọn phiên 5 góc trong PSRAM, ghi một lần bằng <code>enroll_batch()</code>, MQTT v1.2 tương thích ngược</td><td class="c yes">Có</td><td class="c">1</td><td class="c yes">Có</td><td class="c">3</td><td><span class="tag ok">Chọn</span></td></tr>
+        <tr><td>PA2</td><td>Backend gửi 5 lệnh <code>face.enroll</code> tuần tự</td><td class="c no">Không</td><td class="c">5</td><td class="c yes">Có</td><td class="c">2</td><td><span class="tag bad">Loại</span></td></tr>
+        <tr><td>PA3</td><td>Chỉ sửa firmware, dựa vào <code>face.sync</code></td><td class="c yes">Có</td><td class="c">1</td><td class="c no">Không</td><td class="c">1</td><td><span class="tag bad">Loại</span></td></tr>
+      </tbody>
+    </table>
+    <p class="caption">PA2 để lại mẫu dở khi lỗi giữa chừng (vi phạm "được cả hoặc không gì"). PA3 không lưu được góc mặt nên không đo được A/B. PA1 tốn công nhất nhưng là phương án duy nhất đáp ứng cả hai.</p>
+  </div>
+
+  <h2 id="ket-qua">3. Kết quả cụ thể</h2>
+  <div class="card">
+    <h3>Ngân sách bộ nhớ bản Face qua từng mốc trong tuần</h3>
+    <div class="chart" id="c-flash"></div>
+    <div class="legend"><span><i style="background:var(--accent)"></i>Flash <code>ota_0</code> còn trống</span><span><i class="dash"></i>Ngưỡng tối thiểu 450.000 B</span></div>
+    <p class="caption">Mỗi tính năng ăn dần phần dư: cửa −8.480 B, 5 góc −12.384 B, chuông loa −39.712 B. Tính năng lớn tiếp theo cần cắt bớt hoặc có ngân sách flash riêng.</p>
+  </div>
+  <div class="grid2">
+    <div class="card">
+      <h3>RAM tĩnh (cổng CI)</h3>
+      <div id="g-mem"></div>
+    </div>
+    <div class="card">
+      <h3>RAM chạy thực 10 phút trên bo (07/12)</h3>
+      <div id="g-run"></div>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="table-wrap card">
+      <h3>OTA qua Wi-Fi trên bo thật (08/12)</h3>
+      <table>
+        <thead><tr><th>Ca</th><th class="num">Thời gian</th><th class="num">Tốc độ</th><th>Kết quả</th></tr></thead>
+        <tbody>
+          <tr><td>07/12: <code>ota_0 → ota_1</code> trước khi sửa</td><td class="num">—</td><td class="num">—</td><td><span class="tag bad">Chặn ở 0%</span></td></tr>
+          <tr><td><code>ota_0 → ota_1</code>, 3,62 MB</td><td class="num">78,0 s</td><td class="num">46,5 KiB/s</td><td><span class="tag ok">VALID lúc 8,1 s</span></td></tr>
+          <tr><td><code>ota_1 → ota_0</code>, 3,62 MB</td><td class="num">75,0 s</td><td class="num">48,3 KiB/s</td><td><span class="tag ok">VALID lúc 6,5 s</span></td></tr>
+          <tr><td>Lỗi giả lập <code>HTTP 530</code></td><td class="num">3,01 s</td><td class="num">—</td><td><span class="tag ok">Tự reboot về slot cũ</span></td></tr>
+        </tbody>
+      </table>
+      <p class="caption">Cả 3 lượt: <code>oom_cnt = 0</code>, camera khởi động lại bình thường. Hạn tải là 180 s.</p>
+    </div>
+    <div class="table-wrap card">
+      <h3>Mở cửa từ xa, bậc A (09/12, LED trên <code>GPIO14</code>)</h3>
+      <table>
+        <thead><tr><th>Ca</th><th>Kiểm tra</th><th>Kết quả</th></tr></thead>
+        <tbody>
+          <tr><td>A1</td><td>Không nháy lúc cấp nguồn, reset</td><td><span class="tag ok">Đạt</span> <span class="note">bằng mắt</span></td></tr>
+          <tr><td>A2</td><td>Mở 2–5 s rồi tự khóa (Web và MQTT)</td><td><span class="tag ok">Đạt</span></td></tr>
+          <tr><td>A3</td><td>Từ chối khi đang mở, khi đang nghỉ 2 s</td><td><span class="tag ok">Đạt</span></td></tr>
+          <tr><td>A4</td><td>Chống phát lại, lệnh hết hạn, sai boot, 6.000 ms</td><td><span class="tag ok">Đạt</span></td></tr>
+          <tr><td>A5</td><td>Mất Wi-Fi giữa lúc mở vẫn tự khóa</td><td><span class="tag ok">Đạt</span></td></tr>
+        </tbody>
+      </table>
+      <p class="caption">Chưa đo xung micro-giây bằng logic analyzer. Bậc B (relay) và C (khóa thật) chưa làm.</p>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="card">
+      <h3>Số test Kit Console tăng theo tính năng</h3>
+      <div class="chart small" id="c-tests"></div>
+      <p class="caption">Mỗi tính năng mới kèm test viết trước. Host test C++ thêm 41 ca fixture cửa và 21 vector MQTT Face v1.2.</p>
+    </div>
+    <div class="card">
+      <h3>CI trong tuần</h3>
+      <div class="chart small" id="c-ci"></div>
+      <p class="caption">27 lần chạy, 22 đạt. Mọi lần đẩy lên <code>main</code> đều xanh. Lỗi ở nhánh tính năng: 2 lần sai định dạng C++, 1 lần test timeout MariaDB trên runner Ubuntu; cả ba được sửa trước khi merge.</p>
+    </div>
+  </div>
+
+  <h2 id="kinh-nghiem">4. Kinh nghiệm thực tiễn</h2>
+  <div class="lessons" id="lessons"></div>
+
+  <h2 id="con-mo">5. Còn mở và kế hoạch tuần sau</h2>
+  <div class="table-wrap card">
+    <table>
+      <thead><tr><th>Việc</th><th>Hiện trạng</th><th>Ưu tiên</th><th>Bước tiếp</th></tr></thead>
+      <tbody>
+        <tr><td>Ngân sách flash <code>ota_0</code></td><td>Dư 8.176 B so với ngưỡng</td><td><span class="tag bad">Cao</span></td><td>Lập ngân sách flash cho mỗi tính năng trước khi làm tự mở khóa bằng khuôn mặt</td></tr>
+        <tr><td>Nghiệm thu bo: 5 góc, chuông, cổng watch</td><td>Pass phần mềm</td><td><span class="tag bad">Cao</span></td><td>Nạp app-only, hiệu chuẩn <code>kYawSign</code>, đo TAR/FAR 1 góc so với 5 góc</td></tr>
+        <tr><td><code>TD-B0-1</code> phân mảnh RAM nội</td><td><code>largest_internal</code> kẹt 31.744 B</td><td><span class="tag warn">Trung bình</span></td><td><code>heap_caps_print_heap_info</code> từng mốc boot, kiểm giả thuyết vùng giữ 32 KiB</td></tr>
+        <tr><td>Cửa bậc B, C</td><td>Bậc A đạt</td><td><span class="tag warn">Trung bình</span></td><td>Relay cách ly quang 50 lần, rồi khóa 12 V nguồn riêng</td></tr>
+        <tr><td>Mở rộng test CI</td><td>Kế hoạch chờ duyệt</td><td><span class="tag warn">Trung bình</span></td><td>33 test cho script nạp flash, migration, Web API</td></tr>
+        <tr><td><code>TD-B0-2</code> cổng <code>psram_drift</code></td><td>Script đòi drift = 0</td><td><span class="tag info">Thấp</span></td><td>Chỉ chặn drift âm</td></tr>
+        <tr><td>9 PR Dependabot</td><td>Mở, 2 PR build lỗi</td><td><span class="tag info">Thấp</span></td><td>Duyệt từng nhóm</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <footer>Nguồn: <code>git log</code> và PR #18–#24; <code>gh run list</code>; <code>docs/plans/ke-hoach-ket-noi-server-rieng.md</code> mục 48–58; <code>docs/plans/ke-hoach-door-unlock.md</code>; đặc tả 5 góc và chuông loa trong <code>docs/superpowers/specs/</code>; <code>docs/reference/dac-ta-quan-ly-bo-nho-esp32s3.md</code>. Log UART gốc nằm ngoài Git trong <code>.local/</code>.</footer>
+</main>
+<script>
+/*
+ * Hàm vẽ có sẵn (SVG thuần, không thư viện). Mỗi hàm nhận id phần tử chứa.
+ * bars/scatter/gantt/flow có khung rộng 900px: đặt trong thẻ rộng toàn trang. Thẻ nửa trang dùng hbars/gauges.
+ *
+ * bars(id, { labels: [...], series: [{ name, color, values: [...] }], stacked: true, unit: "" })
+ *   Cột theo nhóm; stacked=true thì chồng lên nhau. Nhãn tổng ở đỉnh cột.
+ * hbars(id, [[nhãn, giá trị, màu?], ...], { unit: "" })
+ *   Thanh ngang, hợp với so sánh vài mục.
+ * scatter(id, [{ x: Date|số, y: số, color, title }], { yMax, yLabel, xTicks: [[giá trị, nhãn], ...] })
+ * gantt(id, [{ name, start: "YYYY-MM-DD", end: "YYYY-MM-DD", color?, done?: true }])
+ * flow(id, cột, cạnh)
+ *   cột: [[{ id, title, sub: [..], tone: "info"|"ok"|"warn"|"bad" }], ...] (mỗi cột là một tầng, trái sang phải)
+ *   cạnh: [["idA", "idB"], ...]
+ * gauges(id, [{ name, value, limit, kind: "max"|"min", scale, unit: "B" }])
+ *   Thanh đo so với ngưỡng, tự gắn PASS/FAIL, vàng nâu khi dư dưới 3%.
+ */
+const NS = "http://www.w3.org/2000/svg";
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const C = { ok: css("--ok"), bad: css("--bad"), warn: css("--warn"), accent: css("--accent"), gray: css("--gray"),
+  line: css("--line"), muted: css("--muted"), ink: css("--ink") };
+const TONE = { info: ["--accent-soft", "--accent"], ok: ["--ok-soft", "--ok"], warn: ["--warn-soft", "--warn"], bad: ["--bad-soft", "--bad"] };
+
+function svg(w, h, label) {
+  const s = document.createElementNS(NS, "svg");
+  s.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  s.setAttribute("role", "img");
+  s.setAttribute("aria-label", label);
+  return s;
+}
+function el(p, tag, attrs, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  p.appendChild(e);
+  return e;
+}
+const txt = (p, x, y, t, o = {}) => el(p, "text", { x, y, "font-size": 12, fill: C.muted, ...o }, t);
+const niceMax = v => { const m = Math.pow(10, Math.floor(Math.log10(v || 1))); return Math.ceil(v / m) * m; };
+function grid(s, L, R, W, top, Y, steps = 4) {
+  for (let i = 0; i <= steps; i++) {
+    const v = top / steps * i, y = Y(v);
+    el(s, "line", { x1: L, x2: W - R, y1: y, y2: y, stroke: C.line });
+    txt(s, L - 8, y + 4, +v.toFixed(2), { "text-anchor": "end" });
+  }
+}
+
+function bars(id, { labels, series, stacked = false, unit = "" }) {
+  const W = 900, H = 280, L = 44, R = 10, B = 36, T = 18;
+  const totals = labels.map((_, i) => stacked ? series.reduce((a, s) => a + s.values[i], 0) : Math.max(...series.map(s => s.values[i])));
+  const top = niceMax(Math.max(...totals)), Y = v => H - B - v / top * (H - B - T);
+  const s = svg(W, H, "Biểu đồ cột");
+  grid(s, L, R, W, top, Y);
+  const bw = (W - L - R) / labels.length;
+  labels.forEach((lab, i) => {
+    const gw = Math.min(bw * 0.7, 28 * series.length + 40), gx = L + i * bw + (bw - gw) / 2;
+    let base = 0;
+    series.forEach((se, j) => {
+      const v = se.values[i]; if (!v) return;
+      const w = stacked ? gw : gw / series.length, x = stacked ? gx : gx + j * w;
+      const y0 = stacked ? base : 0;
+      const r = el(s, "rect", { x, y: Y(y0 + v), width: Math.max(w - (stacked ? 0 : 2), 1), height: Y(y0) - Y(y0 + v), fill: se.color });
+      el(r, "title", {}, `${lab} · ${se.name}: ${v}${unit}`);
+      if (stacked) base += v;
+    });
+    txt(s, gx + gw / 2, Y(totals[i]) - 4, totals[i] + unit, { "text-anchor": "middle", fill: C.ink });
+    txt(s, gx + gw / 2, H - B + 18, lab, { "text-anchor": "middle" });
+  });
+  document.getElementById(id).appendChild(s);
+  legend(id, series);
+}
+
+function legend(id, items) {
+  document.getElementById(id).insertAdjacentHTML("afterend",
+    `<div class="legend">${items.map(i => `<span><i style="background:${i.color}"></i>${i.name}</span>`).join("")}</div>`);
+}
+
+function hbars(id, rows, { unit = "" } = {}) {
+  const W = 420, L = 130, R = 70, rowH = 34, H = rows.length * rowH + 8;
+  const max = Math.max(...rows.map(r => r[1]));
+  const s = svg(W, H, "Biểu đồ thanh ngang");
+  rows.forEach(([n, v, col], i) => {
+    const y = 4 + i * rowH, w = (W - L - R) * v / max;
+    txt(s, 0, y + 17, n, { fill: C.ink, "font-size": 13 });
+    el(s, "rect", { x: L, y: y + 4, width: Math.max(w, 2), height: 18, rx: 3, fill: col || C.accent });
+    txt(s, L + w + 6, y + 17, v + unit, { fill: C.ink });
+  });
+  document.getElementById(id).appendChild(s);
+}
+
+function scatter(id, pts, { yMax, yLabel = "", xTicks = [] } = {}) {
+  const W = 900, H = 280, L = 44, R = 10, B = 36, T = 18;
+  const xs = pts.map(p => +p.x), x0 = Math.min(...xs), x1 = Math.max(...xs) || x0 + 1;
+  const top = yMax || niceMax(Math.max(...pts.map(p => p.y)));
+  const X = v => L + (v - x0) / ((x1 - x0) || 1) * (W - L - R - 10) + 5, Y = v => H - B - Math.min(v, top) / top * (H - B - T);
+  const s = svg(W, H, "Biểu đồ điểm");
+  grid(s, L, R, W, top, Y);
+  if (yLabel) txt(s, L, 12, yLabel);
+  xTicks.forEach(([v, lab]) => txt(s, X(+v), H - B + 18, lab, { "text-anchor": "middle" }));
+  pts.forEach(p => {
+    const c = el(s, "circle", { cx: X(+p.x), cy: Y(p.y), r: 5, fill: p.color || C.accent, "fill-opacity": 0.85, stroke: "#fff" });
+    if (p.title) el(c, "title", {}, p.title);
+  });
+  document.getElementById(id).appendChild(s);
+}
+
+function gantt(id, tasks) {
+  const day = 864e5, d = s => new Date(s + "T00:00:00").getTime();
+  const t0 = Math.min(...tasks.map(t => d(t.start))), t1 = Math.max(...tasks.map(t => d(t.end))) + day;
+  const W = 900, L = 200, R = 10, rowH = 30, T = 24, H = T + tasks.length * rowH + 6;
+  const X = v => L + (v - t0) / (t1 - t0) * (W - L - R);
+  const s = svg(W, H, "Biểu đồ Gantt");
+  const span = (t1 - t0) / day, step = span > 60 ? 7 : span > 14 ? 2 : 1;
+  for (let v = t0; X(v) < W - R - 30; v += day * step) {
+    el(s, "line", { x1: X(v), x2: X(v), y1: T - 4, y2: H, stroke: C.line });
+    const dt = new Date(v);
+    txt(s, X(v) + 3, 14, `${dt.getDate()}/${dt.getMonth() + 1}`);
+  }
+  tasks.forEach((t, i) => {
+    const y = T + i * rowH;
+    txt(s, 0, y + 18, t.name, { fill: C.ink, "font-size": 13 });
+    const r = el(s, "rect", { x: X(d(t.start)), y: y + 6, width: Math.max(X(d(t.end) + day) - X(d(t.start)), 4), height: 18, rx: 3,
+      fill: t.color || (t.done ? C.ok : C.accent), "fill-opacity": t.done ? 0.6 : 1 });
+    el(r, "title", {}, `${t.name}: ${t.start} → ${t.end}`);
+  });
+  document.getElementById(id).appendChild(s);
+}
+
+function flow(id, cols, edges) {
+  const W = 900, bw = Math.min(220, (W - 40) / cols.length - 40), bh = 64, gap = 14;
+  const H = Math.max(...cols.map(c => c.length)) * (bh + gap) + 10;
+  const s = svg(W, H, "Sơ đồ khối");
+  const pos = {}, colX = i => 10 + i * ((W - 20 - bw) / Math.max(cols.length - 1, 1));
+  cols.forEach((col, i) => {
+    const y0 = (H - col.length * (bh + gap) + gap) / 2;
+    col.forEach((n, j) => {
+      const x = colX(i), y = y0 + j * (bh + gap), [bg, fg] = TONE[n.tone] || [null, null];
+      pos[n.id] = { x, y };
+      el(s, "rect", { x, y, width: bw, height: bh, rx: 6, fill: bg ? css(bg) : "#fff", stroke: fg ? css(fg) : C.line });
+      txt(s, x + 10, y + 22, n.title, { fill: C.ink, "font-size": 14, "font-weight": 600 });
+      (n.sub || []).forEach((t, k) => txt(s, x + 10, y + 40 + k * 15, t));
+    });
+  });
+  edges.forEach(([a, b]) => {
+    const p = pos[a], q = pos[b]; if (!p || !q) return;
+    const x1 = p.x + bw, y1 = p.y + bh / 2, x2 = q.x, y2 = q.y + bh / 2, mx = (x1 + x2) / 2;
+    el(s, "path", { d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - 6},${y2}`, fill: "none", stroke: C.muted, "stroke-width": 1.5 });
+    el(s, "path", { d: `M${x2 - 6},${y2 - 4} L${x2},${y2} L${x2 - 6},${y2 + 4}`, fill: C.muted });
+  });
+  document.getElementById(id).appendChild(s);
+}
+
+function gauges(id, list) {
+  const f = n => n.toLocaleString("vi-VN");
+  document.getElementById(id).innerHTML = list.map(g => {
+    const pass = g.kind === "max" ? g.value <= g.limit : g.value >= g.limit;
+    const margin = Math.abs(g.limit - g.value), u = g.unit ? " " + g.unit : "";
+    const col = !pass ? "var(--bad)" : margin / g.limit < 0.03 ? "var(--warn)" : "var(--ok)";
+    return `<div class="gauge"><div class="row"><b>${g.name}</b><span class="tag ${pass ? "ok" : "bad"}">${pass ? "PASS" : "FAIL"}</span></div>
+      <div class="bar"><div style="width:${Math.min(g.value / g.scale, 1) * 100}%;background:${col}"></div><em style="left:${g.limit / g.scale * 100}%"></em></div>
+      <div class="row meta"><span>Đo được ${f(g.value)}${u}</span><span>Ngưỡng ${g.kind === "max" ? "≤" : "≥"} ${f(g.limit)}${u} · dư ${f(margin)}${u}</span></div></div>`;
+  }).join("");
+}
+
+const f = n => n.toLocaleString("vi-VN");
+
+/* Tuần theo ngày */
+const days = [
+  ["T2 07/12", 5, "hw", ["Tối ưu RAM nội B0.0, guardrail bộ nhớ", "Đo bo 10 phút, Portal Cách B", "Gộp CI, thêm job ci-ok"], "PR #18, #19"],
+  ["T3 08/12", 5, "hw", ["Gỡ chặn OTA Face, 2 lượt OTA đạt trên bo", "Phần mềm mở cửa từ xa"], "PR #20"],
+  ["T4 09/12", 5, "hw", ["Nghiệm thu cửa bậc A trên bo", "Sửa lỗi gpio_config", "Phần mềm đăng ký 5 góc"], "PR #21"],
+  ["T5 10/12", 0, "", ["Chốt đặc tả chuông loa"], "không commit"],
+  ["T6 11/12", 4, "has", ["Chuông loa I2S", "Cổng 3 khung chống báo nhầm người lạ", "Bắt buộc 5 góc"], "PR #22"],
+  ["T7 12/12", 4, "has", ["Giảm tải hàng đợi MariaDB", "Mở rộng CI, audit, Dependabot"], "PR #23, #24"],
+];
+document.getElementById("week").innerHTML = days.map(([d, n, k, items, pr]) => `
+  <div class="day ${k}"><h4>${d}<small>${n} commit</small></h4>
+  <div class="cbar"><i style="width:${n / 5 * 100}%"></i></div>
+  <ul>${items.map(i => `<li>${i}</li>`).join("")}</ul><div class="pr">${pr}</div></div>`).join("");
+document.getElementById("week").insertAdjacentHTML("afterend",
+  `<div class="legend"><span><i style="background:var(--ok)"></i>Có nghiệm thu trên bo thật</span><span><i style="background:var(--accent)"></i>Chỉ phần mềm</span></div>`);
+
+/* Đầu việc */
+const V = { ok: ["ok", "Đo bo thật"], sw: ["info", "Pass phần mềm"], warn: ["warn", "Chưa xong"] };
+const work = [
+  ["07/12", "Tối ưu RAM nội B0.0 và guardrail bộ nhớ", "#18", "DIRAM trống +11.708 B; 10 phút trên bo <code>oom_cnt = 0</code>, <code>min_internal</code> 88.879 B", "ok"],
+  ["07/12", "Portal Cách B (chỉ tự mở AP khi cần)", "#18", "P1–P3 đạt: boot giữ STA, giữ BOOT 3 s mở AP, mất Wi-Fi 60 s tự mở AP", "ok"],
+  ["07/12", "Gộp workflow Face vào CI, job tổng <code>ci-ok</code>", "#19", "Một cổng duy nhất cho branch protection", "sw"],
+  ["08/12", "Gỡ chặn OTA bản Face", "#20", "2/2 lượt OTA hai chiều đạt, ca lỗi tự về slot cũ sau 3,01 s", "ok"],
+  ["08–09/12", "Mở cửa từ xa <code>door.unlock</code>", "#21", "Bậc A A1–A5 đạt trên <code>GPIO14</code>; 41 ca fixture; bậc B, C chưa làm", "ok"],
+  ["09/12", "Đăng ký khuôn mặt 5 góc có hướng dẫn", "#21", "Host test, 91/91 test backend, build 4 cấu hình đạt; chưa hiệu chuẩn trên OV3660", "sw"],
+  ["11/12", "Chuông loa báo kết quả (I2S)", "#22", "<code>ulaw_test</code> khớp ffmpeg 16.320/16.320 mẫu; chưa nghe trên loa thật", "sw"],
+  ["11/12", "Cổng 3 khung chống báo nhầm \"Người lạ\"", "#22", "Test <code>unmatched_confirm</code>; chưa đo trễ và TAR/FAR thực tế", "sw"],
+  ["12/12", "Giảm tải hàng đợi MariaDB, dừng polling khi ẩn tab", "#23", "96/96 test; sweep 100 → 1.000 ms; tab ẩn không gọi API", "sw"],
+  ["12/12", "Mở rộng CI, <code>npm audit</code>, Dependabot", "#24", "CI chạy đủ 96 test Kit Console, 35 test MQTT; vá <code>ws</code> mức cao", "sw"],
+];
+document.getElementById("work").innerHTML = work.map(([d, t, pr, r, v]) =>
+  `<tr><td class="num">${d}</td><td>${t}</td><td>${pr}</td><td>${r}</td><td><span class="tag ${V[v][0]}">${V[v][1]}</span></td></tr>`).join("");
+const nOk = work.filter(w => w[4] === "ok").length, nSw = work.length - nOk;
+document.getElementById("verify").innerHTML = `
+  <div class="stack" role="img" aria-label="${nOk} việc đo bo thật, ${nSw} việc pass phần mềm">
+    <span style="flex:${nOk};background:var(--ok)">${nOk}</span><span style="flex:${nSw};background:var(--accent)">${nSw}</span></div>
+  <div class="legend" style="margin:0 0 12px"><span><i style="background:var(--ok)"></i>Đo bo thật</span><span><i style="background:var(--accent)"></i>Pass phần mềm, chưa thử bo</span></div>
+  <ul class="vlist">${work.map(w => `<li><span>${w[1]}</span><span class="tag ${V[w[4]][0]}">${w[4] === "ok" ? "bo" : "PM"}</span></li>`).join("")}</ul>`;
+
+hbars("c-pr", [["#18 B0.0", 1125], ["#19 CI", 172], ["#20 OTA", 97], ["#21 Cửa + 5 góc", 6625], ["#22 Chuông", 586], ["#23 MariaDB", 294], ["#24 CI", 69]], { unit: " dòng" });
+
+/* Quyết định */
+const decisions = [
+  { t: "Cổng OTA: cho qua mức WARN, để cấp phát thật kiểm tra cuối", ctx: "07/12 OTA bị chặn ở 0% dù RAM nội trống 154 KB, vì khối liền lớn nhất chỉ 31.744 B, dưới ngưỡng cảnh báo.",
+    alt: "Sửa phân mảnh rồi mới mở OTA; hạ ngưỡng <code>largest_*</code>", pick: "Sau khi tắt camera chỉ chặn CRIT, kiểm đủ một khối cho stack 12 KiB; <code>xTaskCreatePinnedToCore()</code> là phép thử cuối.",
+    why: "OTA chỉ cần một khối liền. Ngưỡng <code>largest_*</code> là ngưỡng sức khỏe chung, có thể đang đo vùng giữ riêng 32 KiB chứ không phải heap chính.",
+    cost: "Gốc phân mảnh (<code>TD-B0-1</code>) vẫn mở, chỉ được đi vòng.", res: "08/12: 2/2 lượt OTA đạt, <code>oom_cnt = 0</code>." },
+  { t: "Bộ đệm đọc OTA chuyển sang PSRAM trước (đổi ý sau 1 ngày)", ctx: "07/12 chọn RAM nội trước để ghi flash nhanh. Đo trên bo cho thấy RAM nội mới là thứ khan hiếm.",
+    alt: "RAM nội trước, PSRAM dự phòng (bản 07/12)", pick: "Bản Face: PSRAM trước, RAM nội dự phòng. Bản MQTT không Face giữ thứ tự cũ.",
+    why: "Giữ RAM nội cho Wi-Fi trong lúc tải 3,6 MB.", cost: "Ghi flash chậm hơn lý thuyết.",
+    res: "46,5–48,3 KiB/s, xong trong 75–78 s (hạn 180 s); <code>free_internal</code> đứng yên 137 KB." },
+  { t: "OTA lỗi thì khởi động lại, không bật lại camera", ctx: "Sau khi tắt camera để OTA, heap đã vụn; bật lại camera trên heap đó dễ OOM.",
+    alt: "Bật lại camera, chạy tiếp như cũ", pick: "Báo <code>failed</code>, giữ trạng thái bận, tự reboot sau khoảng 3 s.",
+    why: "<code>otadata</code> chưa đổi nên reboot luôn quay về slot cũ, heap sạch lại.", cost: "Kit offline vài giây sau mỗi lần OTA lỗi.",
+    res: "Ca lỗi <code>HTTP 530</code>: reboot sau 3,01 s, về đúng <code>ota_0</code>, camera chạy, job vẫn ghi <code>failed</code>." },
+  { t: "Mở cửa: fail-secure, tắt mặc định, hai lớp tự khóa", ctx: "Lệnh đi qua Internet tới một chân điều khiển khóa vật lý; lỗi nào cũng không được để cửa kẹt mở.",
+    alt: "Tin <code>duration_ms</code> từ backend; một timer duy nhất", pick: "GPIO mặc định <code>-1</code>; timer một lần + vòng chính ép khóa sau hạn 200 ms; firmware tự kẹp tối đa 5.000 ms; TTL 10 s, khớp <code>boot_id</code>; chỉ publish sau COMMIT.",
+    why: "Build mặc định không bao giờ điều khiển chân nào. Firmware không tin backend.", cost: "Thêm bảng <code>door_commands</code>, nhiều ca kiểm thử hơn.",
+    res: "A1–A5 đạt trên bo, kể cả mất Wi-Fi giữa lúc mở vẫn tự khóa." },
+  { t: "Chỉ báo \"Người lạ\" sau 3 khung liên tiếp không khớp", ctx: "Đưa mặt lại gần camera làm khung đầu mờ hoặc lệch, kit báo người lạ dù đúng người.", pending: true,
+    alt: "Hạ ngưỡng so khớp 0,55 hoặc nới margin 0,08", pick: "Khung không đạt chất lượng (cạnh mặt 70–180 px, giữa khung) thì không trích đặc trưng; cần 3 khung không khớp liên tiếp mới báo.",
+    why: "Giữ ngưỡng an toàn, chỉ lọc khung xấu. Nhận diện đúng người vẫn báo ngay ở 1 khung.", cost: "Báo người lạ chậm khoảng 2,25 s; đứng xa (mặt dưới 70 px) không còn được nhận diện.",
+    res: "Pass host test. Chưa đo trễ và tỷ lệ báo nhầm trên bo." },
+  { t: "Hàng đợi MariaDB: giới hạn 5 s mỗi câu ở ứng dụng, sweep 1 s", ctx: "Mọi thao tác DB đi qua một hàng; sweep 100 ms tạo khoảng 90 câu SQL/giây khi rảnh, một câu chậm làm đứng cả giao diện.",
+    alt: "Đặt <code>max_statement_time</code> trong MariaDB; tách read pool ngay", pick: "<code>queryTimeout: 5000</code> trong <code>Store.connect</code>; sweep 1.000 ms, POST thành công gọi sweep ngay; tab ẩn dừng polling.",
+    why: "<code>max_statement_time</code> cắt cả DDL, làm hỏng migrate. Read pool là thay đổi lớn, đo trước đã.", cost: "Lệnh chờ kit online gửi chậm tối đa 1 s.",
+    res: "96/96 test đạt; tab ẩn không gọi API, hiện lại tải sau 17–61 ms." },
+];
+document.getElementById("decisions").innerHTML = `<div class="decisions">${decisions.map(d => `
+  <article class="dec${d.pending ? " pending" : ""}"><h3>${d.t}</h3><p class="ctx">${d.ctx}</p><dl>
+  <dt>Không chọn</dt><dd class="alt">${d.alt}</dd><dt>Chọn</dt><dd>${d.pick}</dd><dt>Vì sao</dt><dd>${d.why}</dd>
+  <dt>Cái giá</dt><dd>${d.cost}</dd><dt>Kết quả</dt><dd>${d.res}</dd></dl></article>`).join("")}</div>
+  <div class="legend"><span><i style="background:var(--ok)"></i>Đã có kết quả đo hoặc nghiệm thu</span><span><i style="background:var(--accent)"></i>Mới qua kiểm thử phần mềm</span></div>`;
+
+/* Flash ota_0 còn trống theo mốc: đường + ngưỡng */
+(function () {
+  const pts = [["B0.0", "07/12", 519248], ["Cửa", "08/12", 510768], ["5 góc", "09/12", 498384], ["Chuông", "11/12", 458672], ["Cổng watch", "11/12", 458064], ["Cuối tuần", "12/12", 458176]];
+  const W = 900, H = 280, L = 70, R = 30, T = 24, B = 48, lo = 440000, hi = 530000, limit = 450000;
+  const X = i => L + i * (W - L - R) / (pts.length - 1), Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  const s = svg(W, H, "Flash ota_0 còn trống qua các mốc trong tuần, so với ngưỡng 450.000 B");
+  for (let v = lo; v <= hi; v += 15000) {
+    el(s, "line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: C.line });
+    txt(s, L - 8, Y(v) + 4, f(v / 1000) + " KB", { "text-anchor": "end" });
+  }
+  el(s, "rect", { x: L, y: Y(limit), width: W - L - R, height: Y(lo) - Y(limit), fill: css("--bad-soft"), opacity: 0.6 });
+  el(s, "line", { x1: L, x2: W - R, y1: Y(limit), y2: Y(limit), stroke: C.bad, "stroke-dasharray": "6 4", "stroke-width": 1.5 });
+  txt(s, W - R, Y(limit) + 16, "dưới ngưỡng: CI báo lỗi", { "text-anchor": "end", fill: C.bad });
+  el(s, "polyline", { points: pts.map((p, i) => `${X(i)},${Y(p[2])}`).join(" "), fill: "none", stroke: C.accent, "stroke-width": 2.5 });
+  pts.forEach((p, i) => {
+    const near = p[2] - limit < 15000, c = el(s, "circle", { cx: X(i), cy: Y(p[2]), r: 5, fill: near ? C.warn : C.accent, stroke: "#fff", "stroke-width": 2 });
+    el(c, "title", {}, `${p[0]} (${p[1]}): ${f(p[2])} B, dư ${f(p[2] - limit)} B`);
+    txt(s, X(i), Y(p[2]) - 12, f(Math.round(p[2] / 100) / 10), { "text-anchor": "middle", fill: C.ink, "font-weight": 600 });
+    txt(s, X(i), H - 26, p[0], { "text-anchor": "middle", fill: C.ink });
+    txt(s, X(i), H - 10, p[1], { "text-anchor": "middle" });
+  });
+  document.getElementById("c-flash").appendChild(s);
+})();
+
+gauges("g-mem", [
+  { name: "IRAM đã dùng", value: 83750, limit: 86016, kind: "max", scale: 90000, unit: "B" },
+  { name: "DIRAM còn trống", value: 213449, limit: 195000, kind: "min", scale: 240000, unit: "B" },
+  { name: "Flash ota_0 còn trống", value: 458176, limit: 450000, kind: "min", scale: 530000, unit: "B" },
+]);
+gauges("g-run", [
+  { name: "RAM nội thấp nhất", value: 88879, limit: 81920, kind: "min", scale: 120000, unit: "B" },
+  { name: "Khối RAM nội liền lớn nhất", value: 31744, limit: 51200, kind: "min", scale: 120000, unit: "B" },
+  { name: "Khối DMA liền lớn nhất", value: 31744, limit: 36864, kind: "min", scale: 120000, unit: "B" },
+  { name: "Stack Face còn trống thấp nhất", value: 8572, limit: 1536, kind: "min", scale: 12000, unit: "B" },
+]);
+document.getElementById("g-run").insertAdjacentHTML("beforeend",
+  `<p class="caption">Hai chỉ số khối liền chưa đạt là nợ kỹ thuật <code>TD-B0-1</code>. Chúng không còn chặn OTA, nhưng vẫn làm cổng UART báo FAIL.</p>`);
+
+hbars("c-tests", [["08/12 Cửa", 85], ["09/12 5 góc", 91], ["12/12 MariaDB", 96, C.ok]], { unit: " test" });
+
+/* CI: chồng đạt/lỗi theo nhóm nhánh */
+(function () {
+  const rows = [["main", 7, 0], ["Nhánh tính năng", 8, 3], ["Dependabot", 7, 2]];
+  const W = 420, L = 130, R = 50, rowH = 36, H = rows.length * rowH + 8, max = 11;
+  const s = svg(W, H, "Số lần chạy CI đạt và lỗi theo nhóm nhánh");
+  rows.forEach(([n, ok, bad], i) => {
+    const y = 4 + i * rowH, u = (W - L - R) / max;
+    txt(s, 0, y + 18, n, { fill: C.ink, "font-size": 13 });
+    const a = el(s, "rect", { x: L, y: y + 5, width: ok * u, height: 18, fill: C.ok }); el(a, "title", {}, `${n}: ${ok} đạt`);
+    if (bad) { const b = el(s, "rect", { x: L + ok * u + 1, y: y + 5, width: bad * u - 1, height: 18, fill: C.bad }); el(b, "title", {}, `${n}: ${bad} lỗi`); }
+    txt(s, L + (ok + bad) * u + 6, y + 18, `${ok}/${ok + bad}`, { fill: C.ink });
+  });
+  document.getElementById("c-ci").appendChild(s);
+  legend("c-ci", [{ name: "Đạt", color: C.ok }, { name: "Lỗi", color: C.bad }]);
+})();
+
+/* Kinh nghiệm */
+const lessons = [
+  ["Ngưỡng trên giấy phải được kiểm lại bằng số đo trên bo", "Ngưỡng <code>largest_*</code> chặn OTA dù RAM trống 154 KB. Chỉ khi đọc log thật mới thấy cổng đang đo sai thứ.", "Trước khi thêm một cổng chặn, ghi rõ nó bảo vệ cái gì và đo trên bo ít nhất một lần."],
+  ["Quyết định nên đổi khi số đo nói khác", "Bộ đệm OTA chọn RAM nội ngày 07/12, đổi sang PSRAM ngày 08/12 sau khi thấy RAM nội mới là điểm nghẽn.", "Ghi lý do của mỗi lựa chọn vào tài liệu, để khi đảo ngược biết đúng chỗ cần sửa."],
+  ["Phần cứng không chạy như tài liệu thì đọc mã SDK và sơ đồ nhà bán", "<code>gpio_set_direction()</code> không chuyển chân khỏi chức năng JTAG, nên <code>GPIO42</code> không lên mức cao. Sơ đồ nhà bán còn cho thấy chân này nối micro.", "Dùng <code>gpio_config()</code>; chọn chân theo sơ đồ PCB thật, không theo bảng chân của chip."],
+  ["Điều khiển vật lý đi theo bậc: LED, relay rồi khóa thật", "Bậc A bằng LED tìm ra lỗi GPIO mà không có rủi ro cửa kẹt mở hay sụt áp.", "Không nối khóa thật khi bậc trước chưa đạt; mỗi bậc có bảng ca đo riêng."],
+  ["Gom chính sách vào <code>core/</code> có test thì lỗi lộ ra sớm", "Khi chuyển chính sách chuông vào <code>core/chime.hpp</code>, test viết trước bắt được lệnh trùng kêu lại, <code>duplicate_conflict</code> im lặng và phép dịch trái số âm.", "Logic quyết định nằm ở <code>core/</code>, <code>main/</code> chỉ gọi; test đỏ trước rồi mới sửa."],
+  ["Mỗi tính năng đều tốn flash, cần ngân sách trước", "Riêng chuông loa ăn 39,7 KB, kéo phần dư của <code>ota_0</code> từ 48 KB xuống 8 KB.", "Ghi delta flash vào mỗi PR; tính năng lớn tiếp theo phải có ngân sách flash trước khi code."],
+  ["Test thời gian phải chịu được máy chậm", "Ca timeout MariaDB đạt trên macOS nhưng vượt 6,5 s trên runner Ubuntu với MariaDB 10.11.", "Kiểm theo khoảng (4,5 đến dưới 6,5 s) thay vì một mốc cứng; chạy trên CI trước khi merge."],
+  ["CI hữu ích khi nó chặn lỗi thật", "Tuần này CI bắt 2 lần sai định dạng C++ và 1 test chậm trước khi merge; <code>npm audit</code> tìm ra lỗ hổng <code>ws</code> mức cao.", "Giữ <code>ci-ok</code> là cổng bắt buộc; sửa ở nhánh, không bỏ qua."],
+];
+document.getElementById("lessons").innerHTML = lessons.map(([t, p, a]) =>
+  `<div class="lesson"><b>${t}</b><p>${p}</p><p class="apply">${a}</p></div>`).join("");
+</script>
+</body>
+</html>
