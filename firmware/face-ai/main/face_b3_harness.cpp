@@ -139,7 +139,7 @@ unsigned stack_hwm() { return uxTaskGetStackHighWaterMark(nullptr); }
 double ms(int64_t us) { return us < 0 ? -1.0 : us / 1000.0; }
 
 struct Latency {
-    std::array<int64_t, kMaxMatchFrames> values;
+    std::array<int64_t, kMaxMatchFrames> values{};
     size_t count = 0;
 
     void add(int64_t us) {
