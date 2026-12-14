@@ -185,6 +185,12 @@ Trên trang kit, chọn ảnh app `.bin`, nhập đúng phiên bản trong ảnh
 
 Điều kiện trước thử trên bo: đã có firmware chứa updater, bootloader **đang cài** hỗ trợ rollback, ô app hiện tại được chọn và có trạng thái `VALID`. Firmware từ build mặc định báo `disabled` hoặc `valid` và từ chối kích hoạt. Chỉ bật `CONFIG_KIT_OTA_ALLOW_ACTIVATION=y` trong build dành riêng cho bo đã kiểm tra điều kiện. Bật cờ lúc build không đổi bootloader trên bo. Xem [hướng dẫn firmware](../../firmware/kit-console/README.md#ota-qua-wi-fi).
 
+## Tự mở cửa và lịch sử ra vào (schema 9)
+
+Triển khai backend trước khi cập nhật web. Tải lại các tab cũ để tránh gửi lại toàn bộ cấu hình. `PUT /api/kits/:id/door/settings` nhận một hoặc cả hai trường `auto_unlock_enabled` và `auto_unlock_duration_ms` (500–5.000 ms). Trường bỏ qua giữ giá trị đang lưu. Nếu kit chưa có cấu hình, mặc định là tắt và 3.000 ms. Khi hai phiên cùng sửa một trường, lần ghi sau có hiệu lực.
+
+Tab **Cửa** làm mới cấu hình và quyền mỗi 5 giây khi hiển thị, giữ riêng các thay đổi chưa lưu. Khi sửa khung giờ, mốc không đổi giữ nguyên giây và mili giây. Máy chủ từ chối ngày không tồn tại. Thống kê mở từ xa chỉ tính lệnh `triggered` hoặc `completed`. Lọc mở từ xa theo người được nhận diện trả danh sách rỗng vì lệnh do quản trị viên gửi.
+
 ## Mở khóa cửa từ xa
 
 Cập nhật backend và quyền runtime trên schema 7 trước firmware có presence `door`. Với schema cũ, dừng backend, sao lưu, dùng `KIT_MIGRATION_UPGRADE=1 npm run db:migrate --prefix tools/kit-console` bằng tài khoản migrator rồi cấp lại quyền runtime.

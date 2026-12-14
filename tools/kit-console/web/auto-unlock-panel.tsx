@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useState } from "react";
-import { api, errorText } from "./api.js";
+import { useEffect, useId, useState } from "react";
+import { api, errorText, pollVisible } from "./api.js";
 import { AlertCircleIcon } from "./icons.js";
 
 type Settings = { auto_unlock_enabled: boolean; auto_unlock_duration_ms: number };
@@ -23,7 +23,8 @@ const toLocalInput = (iso: string | null) => {
   const d = new Date(iso);
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 };
-const fromLocalInput = (v: string) => (v ? new Date(v).toISOString() : null);
+const fromLocalInput = (v: string, original: string | null) =>
+  v === toLocalInput(original) ? original : v ? new Date(v).toISOString() : null;
 
 export function AutoUnlockPanel({
   deviceId,
@@ -38,39 +39,47 @@ export function AutoUnlockPanel({
   const toggleId = useId();
   const durationId = useId();
   const [settings, setSettings] = useState<Settings>();
-  const [draft, setDraft] = useState<Settings>();
+  const [changes, setChanges] = useState<Partial<Settings>>({});
   const [people, setPeople] = useState<Permission[]>();
-  const [editing, setEditing] = useState<string>();
+  const [editing, setEditing] = useState<Permission>();
   const [window, setWindow] = useState({ from: "", until: "" });
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    try {
-      const [s, p] = await Promise.all([
-        api<Settings>(`kits/${deviceId}/door/settings`, endSession),
-        api<{ permissions: Permission[] }>(`kits/${deviceId}/permissions`, endSession),
-      ]);
-      setSettings(s);
-      setDraft(s);
-      setPeople(p.permissions);
-      setError("");
-    } catch (failure) {
-      setError(errorText(failure));
-    }
-  }, [deviceId, endSession]);
-  useEffect(() => void load(), [load]);
+  const [loadError, setLoadError] = useState("");
+  const settingsPath = `kits/${deviceId}/door/settings`;
+  useEffect(() => {
+    if (busy) return;
+    return pollVisible(async (signal) => {
+      try {
+        const [s, p] = await Promise.all([
+          api<Settings>(settingsPath, endSession, undefined, signal),
+          api<{ permissions: Permission[] }>(`kits/${deviceId}/permissions`, endSession, undefined, signal),
+        ]);
+        if (signal.aborted) return;
+        setSettings(s);
+        setPeople(p.permissions);
+        setLoadError("");
+      } catch (failure) {
+        if (!signal.aborted) setLoadError(errorText(failure));
+      }
+    }, 5000);
+  }, [deviceId, settingsPath, endSession, busy]);
 
   async function put(path: string, body: unknown, ok: string) {
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      await api(path, endSession, { body, csrf, method: "PUT" });
+      const saved = await api<Settings | Permission>(path, endSession, { body, csrf, method: "PUT" });
+      if ("auto_unlock_enabled" in saved) {
+        setSettings(saved);
+        setChanges({});
+      } else {
+        setEditing(undefined);
+      }
       setNotice(ok);
-      setEditing(undefined);
-      await load();
     } catch (failure) {
       setError(errorText(failure));
     } finally {
@@ -78,11 +87,13 @@ export function AutoUnlockPanel({
     }
   }
 
-  const dirty =
-    !!draft &&
-    !!settings &&
-    (draft.auto_unlock_enabled !== settings.auto_unlock_enabled ||
-      draft.auto_unlock_duration_ms !== settings.auto_unlock_duration_ms);
+  const draft = settings && { ...settings, ...changes };
+  const dirty = Object.keys(changes).length > 0;
+  function change<K extends keyof Settings>(key: K, value: Settings[K]) {
+    const next = { ...changes, [key]: value };
+    if (value === settings?.[key]) delete next[key];
+    setChanges(next);
+  }
 
   return (
     <section className="door-panel" aria-labelledby={heading}>
@@ -100,17 +111,17 @@ export function AutoUnlockPanel({
         Khi bật, kit nhận diện đúng người đã được cấp quyền sẽ mở cửa qua máy chủ. Nhận
         diện khuôn mặt chưa chống được ảnh hoặc video giả; mất mạng thì cửa không tự mở.
       </p>
-      {error && (
+      {(error || loadError) && (
         <div role="alert" className="alert alert-error">
           <span className="alert-content">
             <AlertCircleIcon />
-            <span>{error}</span>
+            <span>{error || loadError}</span>
           </span>
         </div>
       )}
       {notice && <p role="status" className="hint">{notice}</p>}
       {!draft || !people ? (
-        !error && (
+        !error && !loadError && (
           <div className="skeleton-stack" role="status" aria-busy="true" aria-label="Đang tải cấu hình">
             <div className="skeleton" />
           </div>
@@ -121,7 +132,7 @@ export function AutoUnlockPanel({
             className="auto-form"
             onSubmit={(e) => {
               e.preventDefault();
-              if (dirty) void put(`kits/${deviceId}/door/settings`, draft, "Đã lưu cấu hình tự mở cửa.");
+              if (dirty) void put(settingsPath, changes, "Đã lưu cấu hình tự mở cửa.");
             }}
           >
             <label className="event-filter" htmlFor={toggleId}>
@@ -129,7 +140,8 @@ export function AutoUnlockPanel({
                 id={toggleId}
                 type="checkbox"
                 checked={draft.auto_unlock_enabled}
-                onChange={(e) => setDraft({ ...draft, auto_unlock_enabled: e.target.checked })}
+                disabled={busy}
+                onChange={(e) => change("auto_unlock_enabled", e.target.checked)}
               />
               Bật tự mở cửa
             </label>
@@ -144,7 +156,8 @@ export function AutoUnlockPanel({
                 max={5000}
                 step={500}
                 value={draft.auto_unlock_duration_ms}
-                onChange={(e) => setDraft({ ...draft, auto_unlock_duration_ms: e.target.valueAsNumber })}
+                disabled={busy}
+                onChange={(e) => change("auto_unlock_duration_ms", e.target.valueAsNumber)}
               />
             </div>
             <button className="btn btn-primary btn-sm" disabled={!dirty || busy}>
@@ -174,7 +187,7 @@ export function AutoUnlockPanel({
                           )}
                         </div>
                         <div className="perm-actions">
-                          {editing === p.user_id ? (
+                          {editing?.user_id === p.user_id ? (
                             <form
                               className="window-form"
                               onSubmit={(e) => {
@@ -183,8 +196,8 @@ export function AutoUnlockPanel({
                                   `kits/${deviceId}/permissions/${p.user_id}`,
                                   {
                                     status: "active",
-                                    valid_from: fromLocalInput(window.from),
-                                    valid_until: fromLocalInput(window.until),
+                                    valid_from: fromLocalInput(window.from, editing.valid_from),
+                                    valid_until: fromLocalInput(window.until, editing.valid_until),
                                   },
                                   `Đã cấp quyền cho ${p.display_name}.`,
                                 );
@@ -223,7 +236,7 @@ export function AutoUnlockPanel({
                                 className="btn btn-secondary btn-sm"
                                 disabled={busy}
                                 onClick={() => {
-                                  setEditing(p.user_id);
+                                  setEditing(p);
                                   setWindow({ from: toLocalInput(p.valid_from), until: toLocalInput(p.valid_until) });
                                 }}
                               >
