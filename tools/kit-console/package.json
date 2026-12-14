@@ -37,7 +37,7 @@
     "lv_font_conv": "1.5.3",
     "mqtt-packet": "6.10.0",
     "prettier": "3.6.2",
-    "tsx": "4.20.6",
+    "tsx": "4.23.15",
     "typescript": "5.9.3",
     "vite": "6.4.6"
   }
