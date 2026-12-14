@@ -1,3 +1,5 @@
+import { Pager } from "./pager.js";
+import { AutoUnlockPanel } from "./auto-unlock-panel.js";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { DoorPresence } from "../src/mqtt-protocol.js";
 import { api, atTime, errorText, pollVisible } from "./api.js";
@@ -18,22 +20,22 @@ type DoorCommand = {
   issued_at: string;
   trigger_source?: "manual" | "face_auto";
 };
-type DoorHistory = { commands: DoorCommand[]; block_reason: string | null };
+type DoorHistory = { has_more: boolean; commands: DoorCommand[]; block_reason: string | null };
 
 const statusLabels: Record<DoorStatus, string> = {
   pending: "Đang chờ gửi",
   sent: "Đã gửi",
   triggered: "Đã bật ngõ ra",
-  completed: "Đã khóa lại",
+  completed: "Hoàn tất",
   failed: "Thất bại",
   unconfirmed: "Chưa xác nhận",
   timed_out: "Hết thời gian chờ",
 };
 export const reasons: Record<string, string> = {
-  MQTT_OFFLINE: "Kit cần heartbeat MQTT mới để nhận lệnh.",
+  MQTT_OFFLINE: "Chưa nhận được tín hiệu mới từ kit. Kiểm tra kết nối MQTT.",
   MQTT_KIT_UNCLAIMED: "Cần ghép nối kit trước khi mở khóa.",
   DOOR_DISABLED: "Kit chưa bật ngõ ra khóa cửa.",
-  DOOR_BUSY: "Ngõ ra đang mở khóa hoặc còn lệnh chưa kết thúc.",
+  DOOR_BUSY: "Chờ lệnh mở khóa kết thúc.",
   DOOR_COOLDOWN: "Kit đang nghỉ 2 giây sau khi khóa lại.",
   DOOR_RATE_LIMITED: "Đã đạt 6 lượt mở khóa trong một phút.",
   OTA_BUSY: "Kit đang cập nhật firmware.",
@@ -84,7 +86,11 @@ export function DoorPanel({
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const status = useRef<HTMLParagraphElement>(null);
-  const [history, setHistory] = useState<DoorHistory>();
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(5);
+  const key = `${path}/commands?limit=${pageSize}&offset=${page * pageSize}`;
+  const [data, setData] = useState<{ key: string; history: DoorHistory }>();
+  const history = data?.key === key ? data.history : undefined;
   const [historyError, setHistoryError] = useState("");
   const [actionError, setActionError] = useState("");
   const [awaitingId, setAwaitingId] = useState("");
@@ -99,13 +105,13 @@ export function DoorPanel({
         let interval = 1500;
         try {
           const next = await api<DoorHistory>(
-            path + "/commands",
+            key,
             endSession,
             undefined,
             signal,
           );
           if (signal.aborted) return;
-          setHistory(next);
+          setData({ key, history: next });
           setHistoryError("");
           if (next.commands.some(isActive)) interval = 650;
           setAwaitingId((id) =>
@@ -116,7 +122,7 @@ export function DoorPanel({
         }
         return interval;
       }),
-    [path, endSession, refresh],
+    [key, endSession, refresh],
   );
 
   const reason =
@@ -126,9 +132,8 @@ export function DoorPanel({
     (!device.door?.enabled ? reasons.DOOR_DISABLED : "") ||
     (device.ota_state === "busy" ? reasons.OTA_BUSY : "") ||
     (device.ota_state === "pending_verify" ? reasons.OTA_PENDING_VERIFY : "") ||
-    (device.door?.state === "unlocked" || awaitingId
-      ? reasons.DOOR_BUSY
-      : "") ||
+    (device.door?.state === "unlocked" ? "Đang mở khóa." : "") ||
+    (awaitingId ? reasons.DOOR_BUSY : "") ||
     historyError ||
     (!history ? "Đang kiểm tra trạng thái lệnh." : "") ||
     (history?.block_reason
@@ -145,6 +150,7 @@ export function DoorPanel({
         csrf,
         body: { duration_ms: duration * 1000, confirm: confirmation },
       });
+      setPage(0);
       setAwaitingId(accepted.id);
       dialog.current?.close();
     } catch (failure) {
@@ -155,22 +161,18 @@ export function DoorPanel({
     }
   }
 
-  const latest = history?.commands[0];
-  const current = awaitingId
-    ? statusLabels.pending
-    : latest
-      ? statusLabels[latest.status]
-      : "Chưa có lệnh mở khóa";
-
   return (
-    <section className="door-panel" aria-labelledby={heading}>
-      <div className="section-head">
-        <h3 id={heading} className="section-title">
-          Mở cửa từ xa
-        </h3>
+    <>
+      <section className="door-control" aria-labelledby={heading}>
+        <div>
+          <h3 id={heading} className="section-title">Mở cửa từ xa</h3>
+          <p id={reasonId} role="status" ref={status} tabIndex={-1} className="sub-text">
+            {reason}
+          </p>
+        </div>
         <button
           ref={opener}
-          className="btn btn-secondary"
+          className="btn btn-primary"
           type="button"
           disabled={!!reason}
           aria-describedby={reasonId}
@@ -182,62 +184,67 @@ export function DoorPanel({
         >
           Mở cửa
         </button>
-      </div>
-      <p id={reasonId} className="sub-text" hidden={!reason}>
-        {reason}
-      </p>
-      <p role="status" ref={status} tabIndex={-1}>
-        {fresh &&
-          device.presence === "online" &&
-          device.door?.enabled &&
-          (device.door.state === "unlocked"
-            ? "Ngõ ra đang mở khóa. "
-            : "Ngõ ra ở mức khóa. ")}
-        {current}
-      </p>
-      {historyError && historyError !== reason && (
-        <p role="alert">{historyError}</p>
-      )}
-      {!!history?.commands.length && (
-        <div className="table-wrap">
-          <table className="stack-table" aria-label="Lịch sử lệnh mở khóa">
-            <thead>
-              <tr>
-                <th scope="col">Thời điểm</th>
-                <th scope="col">Nguồn</th>
-                <th scope="col">Kết quả</th>
-              </tr>
-            </thead>
-            <tbody>
-              {history.commands.map((command) => (
-                <tr key={command.id}>
-                  <td className="tabular">{atTime(command.issued_at)}</td>
-                  <td>
-                    {command.trigger_source === "face_auto"
-                      ? "Khuôn mặt"
-                      : "Từ xa"}
-                    <div className="sub-text">
-                      Mở {(command.duration_ms / 1000).toLocaleString("vi-VN")} giây
-                    </div>
-                  </td>
-                  <td>
-                    <span
-                      className={`badge badge-${command.status === "triggered" ? "info" : command.status}`}
-                    >
-                      {statusLabels[command.status]}
-                    </span>
-                    {command.error_code && (
-                      <div className="sub-text">
-                        {reasons[command.error_code] ?? command.error_code}
-                      </div>
-                    )}
-                  </td>
+      </section>
+      <AutoUnlockPanel
+        outputDisabled={device.door?.enabled === false}
+        deviceId={device.id}
+        csrf={csrf}
+        endSession={endSession}
+      />
+      <section className="door-panel">
+        <h3 className="section-title">Lịch sử lệnh mở khóa</h3>
+        {historyError && <p role="alert">{historyError}</p>}
+        {!historyError && !history?.commands.length && (
+          <p className="hint">{history ? "Chưa có lệnh mở khóa." : "Đang tải lịch sử…"}</p>
+        )}
+        {!!history?.commands.length && (
+          <div className="table-wrap">
+            <table className="stack-table" aria-label="Lịch sử lệnh mở khóa">
+              <thead>
+                <tr>
+                  <th scope="col">Thời điểm</th>
+                  <th scope="col">Nguồn và thời lượng</th>
+                  <th scope="col">Kết quả</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+              </thead>
+              <tbody>
+                {history.commands.map((command) => (
+                  <tr key={command.id}>
+                    <td className="tabular">{atTime(command.issued_at)}</td>
+                    <td>
+                      {command.trigger_source === "face_auto"
+                        ? "Khuôn mặt"
+                        : "Từ xa"}
+                      {" · "}{(command.duration_ms / 1000).toLocaleString("vi-VN")} giây
+                    </td>
+                    <td>
+                      <span
+                        className={`badge badge-${command.status === "triggered" ? "info" : command.status}`}
+                      >
+                        {statusLabels[command.status]}
+                      </span>
+                      {command.error_code && (
+                        <div className="sub-text">
+                          {reasons[command.error_code] ?? command.error_code}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {history && !awaitingId && (page > 0 || history.commands.length > 0) && (
+          <Pager
+            page={page}
+            pageSize={pageSize}
+            hasMore={history.has_more}
+            setPage={setPage}
+            setPageSize={setPageSize}
+          />
+        )}
+      </section>
       <dialog
         ref={dialog}
         className="door-dialog"
@@ -306,6 +313,6 @@ export function DoorPanel({
           </div>
         </form>
       </dialog>
-    </section>
+    </>
   );
 }

@@ -6,6 +6,7 @@ Server dùng MariaDB >=10.6 qua driver `mariadb` 3.5.5, Node.js >=22.13, TypeScr
 
 Chọn kit ở đầu trang và kiểm tra mã cùng trạng thái kết nối. Mã dài tự xuống dòng. Trên điện thoại, mở **Thêm** để vào **Khuôn mặt**, **Cập nhật OTA** (nếu có) hoặc **Thiết bị**. Nút **Thêm** giữ nguyên tên khi chuyển mục. Trình duyệt chưa hỗ trợ Popover API dùng các tab ở đầu trang.
 
+- **Sự kiện gần nhất** trong Tổng quan hiển thị tối đa 5 dòng từ 20 sự kiện mới nhất. Các lượt mở thành công bằng khuôn mặt liên tiếp của cùng ID, cùng thời lượng, trong 30 giây tính từ lượt mới nhất và cùng ngày được gộp thành một dòng. Giờ bên phải là giờ của lượt mới nhất. Xem từng lượt trong **Lịch sử ra vào**. Thời lượng lấy từ lệnh, không phải số đo thực tế. Lệnh chưa xác nhận vẫn hiện riêng.
 - **Tổng quan** có bảng số liệu theo giờ hoặc ngày bên dưới biểu đồ khi có sự kiện. Khi màn hình hẹp hoặc chữ lớn, biểu đồ chỉ hiện một số nhãn thời gian. Dùng Enter hoặc chạm để mở bảng xem đủ các mốc.
 - **Lịch sử ra vào** giữ bộ lọc khi tải lỗi. Chọn **Thử lại** để tải ngay hoặc đợi 5 giây khi trang đang hiển thị.
 - **Cập nhật OTA** cho phép lưu tệp firmware trên máy chủ khi kit ngoại tuyến. Để kích hoạt, chọn phiên bản khác bản đang chạy và đợi kit trực tuyến, sẵn sàng cập nhật.
@@ -187,9 +188,15 @@ Trên trang kit, chọn ảnh app `.bin`, nhập đúng phiên bản trong ảnh
 
 ## Tự mở cửa và lịch sử ra vào (schema 9)
 
+Trong tab **Cửa**, bật công tắc **Quyền mở cửa** để cấp quyền ngay đến khi thu hồi, tắt để thu hồi. Công tắc chỉ đổi trạng thái khi máy chủ xác nhận. Với quyền chưa có hiệu lực hoặc đã hết hạn, chọn **Hủy quyền theo lịch** để bỏ lịch cũ. Bật công tắc sẽ thay lịch cũ bằng quyền không giới hạn thời gian. Web không hiển thị ô mô phỏng. Lịch sử ra vào ghi kết quả cửa thật.
+
+Các bảng lịch sử ở **Cửa**, **Lịch sử ra vào** và **Khuôn mặt** mặc định hiển thị 5 dòng mỗi trang. Dùng mũi tên cuối bảng để chuyển trang. Đổi giữa 5 và 10 dòng sẽ về trang đầu và giữ bộ lọc. Hai bảng ở **Khuôn mặt** phân trang độc lập trong số bản ghi gần nhất đã tải.
+
+Cập nhật backend trước web để phân trang lệnh mở khóa. `GET /api/kits/:id/door/commands` nhận `limit` (1–100, mặc định 20) và `offset` (0–100000, mặc định 0). Trường `has_more` cho biết còn trang sau. Thời gian chờ mở khóa tính theo lệnh vừa hoàn tất, độc lập với trang đang xem.
+
 Triển khai backend trước khi cập nhật web. Tải lại các tab cũ để tránh gửi lại toàn bộ cấu hình. `PUT /api/kits/:id/door/settings` nhận một hoặc cả hai trường `auto_unlock_enabled` và `auto_unlock_duration_ms` (500–5.000 ms). Trường bỏ qua giữ giá trị đang lưu. Nếu kit chưa có cấu hình, mặc định là tắt và 3.000 ms. Khi hai phiên cùng sửa một trường, lần ghi sau có hiệu lực.
 
-Tab **Cửa** làm mới cấu hình và quyền mỗi 5 giây khi hiển thị, giữ riêng các thay đổi chưa lưu. Khi sửa khung giờ, mốc không đổi giữ nguyên giây và mili giây. Máy chủ từ chối ngày không tồn tại. Thống kê mở từ xa chỉ tính lệnh `triggered` hoặc `completed`. Lọc mở từ xa theo người được nhận diện trả danh sách rỗng vì lệnh do quản trị viên gửi.
+Tab **Cửa** làm mới cấu hình và quyền mỗi 5 giây khi hiển thị, giữ riêng các thay đổi chưa lưu. Thống kê mở từ xa chỉ tính lệnh `triggered` hoặc `completed`. Lọc mở từ xa theo người được nhận diện trả danh sách rỗng vì lệnh do quản trị viên gửi.
 
 ## Mở khóa cửa từ xa
 

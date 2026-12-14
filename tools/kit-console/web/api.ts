@@ -115,3 +115,11 @@ export function pollVisible(
     abort.abort();
   };
 }
+
+export function sampleTime(value: string | null, withSeconds = false) {
+  if (!value) return "—";
+  const d = new Date(value.includes("T") ? value : value.replace(" ", "T") + "Z");
+  const two = (n: number) => String(n).padStart(2, "0");
+  const seconds = withSeconds ? `:${two(d.getSeconds())}` : "";
+  return `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()} ${two(d.getHours())}:${two(d.getMinutes())}${seconds}`;
+}

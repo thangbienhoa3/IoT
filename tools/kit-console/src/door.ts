@@ -6,7 +6,7 @@ import {
   validDoorDuration,
 } from "./mqtt-protocol.ts";
 import { activeOtaStates } from "./ota.ts";
-import { autoUnlockDeny, eventStale, permissionDeny } from "./auto-unlock.ts";
+import { type AutoUnlockFacts, autoUnlockDeny, eventStale, permissionDeny } from "./auto-unlock.ts";
 import type { FaceRecognitionEvent } from "./mqtt-protocol.ts";
 import type { MqttBackend } from "./mqtt-backend.ts";
 import type { Store } from "./store.ts";
@@ -32,6 +32,8 @@ const liveFaceTrusted = (
   live.face.generation === generation;
 
 export class DoorService {
+  private simulations = new Map<string, { boot: string; openedAt: number; until: number }>();
+
   constructor(
     private store: Store,
     private now: () => number,
@@ -405,7 +407,7 @@ export class DoorService {
     // Độ mới sự kiện không cắt hạn lệnh (sự kiện đúng 10 giây vẫn hợp lệ), chỉ xét khi quyết định và trước publish.
     const deadline =
       perm?.valid_until == null ? undefined : utc(perm.valid_until);
-    let deny = autoUnlockDeny({
+    const facts: AutoUnlockFacts = {
       now,
       enabled: settings.auto_unlock_enabled,
       occurredAt,
@@ -428,7 +430,8 @@ export class DoorService {
         : null,
       doorCommandActive: !!busy,
       recentCommands: Number(rate?.n ?? 0),
-    });
+    };
+    let deny = autoUnlockDeny(facts);
     // Sau làm tròn xuống giây, hạn quyền đã qua thì kit chắc chắn từ chối: ghi từ chối luôn.
     if (deny === null && commandExpiry(Math.floor(now / 1000) * 1000, deadline) <= now)
       deny = "PERMISSION_EXPIRED";
@@ -456,6 +459,12 @@ export class DoorService {
         deny,
       ],
     );
+    // Mô phỏng riêng sau khi đã ghi quyết định thật. Không tạo lệnh hay thay đổi quyền.
+    if (facts.door?.enabled === false && autoUnlockDeny({
+      ...facts, enabled: true, door: { ...facts.door, enabled: true },
+    }) === null) {
+      return { simulation: { boot: event.boot_id, openedAt: now, until: now + settings.auto_unlock_duration_ms } };
+    }
     return (
       command && {
         ...command,
@@ -507,6 +516,10 @@ export class DoorService {
     command: NonNullable<Awaited<ReturnType<DoorService["decideFaceRecognizedInTx"]>>>,
     mqtt?: MqttBackend,
   ) {
+    if (command.simulation) {
+      this.simulations.set(device, command.simulation);
+      return;
+    }
     try {
       return await this.recheckAndPublish(device, command, mqtt);
     } catch (error) {
@@ -519,9 +532,7 @@ export class DoorService {
 
   private async recheckAndPublish(
     device: string,
-    command: NonNullable<
-      Awaited<ReturnType<DoorService["decideFaceRecognizedInTx"]>>
-    >,
+    command: Extract<Awaited<ReturnType<DoorService["decideFaceRecognizedInTx"]>>, { id: string }>,
     mqtt?: MqttBackend,
   ) {
     const [perm] = await this.store.query<{
@@ -584,6 +595,7 @@ export class DoorService {
     device: string,
     limit: unknown,
     mqtt?: MqttBackend,
+    offset: unknown = "0",
   ) {
     identifier(device);
     await this.store.requireOwner(account, device);
@@ -593,26 +605,32 @@ export class DoorService {
       (typeof limit !== "string" || !/^[1-9]\d?$|^100$/.test(limit))
     )
       throw new Error("INVALID_REQUEST");
+    if (typeof offset !== "string" || !/^\d{1,6}$/.test(offset) || Number(offset) > 100000)
+      throw new Error("INVALID_REQUEST");
+    const size = Number(limit ?? 20);
     await this.expire(device);
     const blocked = await this.blockReason(device, mqtt?.state(device));
-    const commands = await this.store.query<{
-      status: string;
-      finished_at: string | null;
-    }>(
+    const commands = await this.store.query(
       `SELECT id,device_id,account_id,target_boot_id,duration_ms,status,error_code,issued_at,
         command_expires_at,result_expires_at,dispatched_at,triggered_at,finished_at
         ${this.store.schemaVersion >= 9 ? ",trigger_source" : ""}
-       FROM door_commands WHERE device_id=? ORDER BY issued_at DESC,id LIMIT ?`,
-      [device, Number(limit ?? 20)],
+       FROM door_commands WHERE device_id=? ORDER BY issued_at DESC,id LIMIT ? OFFSET ?`,
+      [device, size + 1, Number(offset)],
     );
-    const coolingDown = commands.some(
-      ({ status, finished_at }) =>
-        status === "completed" &&
-        finished_at !== null &&
-        this.now() < Date.parse(finished_at.replace(" ", "T") + "Z") + 2000,
-    );
+    // Thời gian chờ luôn tính theo lệnh vừa hoàn tất, kể cả khi xem trang cũ.
+    const coolingDown = !blocked && (await this.store.query(
+      "SELECT 1 FROM door_commands WHERE device_id=? AND status='completed' AND finished_at>? LIMIT 1",
+      [device, new Date(this.now() - 2000)],
+    )).length > 0;
+    const live = mqtt?.state(device);
+    const last = this.simulations.get(device);
+    const simulation = live?.online && live.door?.enabled === false && last && last.boot === live.boot_id
+      ? { opened_at: new Date(last.openedAt).toISOString(), remaining_ms: Math.max(0, last.until - this.now()) }
+      : null;
     return {
-      commands,
+      simulation,
+      commands: commands.slice(0, size),
+      has_more: commands.length > size,
       block_reason: blocked ?? (coolingDown ? "DOOR_COOLDOWN" : null),
     };
   }
