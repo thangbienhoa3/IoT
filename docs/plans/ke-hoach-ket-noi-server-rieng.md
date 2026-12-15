@@ -938,3 +938,9 @@ Kết quả trên MariaDB 10.6.28: `bash scripts/test-face-security.sh` **103/10
 - Đã cấp HMAC_UP KEY0 một lần, xác minh khóa đọc/ghi và mục đích. Nạp profile secure vào ota_0 bằng script app-only có MQTT, giữ pinout và bảng phân vùng. Firmware đã chuyển NVS sang AES-XTS và xóa 5 mẫu v1 theo xác nhận. Kho mặt v2 dùng AES-256-GCM. Secure Boot và Flash Encryption vẫn tắt.
 - UART mở lại NVS và v2 qua 5/5 reset. MQTT trực tiếp báo healthy, camera OK, 0 mẫu, epoch 8, generation 0 và locked. Xem [bằng chứng và giới hạn](../tests/kich-ban-kiem-thu-bao-mat-va-tu-choi.md).
 - Từ nay chỉ nạp hoặc OTA profile secure, không đặt biến digest chuyển đổi. Bước tiếp theo là đăng ký lại, thử nhận diện sau reset và kiểm tra trạng thái vật lý của chốt. Bảo vệ các bản sao cũ vì NVS trong đó chưa mã hóa.
+
+### 15/12/2026 — Kiểm tra phân quyền và giới hạn HTTP của Web Console
+
+- Dùng hai tài khoản và hai kit trên MariaDB tạm. Cả 19 route GET/POST/PUT dưới `/api/kits/:id` trả `403 FORBIDDEN` khi A dùng phiên và CSRF hợp lệ để truy cập kit của B. Kiểm tra CSP, các header bảo vệ và phản hồi lỗi không kèm stack.
+- Test trước khi sửa cho thấy server tính sai IP với chuỗi chuyển tiếp, áp giới hạn OTA cho dữ liệu nhị phân ngoài OTA và trả nhầm mã lỗi khi body quá lớn. Khi bật `KIT_TRUST_PROXY`, chỉ tin proxy trên loopback theo cấu hình tunnel cùng máy. Giữ mức 4 KiB mặc định, 8 KiB cho đăng nhập và giới hạn riêng cho tải firmware.
+- Build Kit Console đạt. Một lượt MariaDB tạm dừng với signal 11. Chạy lại riêng `bash scripts/test-kit-mariadb.sh` đạt 250/250. Chưa triển khai lên backend đang chạy. Bước tiếp theo là xác nhận hai mạng khách có bộ đếm đăng nhập riêng qua Cloudflare Tunnel sau khi triển khai.
