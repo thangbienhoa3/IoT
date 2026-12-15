@@ -382,8 +382,13 @@ test("D5 giới hạn IP/user đếm sai mật khẩu, thành công xóa bucket 
 
 test("D5 proxy chỉ dùng IP chuyển tiếp khi trustProxy được bật", async (t) => {
   const { app } = await authFixture(t, { trustProxy: true });
-  const attempt = (forwarded: string, password: string) =>
+  const attempt = (
+    forwarded: string,
+    password: string,
+    remoteAddress = "127.0.0.1",
+  ) =>
     app.inject({
+      remoteAddress,
       method: "POST",
       url: "/api/auth/login",
       headers: { "x-forwarded-for": forwarded },
@@ -392,6 +397,14 @@ test("D5 proxy chỉ dùng IP chuyển tiếp khi trustProxy được bật", as
   for (let i = 0; i < 5; i++)
     assert.equal((await attempt("192.0.2.1", "wrong")).statusCode, 401);
   assert.equal((await attempt("192.0.2.1", fixturePassword)).statusCode, 429);
+  assert.equal(
+    (await attempt("192.0.2.99, 192.0.2.1", fixturePassword)).statusCode,
+    429,
+  );
+  assert.equal(
+    (await attempt("192.0.2.1", fixturePassword, "192.0.2.3")).statusCode,
+    200,
+  );
   assert.equal((await attempt("192.0.2.2", fixturePassword)).statusCode, 200);
 });
 
@@ -476,5 +489,112 @@ test("D5 hai tài khoản chỉ thấy kit, lệnh và sự kiện của mình",
     );
     assert.equal(csrf.statusCode, 403);
     assert.equal(csrf.json().error, "CSRF_INVALID");
+  }
+});
+
+test("Web Console từ chối tài khoản A trên từng API của kit B", async (t) => {
+  const { app, owner } = await authFixture(t);
+  const a = await login(app);
+  const b = await login(app, "other_admin");
+  for (const [session, id] of [
+    [a, "kit-a"],
+    [b, "kit-b"],
+  ] as const) {
+    await owner.execute("INSERT INTO devices(id,name) VALUES(?,?)", [id, id]);
+    await ownDevice(owner, session.user.id, id);
+  }
+  const created = await app.inject({
+    method: "POST",
+    url: "/api/kits/kit-b/users",
+    headers: b.headers,
+    payload: { display_name: "Người thử" },
+  });
+  assert.equal(created.statusCode, 201, created.body);
+  const user = created.json().user_id;
+  const state = { expected_epoch: 0, expected_generation: 0 };
+  for (const [method, path, payload] of [
+    ["GET", "users"],
+    ["POST", "users", { display_name: "Thử" }],
+    ["POST", "door/unlock", { confirm: "MO-CUA" }],
+    ["POST", "door/lock", {}],
+    ["GET", "door/commands"],
+    ["GET", "door/settings"],
+    ["PUT", "door/settings", { auto_unlock_enabled: true }],
+    ["GET", "permissions"],
+    ["PUT", `permissions/${user}`, { status: "active" }],
+    ["GET", "access/history"],
+    ["GET", "access/stats"],
+    ["GET", "face"],
+    ["POST", "face/enroll", { ...state, user_id: user }],
+    ["POST", "face/templates/1/delete", state],
+    ["POST", `face/users/${user}/delete`, state],
+    [
+      "POST",
+      "face/wipe",
+      { ...state, confirm: "kit-b", allow_recovery: false },
+    ],
+    ["POST", "face/sync", {}],
+    ["POST", "face/acknowledge-rollback", {}],
+    ["GET", "face/events"],
+  ] as const) {
+    const url = "/api/kits/kit-b/" + path;
+    await t.test(method + " " + url, async () => {
+      const response = await app.inject({
+        method,
+        url,
+        headers: a.headers,
+        payload,
+      });
+      assert.equal(response.statusCode, 403, response.body);
+      assert.equal(response.json().error, "FORBIDDEN");
+    });
+  }
+});
+
+test("Web Console bảo vệ cả phản hồi thành công và lỗi, không trả stack", async (t) => {
+  const { app } = await authFixture(t);
+  app.get("/api/auth/test-error", async () => {
+    throw new Error("Chi tiết nội bộ");
+  });
+  const session = await login(app);
+  const failed = await app.inject("/api/auth/test-error");
+  assert.deepEqual(failed.json(), {
+    error: "INVALID_REQUEST",
+    message: "Yêu cầu không hợp lệ.",
+  });
+  for (const { headers } of [session.response, failed]) {
+    assert.equal(headers["cache-control"], "no-store");
+    assert.equal(headers["x-content-type-options"], "nosniff");
+    assert.equal(headers["referrer-policy"], "no-referrer");
+    const directives = String(headers["content-security-policy"]).split(/;\s*/);
+    for (const name of ["default", "script", "style", "connect"])
+      assert(directives.includes(name + "-src 'self'"));
+    for (const name of ["object-src", "base-uri", "frame-ancestors"])
+      assert(directives.includes(name + " 'none'"));
+    assert(directives.includes("form-action 'self'"));
+  }
+});
+
+test("Web Console giới hạn body theo route, chỉ OTA nhận ảnh lớn", async (t) => {
+  const { app } = await authFixture(t);
+  const { headers } = await login(app);
+  for (const [url, limit, type] of [
+    ["/api/auth/login", 8192, "application/json"],
+    ["/api/admin/pair", 4096, "application/json"],
+    ["/api/admin/pair", 4096, "application/octet-stream"],
+  ] as const) {
+    await t.test(url + " " + type, async () => {
+      const send = (size: number) =>
+        app.inject({
+          method: "POST",
+          url,
+          headers: { ...headers, "content-type": type },
+          payload: "{}".padEnd(size),
+        });
+      assert.equal((await send(limit)).statusCode, 400);
+      const oversized = await send(limit + 1);
+      assert.equal(oversized.statusCode, 413);
+      assert.equal(oversized.json().error, "BODY_TOO_LARGE");
+    });
   }
 });

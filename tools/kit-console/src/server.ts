@@ -22,6 +22,7 @@ const errorMessages: Record<string, string> = {
   OTA_NOT_FOUND: "Không tìm thấy bản firmware hoặc liên kết tải đã hết hạn.",
   OTA_DISABLED: "OTA chưa bật hoặc kit chưa sẵn sàng cập nhật.",
   OTA_BUSY: "Kit đang có một lượt cập nhật firmware.",
+  BODY_TOO_LARGE: "Dữ liệu gửi lên vượt quá kích thước cho phép.",
   OTA_SIZE_INVALID: "Kích thước ảnh firmware không hợp lệ.",
   OTA_SHA256_MISMATCH: "SHA-256 của ảnh không khớp.",
   OTA_IMAGE_INCOMPATIBLE: "Ảnh firmware thiếu hỗ trợ MQTT và tự kiểm rollback.",
@@ -150,7 +151,7 @@ export async function createServer(options: {
   const app = Fastify({
     logger: false,
     bodyLimit: 4096,
-    trustProxy: options.trustProxy ?? false,
+    trustProxy: options.trustProxy ? "loopback" : false,
   });
   // Web chỉ tải tài nguyên cùng origin (không CDN); data: cho font/ảnh nhỏ Vite có thể inline.
   app.addHook("onRequest", async (_req, reply) => {
@@ -219,7 +220,7 @@ export async function createServer(options: {
     if (service.mqtt) service.mqtt.ota = ota;
     app.addContentTypeParser(
       "application/octet-stream",
-      { parseAs: "buffer", bodyLimit: otaMaxSize },
+      { parseAs: "buffer" },
       (_req, body, done) => done(null, body),
     );
     const auth = new AdminAuth(
@@ -239,7 +240,7 @@ export async function createServer(options: {
         throw new Error("ORIGIN_INVALID");
     };
     await app.register(websocket, { options: { maxPayload: 4096 } });
-    app.setErrorHandler((error, _req, reply) => {
+    app.setErrorHandler((error, req, reply) => {
       const code =
         error instanceof StorageError
           ? "STORAGE_UNAVAILABLE"
@@ -290,10 +291,10 @@ export async function createServer(options: {
         USER_NOT_FOUND: 404,
       };
       if ((error as { code?: string }).code === "FST_ERR_CTP_BODY_TOO_LARGE") {
-        reply.code(413).send({
-          error: "OTA_SIZE_INVALID",
-          message: errorMessages.OTA_SIZE_INVALID,
-        });
+        const sizeError = req.routeOptions.url === "/api/admin/ota/releases"
+          ? "OTA_SIZE_INVALID"
+          : "BODY_TOO_LARGE";
+        reply.code(413).send({ error: sizeError, message: errorMessages[sizeError] });
         return;
       }
       reply.code(statuses[code] ?? 400).send({
