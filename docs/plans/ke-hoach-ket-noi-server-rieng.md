@@ -946,3 +946,23 @@ Kết quả trên MariaDB 10.6.28: `bash scripts/test-face-security.sh` **103/10
 - Dùng hai tài khoản và hai kit trên MariaDB tạm. Cả 19 route GET/POST/PUT dưới `/api/kits/:id` trả `403 FORBIDDEN` khi A dùng phiên và CSRF hợp lệ để truy cập kit của B. Kiểm tra CSP, các header bảo vệ và phản hồi lỗi không kèm stack.
 - Test trước khi sửa cho thấy server tính sai IP với chuỗi chuyển tiếp, áp giới hạn OTA cho dữ liệu nhị phân ngoài OTA và trả nhầm mã lỗi khi body quá lớn. Khi bật `KIT_TRUST_PROXY`, chỉ tin proxy trên loopback theo cấu hình tunnel cùng máy. Giữ mức 4 KiB mặc định, 8 KiB cho đăng nhập và giới hạn riêng cho tải firmware.
 - Build Kit Console đạt. Một lượt MariaDB tạm dừng với signal 11. Chạy lại riêng `bash scripts/test-kit-mariadb.sh` đạt 250/250. Chưa triển khai lên backend đang chạy. Bước tiếp theo là xác nhận hai mạng khách có bộ đếm đăng nhập riêng qua Cloudflare Tunnel sau khi triển khai.
+
+### 15-12-2026 — Rà soát MQTT trên host và simulator
+
+Đã chạy `./iot test local` theo [biên bản MQTT-01..32](../tests/mqtt-security-review-2026-12-15.md). Bản v2 đạt 7/7 bước, D2.2 đạt 35/35, MariaDB tạm đạt 259/259. Sau hai sửa đổi test đã duyệt, 48/48 tệp giữ nguyên SHA-256 trong lần chạy cuối. Không cần đổi mã triển khai. Bằng chứng ở `.local/kit-console/auto-test-2026-12-15T10-00-30Z/`.
+
+Bước tiếp theo là kiểm tra ACL và phiên lưu trên EMQX bằng tài khoản thử riêng, sau đó đo mất Wi-Fi, reset và UART trên bo thử dùng LED. Chưa thực hiện các thao tác này hoặc thay đổi broker trong phiên U/S.
+
+### 15-12-2026 — ACL cho ba tài khoản thử trên EMQX Cloud
+
+Trên `iot-mqtt-dev`, đã nhập 17 quyền theo username và đối chiếu từng quyền trên Console. Giữ quy tắc chung từ chối publish và subscribe trên `#`. Mỗi kit thử dùng device ID trùng username (`kit-test-a`, `kit-test-b`), chỉ subscribe `commands`, `event-acks` và publish `events`, `results`, `presence` trên nhánh của mình trong `door/v1/devices/`. Theo phạm vi P12 đã duyệt, `backend-test` được subscribe ba loại bản tin này với `+` cho cả kit thật, chỉ được publish lệnh và ACK cho hai kit thử.
+
+Chưa chạy P1–P14 trên broker. Cần tách mật khẩu thử để tránh dùng chéo danh tính và xác nhận kit thử không gắn chốt thật trước khi đo. Sau kiểm thử nên thu hồi quyền đọc dữ liệu thật của backend thử.
+
+### 15-12-2026 — Kiểm tra ACL trên broker thật
+
+Đã thêm `./iot test mqtt-cloud` qua Bash, dùng lại kết nối TLS và kiểm tra giao nhận của D2.2. [P1–P14](../tests/mqtt-security-review-2026-12-15.md) đạt 27/27 trên EMQX Serverless, log `.local/mqtt-cloud.e7hrzXZo/acl.log`. Không thay đổi ACL, Wi-Fi hoặc firmware trong lượt chạy này. Các ca xác thực, lưu phiên và bo thật ngoài ma trận ACL vẫn chưa được nghiệm thu. Bước tiếp theo là tách mật khẩu thử, thu hồi quyền đọc rộng khi kết thúc P12 và lên lịch các ca còn lại phù hợp điều kiện mạng.
+
+### 15-12-2026 — Đo reset trên kit-01
+
+[MQTT-28 và MQTT-30](../tests/mqtt-security-review-2026-12-15.md) có bằng chứng một phần tại `.local/bo-mqtt.85os6IVz/`. Sau một lần khởi động, boot ID đổi, app secure 0.1.2-sec15 trên ota_1 VALID, 12 presence trực tiếp đều báo locked. Lượt sau ghi nhận lệnh mở thủ công đúng phiên mới. UART có cảnh báo bộ nhớ, không ghi nhận OOM. Không đổi Wi-Fi, MQTT, ACL hay firmware. Cần portal thử và phương án khôi phục để đo lỗi đăng nhập, kiểm tra lệnh của phiên cũ trên ID thử và chốt lại kỳ vọng TC-25b trước khi ngắt mạng thử.

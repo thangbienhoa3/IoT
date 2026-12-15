@@ -38,3 +38,7 @@ done
 cd "$ROOT/tools/kit-console"
 KIT_TEST_DB_SOCKET="$SESSION/server.sock" KIT_TEST_MARIADB_INSTALL_DB="$INSTALL_DB" \
   KIT_TEST_MARIADBD="$MARIADBD" "${runner[@]}" 2>&1 | tee "$SESSION/test.log"
+if grep -Eq 'SENTINEL-MQTT-PW-7f3a|mqtts://[^/@[:space:]]+:[^/@[:space:]]+@' "$SESSION/test.log"; then
+  echo "MQTT-29 phát hiện thông tin xác thực trong log" >&2
+  exit 1
+fi
