@@ -3,13 +3,20 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 kit="$(python3 "$root/scripts/firmware.py" path kit_console)"
+logs="$(python3 "$root/scripts/firmware.py" path kit_console --output)"
+mkdir -p "$logs"
 out="$(mktemp -d "${TMPDIR:-/tmp}/iot-host.XXXXXXXX")"
-trap 'rm -f "$out/door-lock-test" "$out/ota-image-test" "$out/face-service-test" "$out/face-store-test" "$out/mqtt-test" "$out/mqtt-face-test" "$out/face-runtime-state-test" "$out/face-labels-test" "$out/memory-guard-test" "$out/face-pose-test" "$out/ulaw-test"; rmdir "$out"' EXIT
+trap 'rm -f "$out/state-test" "$out/kit-ota-image-test" "$out/door-lock-test" "$out/ota-image-test" "$out/face-service-test" "$out/face-store-test" "$out/mqtt-test" "$out/mqtt-face-test" "$out/face-runtime-state-test" "$out/face-labels-test" "$out/memory-guard-test" "$out/face-pose-test" "$out/ulaw-test"; rmdir "$out"' EXIT
 
 flags=(
   -std=c++17 -Wall -Wextra -Werror "-fsanitize=address,undefined"
   -fno-omit-frame-pointer -fno-sanitize-recover=all -I "$kit/core"
 )
+"${CXX:-c++}" "${flags[@]}" "$kit/test/state_test.cpp" -o "$out/state-test"
+"$out/state-test" | tee "$logs/core-test.log"
+"${CXX:-c++}" "${flags[@]}" "$kit/test/ota_image_test.cpp" "$kit/core/mqtt_protocol.cpp" -o "$out/kit-ota-image-test"
+"$out/kit-ota-image-test" | tee "$logs/ota-image-test.log"
+
 crypto=(-lcrypto)
 if crypto_flags="$(pkg-config --cflags --libs libcrypto 2>/dev/null)"; then
   read -ra crypto <<< "$crypto_flags"

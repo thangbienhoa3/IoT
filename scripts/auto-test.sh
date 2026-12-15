@@ -13,12 +13,12 @@ PASSTHROUGH=()
 usage() {
   cat <<'EOF'
 Cách dùng:
-  bash scripts/auto-test.sh [--mode local|live|d7-full] [tùy chọn]
+  bash scripts/auto-test.sh [--mode local|host|access-notice|live|d7-full] [tùy chọn]
 
 Chế độ:
   local    (mặc định) Chạy trọn bộ tự động trên máy:
            0) Kiểm tra cấu hình firmware và hồi quy đổi tên
-           1) Host C++ test firmware (core + OTA image)
+           1) Host C++ test firmware (gồm cả OTA và portal)
            2) Unit test simulator MQTT D2.2 + đo RTT
            3) Build TypeScript + Vite
            4) Quét rò rỉ bí mật trong bundle tools/kit-console/dist
@@ -26,11 +26,59 @@ Chế độ:
            Tùy chọn phụ cho local: --skip-mariadb | --only-mariadb
            Xuất báo cáo tổng hợp vào .local/kit-console/auto-test-<time>/summary.md
 
+  host     Chạy C++, portal và đo MQTT giả lập.
+  access-notice  Kiểm tra thông báo L1–L4, gồm cả build firmware.
+
   live     Chạy tool verify-cli lên hệ thống thật (mặc định 5 lệnh smoke + bảo mật + biên).
            Truyền thêm: --url <url> --device <id> --user <user> --soak-count <n> --soak-interval <s> --uart-log <file>
 
   d7-full  Preset cho D7.1: chạy live với --soak-count 100 --soak-interval 72 (~2 giờ).
 EOF
+}
+
+run_host() {
+  local kit
+  kit="$(python3 "$ROOT/scripts/firmware.py" path kit_console)" || return 1
+  bash "$ROOT/tests/host/run.sh" || return 1
+  node "$kit/test/portal_test.mjs"
+}
+
+run_access_notice() {
+  local logs kit status
+  cd "$ROOT"
+  unset KIT_DATABASE_URL KIT_MIGRATION_DATABASE_URL KIT_TEST_DB_SOCKET KIT_MQTT_ENABLED
+  mkdir -p .local
+  logs="$(mktemp -d "$PWD/.local/access-notice.XXXXXXXX")"
+  echo "Log kiểm thử: $logs"
+  shellcheck --severity=warning scripts/auto-test.sh scripts/test-{secure-boot-size,kit-mariadb}.sh tests/host/run.sh
+  kit="$(python3 scripts/firmware.py path kit_console)"
+  python3 - "$kit/test/mqtt_face_test.cpp" <<'PY'
+import re, sys
+from pathlib import Path
+src = Path("tools/kit-console/src/auto-unlock.ts").read_text()
+server = set(re.findall(r'"([A-Z_]+)"', src.split("export type DenyReason =")[1].split(";")[0]))
+test = Path(sys.argv[1]).read_text().split("auto deny =")[1].split("deny(std::string")[0]
+host = set(re.findall(r'"([A-Z_]+)"', test)) - {"FOO"}
+if len(server) != 14 or server != host:
+    raise SystemExit(f"DenyReason không khớp: {server ^ host}, tổng {len(server)}")
+PY
+  bash tests/host/run.sh | tee "$logs/host.log"
+  grep -q 'MH-H01..09 .* PASS' "$logs/host.log"
+  npm run build --prefix tools/kit-console
+  npm run test:ui --prefix tools/kit-console | tee "$logs/ui.log"
+  (( $(awk '/^# pass / {print $3}' "$logs/ui.log") >= 12 ))
+  bash scripts/test-kit-mariadb.sh | tee "$logs/maria.log"
+  grep -Eq '^# pass [0-9]+$' "$logs/maria.log"
+  for status in fail cancelled skipped todo; do
+    grep -Fxq "# $status 0" "$logs/maria.log"
+    grep -Fxq "# $status 0" "$logs/ui.log"
+  done
+  (( $(awk '/^# pass / {print $3}' "$logs/maria.log") >= 225 ))
+  grep -q '^# TB-E01 p50=.*p95=' "$logs/maria.log"
+  python3 scripts/firmware.py build kit_console --profile face >"$logs/face.log" 2>&1
+  bash scripts/test-secure-boot-size.sh >"$logs/n2.log" 2>&1
+  grep '^N2-01 ' "$logs/n2.log"
+  echo "L1–L4 đạt. Chưa kiểm thử trên bo."
 }
 
 while [[ $# -gt 0 ]]; do
@@ -59,11 +107,20 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$MODE" in
+  host|access-notice)
+    (( ${#PASSTHROUGH[@]} == 0 && ! SKIP_MARIADB && ! ONLY_MARIADB )) || { usage >&2; exit 2; }
+    if [[ "$MODE" == host ]]; then
+      run_host
+      exec node --test "$ROOT/tools/mqtt-d22/measure-board.test.mjs"
+    fi
+    run_access_notice
+    exit 0
+    ;;
   live)
-    exec npm run verify --prefix "$ROOT/tools/kit-console" -- "${PASSTHROUGH[@]}"
+    exec npm run verify --prefix "$ROOT/tools/kit-console" -- ${PASSTHROUGH[@]+"${PASSTHROUGH[@]}"}
     ;;
   d7-full)
-    exec npm run verify --prefix "$ROOT/tools/kit-console" -- --soak-count 100 --soak-interval 72 "${PASSTHROUGH[@]}"
+    exec npm run verify --prefix "$ROOT/tools/kit-console" -- --soak-count 100 --soak-interval 72 ${PASSTHROUGH[@]+"${PASSTHROUGH[@]}"}
     ;;
   local)
     ;;
@@ -144,8 +201,7 @@ if [[ "$ONLY_MARIADB" -eq 0 ]]; then
   run_step "00-firmware-registry" "Kiểm tra hồi quy đổi tên firmware" \
     bash -c 'cd "$1" && python3 -m unittest scripts/test_firmware_registry.py -v' _ "$ROOT"
 
-  run_step "01-firmware-core" "Kiểm thử host C++ firmware (state-test + ota-image-test)" \
-    bash "$ROOT/scripts/kit-console.sh" test-core
+  run_step "01-firmware-core" "Kiểm thử C++ và portal" run_host
 
   run_step "02-mqtt-d22" "Kiểm thử simulator MQTT D2.2 và đo RTT" \
     npm test --prefix "$ROOT/tools/mqtt-d22"

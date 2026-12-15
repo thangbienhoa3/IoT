@@ -16,6 +16,8 @@
 
 ## Quy trình dùng lại
 
+- Xem `./iot --help` và [hướng dẫn CLI](docs/how-to/build-va-ci.md). `./iot test host` chạy C++, portal và đo MQTT giả lập. `./iot server` gọi trực tiếp script tunnel bên dưới. Giữ các thao tác ghi flash trong script bảo vệ riêng.
+
 Khi làm phần Wi-Fi, portal cấu hình, kết nối server riêng hoặc web quản lý kit, đọc [kế hoạch kết nối server riêng](docs/plans/ke-hoach-ket-noi-server-rieng.md) trước. Đối chiếu tiến độ cuối tài liệu, trạng thái repository và bằng chứng kiểm thử trước khi tiếp tục; phân biệt phần mềm đã build/test với phần cứng chưa kiểm chứng. Sau mỗi phiên triển khai, cập nhật tiến độ, quyết định mới và bước tiếp theo trong tài liệu này. Giữ nguyên pinout màn hình và loa đã ghi trong kế hoạch.
 
 Các skill của dự án được đặt tại `.agents/skills/`: `code-review`, `debug`, `testing`, `git-workflow` và `esp32-s3-camera-ai`. Khi tạo hoặc đặt tên nhánh, chuẩn bị commit hoặc pull request theo yêu cầu, đọc [git-workflow](.agents/skills/git-workflow/SKILL.md). Khi làm việc với firmware AI/camera ESP32-S3 (`face_recognition`, cắt kernel ESP-DL, camera OV3660, kiểm tra `otadata`/nạp `ota_0`/đọc UART), đọc [esp32-s3-camera-ai](.agents/skills/esp32-s3-camera-ai/SKILL.md). Codex có thể phát hiện và chọn skill phù hợp với công việc.

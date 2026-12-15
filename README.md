@@ -8,7 +8,7 @@ Repository hiện có schema MariaDB v5, Web Console đăng nhập/ownership, OT
 - [Firmware Kit Console](firmware/kit-console/README.md): ESP-IDF 5.4.3, Wi-Fi/portal, LCD tiếng Việt, MQTT/TLS, sự kiện `device.test` và OTA có tự kiểm 60 giây.
 - [Harness Face AI](firmware/face-ai/README.md) và [benchmark model/kit](docs/benchmarks/README.md): bản build thử model khuôn mặt ESP-DL cho ESP32-S3 (chưa tích hợp vào firmware điều khiển cửa).
 
-Dùng `python3 scripts/firmware.py info face_recognition` hoặc `python3 scripts/firmware.py info kit_console` để tra cấu hình build. Xem [hướng dẫn build và kiểm tra](docs/how-to/build-va-ci.md).
+Dùng `./iot --help` để xem lệnh build, kiểm thử và quản lý server. Chạy `./iot test host` để kiểm tra firmware trên máy. Tra cấu hình bằng `./iot info face_recognition` hoặc `./iot info kit_console`. Xem [hướng dẫn build và kiểm tra](docs/how-to/build-va-ci.md).
 
 ## Tài liệu
 

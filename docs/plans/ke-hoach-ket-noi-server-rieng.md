@@ -4,6 +4,8 @@
 
 Ngày chốt: 12/11/2026. Phần kế hoạch ban đầu được giữ làm căn cứ thiết kế; tiến độ phần mềm ở mục 8, tiến độ sao lưu/nạp/kiểm thử bo ở mục 9 và hợp nhất schema project ở mục 11, vận hành PostgreSQL local/kit thật ở mục 12 và chuyển MariaDB ở mục 13 (mục 10 ghi phương án PostgreSQL ban đầu, đã được thay thế). Các lựa chọn SQLite trong kế hoạch ban đầu là lịch sử, đã lần lượt được thay bằng PostgreSQL rồi MariaDB ở mã hiện tại. Việc lưu kế hoạch ban đầu không tự cấp quyền ghi flash; phiên phần cứng tiếp theo được người dùng yêu cầu rõ ràng.
 
+Cập nhật 15/12/2026. [CLI, kiểm thử tích hợp và OTA trên kit Nấc 1](../tests/kit-cli-ota-2026-12-15.md). Kit đang chạy `ota_1` với profile `secure`. Cần đo lại bộ nhớ sau khi mô hình trích xuất embedding.
+
 ## 1. Mục tiêu và quyết định đã chốt
 
 Tự xây cơ chế kết nối để hiểu cách hoạt động của XiaoZhi: cấu hình Wi-Fi → kết nối server riêng → ghép nối thiết bị → quản lý online/offline → gửi chữ lên LCD. Không sử dụng dịch vụ cloud XiaoZhi.
@@ -718,7 +720,7 @@ Bước tiếp theo: triển khai D6 (`https://iot.vuquangthang.xyz` qua Mắt B
 
 ## 60. Kiểm thử hồi quy tự mở cửa trước khi sửa lỗi (13/12/2026)
 
-Chạy `bash scripts/test-face-security.sh` từ gốc repository với Node 22.13+, dependencies Kit Console và MariaDB 10.6 (đặt `MARIADB_BIN` nếu cần). Script dùng MariaDB tạm qua socket Unix, tắt TCP, giữ log và dữ liệu thử ở thư mục tạm được in cuối lần chạy. Mỗi ca FS dùng DB riêng, MQTT mô phỏng trong tiến trình và đồng hồ điều khiển được. Không cần kit, tài khoản thật hay ảnh mặt.
+Chạy `./iot test face-security` từ gốc repository với Node 22.13+, dependencies Kit Console và MariaDB 10.6 (đặt `MARIADB_BIN` nếu cần). Script dùng MariaDB tạm qua socket Unix, tắt TCP, giữ log và dữ liệu thử ở thư mục tạm được in cuối lần chạy. Mỗi ca FS dùng DB riêng, MQTT mô phỏng trong tiến trình và đồng hồ điều khiển được. Không cần kit, tài khoản thật hay ảnh mặt.
 
 Kết quả trước sửa trên MariaDB 10.6.28 là **41/50 đạt, 9 thất bại**, mã thoát 1. Cả 36 ca cũ trong nhóm đều đạt. Các ca mới trong `tools/kit-console/test/face-security.test.ts` đi qua bộ phân tích bản tin và hàng đợi KitService.
 
@@ -769,7 +771,7 @@ Kết quả: `bash scripts/test-face-security.sh` **52/52** (50 ca FS + AU06, AU
 
 ## 62. Mở rộng kiểm thử bảo mật trước khi gửi lệnh cửa (13/12/2026)
 
-Chạy `bash scripts/test-face-security.sh`. Bộ kiểm thử dùng MariaDB tạm, giả lập MQTT và điều khiển đồng hồ trong tiến trình. Bổ sung 48 ca AU08–AU16 trong `tools/kit-console/test/face-security.test.ts` bên cạnh 52 ca trước. Giữ nguyên mã ứng dụng và các điều kiện kiểm tra FS01–FS09.
+Chạy `./iot test face-security`. Bộ kiểm thử dùng MariaDB tạm, giả lập MQTT và điều khiển đồng hồ trong tiến trình. Bổ sung 48 ca AU08–AU16 trong `tools/kit-console/test/face-security.test.ts` bên cạnh 52 ca trước. Giữ nguyên mã ứng dụng và các điều kiện kiểm tra FS01–FS09.
 
 | Nhóm | Số ca | Nội dung |
 |---|---:|---|

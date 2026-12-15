@@ -22,7 +22,7 @@ Theo quy ước dự án: viết test host cho bảng tình huống, chạy th�
 
 ## Chạy tự động
 
-- `bash scripts/test-access-notice.sh` chạy ShellCheck, đối chiếu 14 lý do, host có ASan/UBSan, build web, Chromium qua Playwright, MariaDB tạm gồm mô phỏng TLS, build Face thường và N2-01. Cần ShellCheck trên PATH. Log giữ dưới `.local/access-notice.*`. Lỗi, thiếu số ca tối thiểu hoặc test bị bỏ qua đều làm lệnh thất bại.
+- `./iot test access-notice` chạy ShellCheck, đối chiếu 14 lý do, host có ASan/UBSan, build web, Chromium qua Playwright, MariaDB tạm gồm mô phỏng TLS, build Face thường và N2-01. Cần ShellCheck trên PATH. Log giữ dưới `.local/access-notice.*`. Lỗi, thiếu số ca tối thiểu hoặc test bị bỏ qua đều làm lệnh thất bại.
 - `bash scripts/test-kit-mariadb.sh --access-notice` chạy riêng nhóm TB, MH và FS06. Mô phỏng dùng broker TLS thử và client trong `test/mqtt.test.ts`. Đồng hồ nghiệp vụ tiến 12 giây mỗi lượt để không vi phạm giới hạn gửi lệnh. Độ trễ đo bằng đồng hồ thực. Ngắt kết nối backend với broker 5 giây rồi phát lại cùng ID.
 - `bash scripts/test-secure-boot-size.sh` build thử bằng khóa RSA tạm, kiểm kích thước, chữ ký, bản không ký và bản bị lật bit. Không dùng khóa hay ảnh này trên thiết bị. Tệp ký riêng bị xóa khi thoát. Các lệnh nạp do ESP-IDF tự in ở cuối build không thuộc quy trình dự án.
 

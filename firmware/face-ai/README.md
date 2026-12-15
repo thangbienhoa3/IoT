@@ -65,7 +65,7 @@ Sáu ca nghiệm thu trên ESP32-S3:
 ```bash
 python3 scripts/firmware.py build face_recognition --profile b4
 python3 scripts/firmware.py verify face_recognition --profile b4
-bash firmware/kit-console/test/run-host.sh
+./iot test host
 ```
 
 Profile B4 dùng bảng phân vùng của Kit Console. Backend chỉ truy cập phân vùng `face_store`
