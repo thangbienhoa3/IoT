@@ -53,6 +53,8 @@ fi
 "$out/memory-guard-test"
 "${CXX:-c++}" "${flags[@]}" -fno-exceptions "$kit/test/door_lock_test.cpp" \
   "$kit/core/mqtt_protocol.cpp" -o "$out/door-lock-test"
-"$out/door-lock-test" "$root/tests/fixtures/mqtt-door-v1.json"
+"$out/door-lock-test" "$root/tests/fixtures/mqtt-door-v1.json" "$root/tests/fixtures/mqtt-invalid.hex"
 "${CXX:-c++}" "${flags[@]}" -fno-exceptions "$kit/test/ulaw_test.cpp" -o "$out/ulaw-test"
 "$out/ulaw-test"
+
+python3 "$root/tests/host/mqtt_security.py" "$kit"

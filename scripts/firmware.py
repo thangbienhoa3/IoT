@@ -158,6 +158,7 @@ DATABASE = {
 TESTS = {
     "local": ("auto-test.sh",),
     "host": ("auto-test.sh", "--mode", "host"),
+    "mqtt-cloud": ("test-mqtt-cloud.sh",),
     "database": ("test-kit-mariadb.sh",),
     "face-security": ("test-kit-mariadb.sh", "--face-security"),
     "access-notice": ("auto-test.sh", "--mode", "access-notice"),
@@ -247,7 +248,8 @@ def build_parser():
         db = commands.add_parser("db", help="Quản lý MariaDB local và phpMyAdmin")
         db.add_argument("action", choices=DATABASE)
         test = commands.add_parser("test", help="Chạy kiểm thử", description=(
-            "Mặc định chạy local với MariaDB tạm. live và d7-full gửi lệnh đến hệ thống thật."
+            "Mặc định chạy local với MariaDB tạm. mqtt-cloud kiểm tra ACL trên broker thật. "
+            "live và d7-full gửi lệnh đến hệ thống thật."
         ))
         test.add_argument("suite", choices=TESTS, nargs="?", default="local")
         test.add_argument("--skip-mariadb", action="store_true", help="Bỏ qua MariaDB khi chạy local")

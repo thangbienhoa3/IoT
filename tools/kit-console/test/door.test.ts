@@ -415,6 +415,10 @@ test("Door kết quả khớp boot và ID, quá hạn thành unconfirmed, không
   f.result(randomUUID(), "completed");
   f.result(id, "triggered");
   await until(async () => (await f.row(id))?.status === "triggered");
+  const audit = await f.row(id);
+  assert.equal(audit?.account_id, f.account);
+  assert.equal(audit?.error_code, null);
+  assert(audit?.issued_at && audit.dispatched_at && audit.finished_at && audit.triggered_at);
   await f.heartbeat({ door: { proto_v: 2, enabled: true, state: "unlocked" } });
   const second = await f.unlock();
   assert.equal(second.statusCode, 202);
@@ -460,4 +464,52 @@ test("Simulator MQTT phát triggered, completed và mã lỗi giả lập", asyn
     sim.stop();
     await until(() => !sim.client.connected);
   }
+});
+
+test("MQTT-22 simulator nhận bản tin retained hợp lệ nhưng không kích cửa", async (t) => {
+  const f = await fixture(t);
+  const sim = simulateMqttDoor(f.config, device);
+  t.after(() => sim.client.end(true));
+  const topic = prefix + "/commands";
+  const cmd = { v: 1, type: "door.unlock", command_id: "retained-1", device_id: device,
+    target_boot_id: sim.boot, issued_at: stamp(Date.now()), command_expires_at: stamp(Date.now() + 9000), payload: {} };
+  f.broker.retainCommand(topic, cmd);
+  let seen = false;
+  sim.client.on("message", (_, __, packet) => { seen ||= packet.retain; });
+  await until(() => seen);
+  f.broker.publish(topic, { ...cmd, command_id: "fresh-1" });
+  await until(() => f.broker.results.some(r => r.command_id === "fresh-1"));
+  assert.deepEqual(f.broker.results.map(r => [r.command_id, r.status]), [["fresh-1", "triggered"]]);
+});
+
+test("MQTT-16 giao lại lệnh sau hạn hoặc sang boot mới", async (t) => {
+  const f = await fixture(t);
+  const sim = simulateMqttDoor(f.config, device);
+  t.after(() => sim.client.end(true));
+  await until(() => f.service.mqtt?.state(device).boot_id === sim.boot);
+  await new Promise<void>((resolve, reject) =>
+    sim.client.end(false, {}, error => error ? reject(error) : resolve()),
+  );
+  const response = await f.unlock();
+  assert.equal(response.statusCode, 202, response.body);
+  const id = response.json().id;
+  await until(() => f.broker.commands.length === 1);
+  const { body: cmd, topic } = f.broker.commands[0]!;
+  const rebooted = simulateMqttDoor(f.config, device);
+  t.after(() => rebooted.client.end(true));
+  await until(() => f.service.mqtt?.state(device).boot_id === rebooted.boot);
+  f.broker.publish(topic, cmd);
+  await until(() => f.broker.results.length === 1);
+  assert.equal(f.broker.results[0]?.error_code, "wrong_boot_id");
+  await new Promise<void>((resolve, reject) =>
+    rebooted.client.end(false, {}, error => error ? reject(error) : resolve()),
+  );
+  await delay(Math.max(0, Date.parse(cmd.command_expires_at) - Date.now() + 50));
+  sim.client.reconnect();
+  await until(() => f.service.mqtt?.state(device).boot_id === sim.boot);
+  f.broker.publish(topic, cmd);
+  await until(() => f.broker.results.length === 2);
+  assert.equal(f.broker.results[1]?.error_code, "expired");
+  assert(f.broker.results.every(r => r.status === "failed"));
+  await until(async () => (await f.row(id))?.status === "failed");
 });

@@ -1,5 +1,5 @@
 import { createServer, type TLSSocket } from "node:tls";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -42,8 +42,19 @@ interface Peer {
   filters: string[];
   seq: number;
 }
-export async function testBroker() {
-  const cert = testCertificate();
+export async function testBroker(mode?: "expired" | "deny-login") {
+  const cert = { ...testCertificate() };
+  if (mode === "expired") {
+    const dir = mkdtempSync(join(tmpdir(), "kit-expired-"));
+    const key = join(dir, "key.pem");
+    writeFileSync(key, cert.key, { mode: 0o600 });
+    const dates = /^OpenSSL (?:3\.[4-9]|4\.)/.test(execFileSync("openssl", ["version"]).toString())
+      ? ["-not_before", "20200101000000Z", "-not_after", "20200102000000Z"]
+      : ["-days", "-1"];
+    cert.cert = execFileSync("openssl", ["x509", "-signkey", key, ...dates],
+      { input: cert.cert });
+  }
+  const results: Record<string, unknown>[] = [];
   const peers = new Set<Peer>();
   const retained = new Map<string, Buffer>();
   const commands: {
@@ -105,7 +116,7 @@ export async function testBroker() {
           packet.generate({
             cmd: "connack",
             sessionPresent: false,
-            returnCode: 0,
+            returnCode: mode === "deny-login" ? 5 : 0,
           }),
         );
       } else if (value.cmd === "subscribe") {
@@ -125,6 +136,7 @@ export async function testBroker() {
         const bytes = Buffer.isBuffer(value.payload)
           ? value.payload
           : Buffer.from(value.payload);
+        if (value.topic.endsWith("/results")) results.push(JSON.parse(bytes.toString()));
         if (value.retain) retained.set(value.topic, bytes);
         if (value.topic.endsWith("/commands")) {
           commands.push({
@@ -166,6 +178,8 @@ export async function testBroker() {
     host: address.address,
     commands,
     backendIds,
+    results,
+    retainCommand: (topic: string, body: unknown) => retained.set(topic, Buffer.from(JSON.stringify(body))),
     eventAcks,
     dropEventAcks: (drop: boolean) => {
       dropEventAcks = drop;

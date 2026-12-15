@@ -23,12 +23,17 @@ Launcher `./iot` ở gốc repository là điểm vào chuẩn cho build và ki�
 |---|---|
 | `./iot test` | Chạy bộ local với MariaDB tạm. Thêm `--skip-mariadb` để bỏ qua database. |
 | `./iot test host` | Chạy C++ với ASan/UBSan, portal và đo MQTT giả lập. Dùng `bash tests/host/run.sh` nếu chỉ cần C++. |
+| `./iot test mqtt-cloud` | Chạy riêng P1–P14 trên EMQX Serverless thật qua `scripts/test-mqtt-cloud.sh`. Không chạy trong CI hay bộ local. |
 | `./iot test database` hoặc `./iot test face-security` | Chạy toàn bộ test MariaDB tạm hoặc riêng nhóm xác thực khuôn mặt. |
 | `./iot test access-notice` | Kiểm tra thông báo L1–L4. Cần ShellCheck trong PATH, Chromium, MariaDB và ESP-IDF. |
 | `./iot test secure-boot` | Build và kiểm tra kích thước, chữ ký bootloader bằng khóa thử. |
 | `./iot test live` hoặc `./iot test d7-full` | **Gửi lệnh đến hệ thống thật.** Truyền tham số verify như `--url` và `--device`. D7-full chạy 100 lượt cách nhau 72 giây. |
 | `./iot server start`, `stop`, `restart`, `status`, `logs` | Gọi `kit-console-tunnel.sh` để quản lý backend và tunnel. `stop --all` dừng cả MariaDB local. |
 | `./iot db start`, `status`, `admin` | Khởi động MariaDB local, kiểm tra kết nối hoặc mở phpMyAdmin trên loopback. |
+
+**Kiểm tra ACL Cloud.** Dùng Node.js ≥ 22.13 và các gói trong `tools/mqtt-d22`. Kiểm tra `kit-test-a` và `kit-test-b` là ID thử, không gắn chốt thật. Host lấy từ `MQTT_TEST_HOST` hoặc trường `KIT_MQTT_HOST` trong `.local/kit-console/mqtt-backend.env`. Script chỉ dùng ba tài khoản thử, không dùng mật khẩu backend vận hành. Cấp `MQTT_TEST_A_PASSWORD`, `MQTT_TEST_B_PASSWORD` và `MQTT_TEST_BACKEND_PASSWORD` qua môi trường bảo mật. Nếu dùng chung mật khẩu thử, nhập ở lời nhắc ẩn hoặc cấp `MQTT_TEST_PASSWORD`.
+
+Lệnh chỉ gửi JSON chứa nonce ngẫu nhiên, không retained. P12 đăng ký nhận ba loại bản tin của mọi kit, không ghi nội dung vào log. Xem `.local/mqtt-cloud.*/acl.log`. Mã thoát 0 khi đạt toàn bộ, 1 khi có lỗi và 2 khi thiếu điều kiện hoặc bằng chứng. Xem [ma trận MQTT](../tests/mqtt-security-review-2026-12-15.md).
 
 ### Chuyển từ các script cũ
 
