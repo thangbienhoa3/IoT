@@ -290,7 +290,7 @@ Expected: FAIL.
 
 - [ ] **Step 4: Chạy toàn bộ host tests để xác nhận PASS**
 
-Run: `bash firmware/kit-console/test/run-host.sh && bash scripts/kit-console.sh test-core`
+Run: `./iot test host`
 Expected: PASS tất cả test C++17 (ASan/UBSan), `mqtt-face-v1.json` (49/49), `mqtt-face-v2.json`, `face-store-v1-golden.hex`, `portal_test.mjs`.
 
 - [ ] **Step 5: Commit Task 4**
@@ -356,8 +356,7 @@ Expected: FAIL (`pose_guidance_text` chưa tồn tại).
 
 Run:
 ```bash
-bash firmware/kit-console/test/run-host.sh
-bash scripts/kit-console.sh test-core
+./iot test host
 python3 scripts/firmware.py verify kit_console --profile default
 python3 scripts/firmware.py verify kit_console --profile mqtt
 python3 scripts/firmware.py verify kit_console --profile face
@@ -537,8 +536,7 @@ Expected: `tsc --noEmit && vite build` PASS không lỗi; không có URL font/CD
 
 Run:
 ```bash
-bash firmware/kit-console/test/run-host.sh
-bash scripts/kit-console.sh test-core
+./iot test host
 npm test --prefix tools/kit-console
 npm run build --prefix tools/kit-console
 ```

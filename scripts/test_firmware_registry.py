@@ -140,6 +140,32 @@ class FirmwareRegistryTests(unittest.TestCase):
                 self.assertIn(f"usage: ./iot {command}", sub.stdout)
                 self.assertIn("Ví dụ:", sub.stdout)
 
+    def test_iot_dispatch(self):
+        launcher, scripts = self._install_launcher()
+        for args, expected in (
+            ("server stop --all", "kit-console-tunnel.sh stop --all"),
+            ("db start", "kit-console-local.sh database"),
+            ("db admin", "kit-console-db-admin.sh start"),
+            ("test", "auto-test.sh"),
+            ("test --skip-mariadb", "auto-test.sh --skip-mariadb"),
+            ("test local --skip-mariadb", "auto-test.sh --skip-mariadb"),
+            ("test host", "auto-test.sh --mode host"),
+            ("test database", "test-kit-mariadb.sh"),
+            ("test face-security", "test-kit-mariadb.sh --face-security"),
+            ("test access-notice", "auto-test.sh --mode access-notice"),
+            ("test secure-boot", "test-secure-boot-size.sh"),
+            ("test live --device demo", "auto-test.sh --mode live --device demo"),
+            ("test d7-full", "auto-test.sh --mode d7-full"),
+        ):
+            with self.subTest(args=args):
+                (scripts / expected.split()[0]).write_text('echo "${0##*/}" "$@"\nexit 17\n')
+                result = subprocess.run([launcher, *args.split()], cwd=self.root, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 17, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+        for args in ("server start --all", "db", "test host --mode live", "test face-security extra"):
+            result = subprocess.run([launcher, *args.split()], cwd=self.root, capture_output=True)
+            self.assertEqual(result.returncode, 2, args)
+
     def test_iot_launcher_info_path_and_output_root(self):
         launcher, _ = self._install_launcher()
         source = subprocess.run(

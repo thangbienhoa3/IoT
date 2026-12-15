@@ -15,8 +15,8 @@ Firmware ESP32-S3 độc lập dựa trên pinout và cơ chế tham khảo từ
 ## Build và kiểm tra trên máy
 
 ```sh
-bash firmware/kit-console/test/run-host.sh
-bash scripts/kit-console.sh build
+./iot test host
+./iot build kit_console
 python3 scripts/verify-kit-console.py
 ```
 
@@ -132,7 +132,7 @@ Lưu Wi-Fi hoặc đổi địa chỉ server giữ nguyên token. Portal không 
 - **Đăng ký lại sau khi thu hồi trên server:** thu hồi đúng kit trên web quản lý trước, rồi xác nhận nút này trong portal. Chỉ thay token khi backend trả HTTP 200 và token hợp lệ; lỗi giữ nguyên token cũ. Sau thành công nhập mã ghép nối mới.
 - `ALREADY_REGISTERED`: server vẫn giữ đăng ký; không tự ghi đè. `AUTH_REJECTED`: token bị từ chối; kiểm tra server và chọn đúng thao tác trên. Lỗi mạng/server tạm thời được hiển thị riêng.
 
-Kiểm tra portal không cần bo: `node firmware/kit-console/test/portal_test.mjs`. Toàn bộ host test firmware: `bash firmware/kit-console/test/run-host.sh`. Tích hợp backend cần MariaDB tạm: `bash scripts/test-kit-mariadb.sh`; không dùng database thật để chạy test.
+Kiểm tra portal không cần bo: `node firmware/kit-console/test/portal_test.mjs`. Toàn bộ host test firmware: `./iot test host`. Tích hợp backend cần MariaDB tạm: `bash scripts/test-kit-mariadb.sh`; không dùng database thật để chạy test.
 
 
 ## D4.2 — Sự kiện thử `device.test`

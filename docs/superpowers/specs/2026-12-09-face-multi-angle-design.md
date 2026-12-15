@@ -299,7 +299,7 @@ Chỉ thực hiện thay đổi cộng thêm, không xóa hay làm mất dữ li
 ## 6. Chiến lược kiểm thử và nghiệm thu
 
 ### Kiểm thử phần mềm (tự động, trước khi chạm phần cứng)
-1. **Host C++17 (ASan/UBSan — `bash tests/host/run.sh` & `bash scripts/kit-console.sh test-core`):**
+1. **Host C++17 (ASan/UBSan — `bash tests/host/run.sh`):**
    - `FacePoseEstimator`: mặt chuẩn `s_std_ldks_112`, xoay trái/phải/ngẩng/cúi, bất biến khi nghiêng đầu nhẹ `±10°`, từ chối nghiêng quá `>15°`, keypoints biên/lỗi/mắt đảo, hysteresis không dao động ở mép biên.
    - `MultiAngleEnrollTracker`: đủ 5 góc thành công; lệch góc/nghiêng đầu không làm mất bước trước; người khác chen vào bước 3 (`cosine < 0.40`) bị từ chối và cho thử lại bước 3; timeout ở bước 4 hủy sạch không phát batch.
    - `FaceStore::enroll_batch`: commit nguyên tử 5 mẫu, kiểm tra mất điện giữa chừng (power-loss rollback giữ kho cũ), từ chối `kDatabaseFull` / `kUserLimit` / `kIdExhausted` mà không đổi slot, đọc lại qua `reload()` khớp 100% `KFDB v1`.

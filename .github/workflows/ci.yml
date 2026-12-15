@@ -104,9 +104,7 @@ jobs:
           MARIADB_BIN: /usr/bin
         run: bash scripts/test-kit-mariadb.sh
       - name: Chạy C++17 host test với ASan và UBSan
-        run: |
-          bash scripts/kit-console.sh test-core
-          bash tests/host/run.sh
+        run: bash tests/host/run.sh
       - name: Kiểm tra lỗ hổng dependency production của Kit Console
         working-directory: tools/kit-console
         run: npm audit --omit=dev --audit-level=high

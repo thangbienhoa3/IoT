@@ -2,6 +2,8 @@
 set -euo pipefail
 umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+(( $# <= 1 )) || { echo "Chỉ nhận một lựa chọn kiểm thử." >&2; exit 2; }
+unset KIT_DATABASE_URL KIT_MIGRATION_DATABASE_URL KIT_TEST_DB_SOCKET KIT_MQTT_ENABLED
 case "${1:-}" in
   "") runner=(npm test) ;;
   --access-notice) runner=(node --import tsx --test --test-reporter=tap --test-name-pattern="TB-|MH-|FS06" test/face-security.test.ts test/mqtt.test.ts) ;;
