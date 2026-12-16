@@ -3,6 +3,7 @@
 #include "esp_attr.h"
 #include "esp_err.h"
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #include <atomic>
 
@@ -38,7 +39,19 @@ kit::MemorySample sample() {
             heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
             heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM),
             count,
-            recent};
+            recent,
+            heap_caps_get_largest_free_block(internal | MALLOC_CAP_DEFAULT)};
+}
+
+void log_heap_regions(const char *stage) {
+    constexpr uint32_t internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    const auto free_internal = heap_caps_get_free_size(internal);
+    const auto all_largest = heap_caps_get_largest_free_block(internal);
+    const auto main_largest = heap_caps_get_largest_free_block(internal | MALLOC_CAP_DEFAULT);
+    ESP_LOGI("kit_memory", "heap_stage=%s free_internal=%u largest_internal=%u largest_main=%u",
+             stage ? stage : "unknown", static_cast<unsigned>(free_internal),
+             static_cast<unsigned>(all_largest), static_cast<unsigned>(main_largest));
+    heap_caps_print_heap_info(internal);
 }
 
 unsigned oom_count() { return failed.load(std::memory_order_acquire); }

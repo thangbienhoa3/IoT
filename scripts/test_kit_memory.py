@@ -106,7 +106,7 @@ class UartMemoryTests(unittest.TestCase):
         def sample(ms):
             # Đúng thứ tự trường của dòng kit_memory profile Face trong app.cpp.
             return (f"I ({ms}) kit_memory: Bộ nhớ (byte): min_internal=81920 "
-                    "largest_internal=51200 free_psram=2621440 largest_dma=36864 oom_cnt=0 "
+                    "largest_internal=51200 free_psram=2621440 largest_dma=36864 largest_main=49152 oom_cnt=0 "
                     "free_internal=98304 min_psram=2500000 stack_face=1536 pressure=NORMAL "
                     "stack_free=1536 mqtt_stack_free=1536; results_chờ=0 enqueue_lỗi=0")
 
@@ -129,7 +129,12 @@ class UartMemoryTests(unittest.TestCase):
         self.assertEqual(len(failures), 3)
 
     def test_full_face_line_reports_stack_minima(self):
-        noise = ["W (1500) kit_memory: Áp lực bộ nhớ CRIT: hoãn tự mở Portal, giữ BOOT để mở"]
+        noise = [
+            "W (1500) kit_memory: Áp lực bộ nhớ CRIT: hoãn tự mở Portal, giữ BOOT để mở",
+            "I (1600) kit_memory: heap_stage=after_mfn_ready free_internal=98304 largest_internal=51200 largest_main=49152",
+            "Heap summary for capabilities 0x00001800:",
+            "  At 0x3fc9b120 len 196608 free 65536 allocated 131072 min_free 60000",
+        ]
         self.samples[4] = self.samples[4].replace("stack_face=1536", "stack_face=6000")
         report, failures = self.measure(self.warmup + noise + self.samples)
         self.assertEqual(failures, [])

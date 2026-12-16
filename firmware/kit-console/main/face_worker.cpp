@@ -17,6 +17,7 @@
 #include "human_face_detect.hpp"
 #include "human_face_recognition.hpp"
 #include "mbedtls/sha256.h"
+#include "memory_monitor.hpp"
 #include "mqtt_transport.hpp"
 #include "sdkconfig.h"
 
@@ -604,6 +605,7 @@ bool Worker::extract(const cam::Frame &frame, std::size_t index) {
     if (!mfn_ready_) {
         mfn_ready_ = true;
         ESP_LOGI(tag, "mfn_ready");
+        memory_monitor::log_heap_regions("after_mfn_ready");
     }
     return true;
 }
@@ -786,12 +788,14 @@ void Worker::watch(uint64_t now) {
         return;
     next_frame_ = now + CONFIG_KIT_FACE_MATCH_INTERVAL_MS;
     auto streak = unmatched_.frame();
+    const uint64_t t_start = now_ms();
     auto frame = cam::capture();
     if (!capture_boxes(frame)) {
         frame.release();
         close_camera();
         return;
     }
+    const uint64_t detect_ms = now_ms() - t_start;
     const auto selection = store_->select_for_match(boxes_);
     if (selection.status != SelectStatus::kOk ||
         std::count_if(boxes_.begin(), boxes_.end(),
@@ -820,8 +824,10 @@ void Worker::watch(uint64_t now) {
     // Lần extract() đầu khi kho có mẫu luôn chạy để phát mốc mfn_ready cho cổng UART.
     if (!run_match)
         return;
+    const uint64_t t_extract = now_ms();
     if (!extract(frame, selection.selected_index))
         return;
+    const uint64_t extract_ms = now_ms() - t_extract;
     frame.release();
     if (pausing())
         return;
@@ -831,17 +837,19 @@ void Worker::watch(uint64_t now) {
         match.status != MatchStatus::kAmbiguous)
         return;
     now = now_ms();
+    const uint64_t total_ms = now - t_start;
     led_activity_until_ = std::max(led_activity_until_, now + 150);
     const auto &box = boxes_[selection.selected_index];
     // Log chẩn đoán để đo phân bố điểm (TAR/FAR theo góc, khoảng cách) trước khi chỉnh
     // match_threshold/match_margin; không in user_id.
     ESP_LOGI(tag,
              "match st=%u best=%.3f second=%.3f margin=%.3f tpl=%u w=%d h=%d yaw=%.2f "
-             "pitch=%.2f roll=%.1f",
+             "pitch=%.2f roll=%.1f detect_ms=%u extract_ms=%u total_ms=%u",
              static_cast<unsigned>(match.status), match.best_score,
              match.has_second_user ? match.second_score : -1.0f, match.margin,
              static_cast<unsigned>(match.nearest_template_id), box.width(), box.height(), pose.yaw,
-             pose.pitch, pose.roll_deg);
+             pose.pitch, pose.roll_deg, static_cast<unsigned>(detect_ms),
+             static_cast<unsigned>(extract_ms), static_cast<unsigned>(total_ms));
     const bool matched = match.status == MatchStatus::kMatched;
     if ((now < next_watch_ && (!matched || last_user_ == match.user_id)) ||
         !streak.observe(match.status))

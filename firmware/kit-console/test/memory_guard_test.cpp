@@ -34,9 +34,10 @@ void pressure_boundaries() {
         assert(with(c.field, c.critical) == P::kWarning);
         assert(with(c.field, c.critical - 1) == P::kCritical);
     }
-    // min_* chỉ để log, không đổi mức áp lực.
+    // min_* và largest_default_internal chỉ để log, không đổi mức áp lực.
     assert(with(&MemorySample::min_internal, 0) == P::kNormal);
     assert(with(&MemorySample::min_psram, 0) == P::kNormal);
+    assert(with(&MemorySample::largest_default_internal, 0) == P::kNormal);
     // OOM cũ (ngoài cửa sổ 60 s) không khóa kCritical vĩnh viễn; OOM gần đây phải vào kCritical.
     auto old_oom = normal;
     old_oom.oom_count = 1;

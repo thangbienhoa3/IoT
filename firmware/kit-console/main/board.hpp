@@ -8,3 +8,4 @@ constexpr int boot = 0;
 bool display_init();
 bool display_text(const char *text);
 void dns_start();
+void dns_stop();

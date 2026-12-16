@@ -128,6 +128,9 @@ std::atomic<unsigned> dropped_events{0};
 QueueHandle_t events;
 std::atomic<uint32_t> wifi_generation{0};
 std::atomic<bool> portal_open{false};
+httpd_handle_t http_server = nullptr;
+void http_start();
+void http_stop();
 uint64_t next_snapshot = 0; // Snapshot cJSON chỉ dựng khi Portal mở.
 kit::WifiMachine wifi;
 Config saved, candidate;
@@ -340,15 +343,20 @@ void portal(bool enabled) {
         cfg.ap.max_connection = 2;
         ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
         ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &cfg));
+        portal_open.store(true);
+        http_start();
+        dns_start();
         std::string hint = std::string(reinterpret_cast<char *>(cfg.ap.ssid)) + "\n" + ap_password +
                            "\n192.168.4.1";
         display_text(hint.c_str());
     } else {
+        portal_open.store(false);
+        dns_stop();
+        http_stop();
         ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
         display_text(idle_screen_text());
     }
     ap_on = enabled;
-    portal_open.store(enabled);
     next_snapshot = 0;
 }
 // Áp trạng thái Portal của WifiMachine. CRIT: không tự mở AP (thêm tải Wi-Fi/httpd); nút BOOT
@@ -576,6 +584,8 @@ esp_err_t page_handler(httpd_req_t *req) {
     return httpd_resp_send(req, page.data(), page.size());
 }
 void http_start() {
+    if (http_server)
+        return;
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
 #ifdef CONFIG_KIT_FACE_AI
     cfg.core_id = 0;
@@ -583,8 +593,12 @@ void http_start() {
     cfg.stack_size = 6144;
     cfg.max_uri_handlers = 10;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
-    httpd_handle_t handle;
-    ESP_ERROR_CHECK(httpd_start(&handle, &cfg));
+    const esp_err_t err = httpd_start(&http_server, &cfg);
+    if (err != ESP_OK) {
+        ESP_LOGE("kit_portal", "httpd_start thất bại: %s", esp_err_to_name(err));
+        http_server = nullptr;
+        return;
+    }
     httpd_uri_t handlers[] = {
         {"/api/v1/status", HTTP_GET, status_handler, nullptr},
         {"/api/v1/wifi/scan", HTTP_GET, scan_handler, nullptr},
@@ -597,8 +611,20 @@ void http_start() {
         {"/api/v1/test-event", HTTP_POST, test_event_handler, nullptr},
 #endif
         {"/*", HTTP_GET, page_handler, nullptr}};
-    for (auto &h : handlers)
-        ESP_ERROR_CHECK(httpd_register_uri_handler(handle, &h));
+    for (auto &h : handlers) {
+        const esp_err_t reg = httpd_register_uri_handler(http_server, &h);
+        if (reg != ESP_OK) {
+            ESP_LOGE("kit_portal", "Đăng ký URI %s thất bại: %s", h.uri, esp_err_to_name(reg));
+            http_stop();
+            return;
+        }
+    }
+}
+void http_stop() {
+    if (!http_server)
+        return;
+    httpd_stop(http_server);
+    http_server = nullptr;
 }
 #ifndef CONFIG_KIT_TRANSPORT_MQTT
 // WebSocket library invokes callbacks on its own task. Only the queue crosses
@@ -861,13 +887,15 @@ void log_memory_health(uint64_t now) {
     ESP_LOGI("kit_memory",
              "Bộ nhớ (byte): min_internal=%u largest_internal=%u free_psram=%u "
 #ifdef CONFIG_KIT_FACE_AI
-             "largest_dma=%u oom_cnt=%u free_internal=%u min_psram=%u stack_face=%u pressure=%s "
+             "largest_dma=%u largest_main=%u oom_cnt=%u free_internal=%u min_psram=%u "
+             "stack_face=%u pressure=%s "
 #endif
              "stack_free=%u mqtt_stack_free=%u; results_chờ=%u enqueue_lỗi=%u",
              static_cast<unsigned>(minimum), static_cast<unsigned>(largest),
              static_cast<unsigned>(psram),
 #ifdef CONFIG_KIT_FACE_AI
-             static_cast<unsigned>(sample.largest_dma), sample.oom_count,
+             static_cast<unsigned>(sample.largest_dma),
+             static_cast<unsigned>(sample.largest_default_internal), sample.oom_count,
              static_cast<unsigned>(sample.free_internal), static_cast<unsigned>(sample.min_psram),
              face_worker::snapshot().stack_free, kit::pressure_name(memory_pressure),
 #endif
@@ -1007,6 +1035,7 @@ extern "C" void app_main() {
 #endif
 #ifdef CONFIG_KIT_FACE_AI
     memory_monitor::init();
+    memory_monitor::log_heap_regions("boot_init");
 #endif
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
     ota_updater::init();
@@ -1058,12 +1087,18 @@ extern "C" void app_main() {
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
     mqtt_transport::init();
 #endif
+#ifdef CONFIG_KIT_FACE_AI
+    memory_monitor::log_heap_regions("after_nvs_mqtt_init");
+#endif
 #if defined(CONFIG_KIT_FACE_AI) && CONFIG_KIT_FACE_STATUS_LED_GPIO >= 0
     bool led_state = false;
     ESP_ERROR_CHECK(gpio_set_level(face_led_gpio, !face_led_active_high));
     ESP_ERROR_CHECK(gpio_set_direction(face_led_gpio, GPIO_MODE_OUTPUT));
 #endif
     ESP_ERROR_CHECK(display_init() ? ESP_OK : ESP_FAIL);
+#ifdef CONFIG_KIT_FACE_AI
+    memory_monitor::log_heap_regions("after_display");
+#endif
     gpio_set_direction(static_cast<gpio_num_t>(board::boot), GPIO_MODE_INPUT);
     gpio_set_pull_mode(static_cast<gpio_num_t>(board::boot), GPIO_PULLUP_ONLY);
     ESP_ERROR_CHECK(esp_netif_init());
@@ -1097,17 +1132,18 @@ extern "C" void app_main() {
     if (saved.ssid[0])
         connect_station(saved);
 #ifdef CONFIG_KIT_FACE_AI
+    memory_monitor::log_heap_regions("after_wifi_start");
     // Đánh giá áp lực trước lần tự mở Portal đầu tiên để nhánh CRIT bảo vệ cả lúc boot.
     memory_pressure = kit::evaluate_memory_pressure(memory_monitor::sample());
 #endif
     sync_portal(now_ms());
     if (!ap_on)
         display_text(idle_screen_text());
-    http_start();
-    dns_start();
 #ifdef CONFIG_KIT_FACE_AI
+    memory_monitor::log_heap_regions("after_portal_sync");
     face_worker::start_after_wifi(boot_id, ota_updater::pending_verification());
     mqtt_transport::face_route(mqtt_config);
+    memory_monitor::log_heap_regions("after_face_start");
 #endif
     bool was_lan_ready = wifi.state == kit::WifiState::lan_ready;
 #ifdef CONFIG_KIT_TRANSPORT_MQTT
