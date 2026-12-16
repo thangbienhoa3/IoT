@@ -4,13 +4,21 @@ Server dùng MariaDB >=10.6 qua driver `mariadb` 3.5.5, Node.js >=22.13, TypeScr
 
 ## Dùng Web Console
 
-Chọn kit ở đầu trang và kiểm tra mã cùng trạng thái kết nối. Mã dài tự xuống dòng. Trên điện thoại, mở **Thêm** để vào **Khuôn mặt**, **Cập nhật OTA** (nếu có) hoặc **Thiết bị**. Nút **Thêm** giữ nguyên tên khi chuyển mục. Trình duyệt chưa hỗ trợ Popover API dùng các tab ở đầu trang.
+Chọn kit ở đầu trang và kiểm tra mã cùng trạng thái kết nối. Mã dài tự xuống dòng. Trên điện thoại, mở **Thêm** để vào **Khuôn mặt**, **Cập nhật OTA** (nếu có) hoặc **Thiết bị**. Trình duyệt chưa hỗ trợ Popover API dùng các tab ở đầu trang.
 
-- **Sự kiện gần nhất** trong Tổng quan hiển thị tối đa 5 dòng từ 20 sự kiện mới nhất. Các lượt mở thành công bằng khuôn mặt liên tiếp của cùng ID, cùng thời lượng, trong 30 giây tính từ lượt mới nhất và cùng ngày được gộp thành một dòng. Giờ bên phải là giờ của lượt mới nhất. Xem từng lượt trong **Lịch sử ra vào**. Thời lượng lấy từ lệnh, không phải số đo thực tế. Lệnh chưa xác nhận vẫn hiện riêng.
-- **Tổng quan** có bảng số liệu theo giờ hoặc ngày bên dưới biểu đồ khi có sự kiện. Khi màn hình hẹp hoặc chữ lớn, biểu đồ chỉ hiện một số nhãn thời gian. Dùng Enter hoặc chạm để mở bảng xem đủ các mốc.
-- **Lịch sử ra vào** giữ bộ lọc khi tải lỗi. Chọn **Thử lại** để tải ngay hoặc đợi 5 giây khi trang đang hiển thị.
-- **Cập nhật OTA** cho phép lưu tệp firmware trên máy chủ khi kit ngoại tuyến. Để kích hoạt, chọn phiên bản khác bản đang chạy và đợi kit trực tuyến, sẵn sàng cập nhật.
-- **Thiết bị** hiển thị IP, giao thức, firmware, phân vùng, Boot ID và lần liên lạc cuối nếu có dữ liệu. Các thao tác ghép nối cũng nằm ở đây.
+| Tab | Dùng để | Lưu ý |
+| --- | --- | --- |
+| Tổng quan | Xem trạng thái kit, biểu đồ và 5 sự kiện gần nhất | Cảnh báo khi kit mất kết nối: số liệu đã lưu có thể thiếu sự kiện mới. Khi tải lỗi, nhấn **Thử lại** hoặc chờ 10 giây |
+| Lịch sử ra vào | Tra từng lượt, lọc theo ngày, loại sự kiện, người | Giữ bộ lọc khi tải lỗi. Nếu ô **Người** bị vô hiệu hóa, chọn **Tải lại danh sách**. Tự tải lại sau 5 giây khi trang đang hiển thị |
+| Cập nhật OTA | Lưu tệp firmware và kích hoạt cập nhật | Lưu được khi kit ngoại tuyến. Để kích hoạt, chọn phiên bản khác bản đang chạy và đợi kit trực tuyến, sẵn sàng cập nhật |
+| Thiết bị | Xem IP, giao thức, firmware, phân vùng, Boot ID, lần liên lạc cuối; ghép nối kit | Chỉ hiện trường có dữ liệu |
+
+Quy tắc đọc số liệu:
+
+- Web hiển thị giờ Việt Nam (UTC+7). Chọn cùng một ngày ở **Từ ngày** và **Đến ngày** để xem từ 0 giờ đến trước 0 giờ hôm sau, kể cả khi máy dùng múi giờ khác.
+- **Sự kiện gần nhất** lấy tối đa 5 dòng từ 20 sự kiện mới nhất. Các lượt mở thành công bằng khuôn mặt của cùng ID, cùng thời lượng, cùng ngày và cách nhau trong 30 giây tính từ lượt mới nhất được gộp thành một dòng, hiển thị giờ của lượt mới nhất. Xem từng lượt trong **Lịch sử ra vào**. Lệnh chưa xác nhận vẫn hiện riêng.
+- Thời lượng mở lấy từ lệnh, không phải số đo thực tế.
+- Biểu đồ **Tổng quan** có bảng số liệu theo giờ hoặc ngày bên dưới. Khi màn hình hẹp hoặc chữ lớn, biểu đồ chỉ hiện một số nhãn thời gian. Dùng Enter hoặc chạm để mở bảng xem đủ các mốc.
 - Giao diện dùng phông chữ hệ thống, không cần tải font từ Internet.
 
 ## Chạy local
@@ -88,6 +96,8 @@ Báo cáo chuyển đổi và bằng chứng cũ vẫn được giữ để tra 
 npm run build --prefix tools/kit-console
 bash scripts/test-kit-mariadb.sh
 ```
+
+Trên macOS, bài kiểm thử chứng chỉ MQTT hết hạn cần OpenSSL 3 của Homebrew. Bộ test ưu tiên `openssl@3` trong `/opt/homebrew` hoặc `/usr/local` vì LibreSSL hệ thống từ chối `-days -1`. Script chạy tuần tự các tệp test trên macOS vì MariaDB Homebrew từng dừng với signal 11 khi chạy song song.
 
 Bộ test tạo MariaDB tạm riêng chỉ Unix socket, mỗi fixture một database mới, dữ liệu giả; dừng server khi xong, giữ log/data để điều tra. Không chạy test trong database hosting/local đang dùng. `bash tests/host/run.sh` chạy bộ test C++ độc lập.
 

@@ -652,8 +652,15 @@ input:focus,
 textarea:focus,
 select:focus {
   border-color: var(--focus-ring);
-  outline: none;
+  outline: 2px solid transparent;
   box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.16);
+}
+
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 input[type="file"] {
@@ -757,8 +764,20 @@ textarea {
 }
 
 .btn:disabled {
-  opacity: 0.45;
   cursor: not-allowed;
+}
+
+.btn-primary:disabled,
+.btn-secondary:disabled {
+  opacity: 1;
+  background: var(--bg-hover);
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
+}
+
+.btn-ghost:disabled,
+.btn-danger-ghost:disabled {
+  opacity: 0.5;
 }
 
 .btn-primary {
@@ -868,13 +887,6 @@ textarea {
   margin-top: auto;
 }
 
-.ota-col > .btn:disabled {
-  opacity: 1;
-  background: var(--bg-hover);
-  border-color: var(--border-subtle);
-  color: var(--text-muted);
-}
-
 .ota-col h4 {
   margin: 0 0 14px;
   font-size: var(--text-sm);
@@ -911,6 +923,12 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.ota-job-row .progress-track {
+  flex: none;
+  width: 100%;
+  height: 6px;
 }
 
 .ota-job-row:last-child {
@@ -952,7 +970,7 @@ textarea {
 .face-toolbar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   flex-wrap: wrap;
 }
 
@@ -1008,6 +1026,7 @@ textarea {
   align-items: flex-start;
   gap: 12px;
   flex-wrap: wrap;
+  max-width: 40rem;
   margin-bottom: 18px;
 }
 
@@ -1219,9 +1238,11 @@ textarea {
   font-size: var(--text-base);
   font-weight: 650;
   color: var(--danger-fg);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  line-height: 1.4;
+}
+
+.face-danger h3 .info-tip-anchor {
+  vertical-align: middle;
 }
 
 .face-danger p {
@@ -1719,10 +1740,6 @@ tbody tr:hover {
   }
 }
 
-#panel-face > .section-title:first-child {
-  margin-bottom: 12px;
-}
-
 .mobile-nav {
   position: fixed;
   inset: auto 0 0;
@@ -2118,7 +2135,7 @@ tbody tr:hover {
   .chart-tick[data-density="middle"] { display: block; }
 }
 
-@container (min-width: 17rem) {
+@container (min-width: 24rem) {
   .chart-tick[data-density="quarter"] { display: block; }
 }
 
@@ -2258,6 +2275,10 @@ tbody tr:hover {
   }
 }
 
+.door-panel .table-wrap:has(.permissions) {
+  max-width: 48rem;
+}
+
 .permissions {
   table-layout: fixed;
 }
@@ -2325,14 +2346,33 @@ tbody tr:hover {
 }
 
 .cancel-window {
-  border: 0;
-  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  margin-top: 6px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-sm);
+  padding: 4px 10px;
   min-height: 32px;
-  background: transparent;
+  background: var(--bg-surface);
   color: var(--danger-fg);
   font: inherit;
-  text-decoration: underline;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-decoration: none;
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
+}
+
+.cancel-window:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: rgba(220, 38, 38, 0.5);
+}
+
+.cancel-window:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* Bảng lịch sử trên điện thoại: mỗi dòng thành một khối, giờ + kết quả ở trên. */
@@ -2369,7 +2409,42 @@ tbody tr:hover {
     text-align: right;
   }
   .stack-table td:last-child .sub-text {
-    max-width: 140px;
+    max-width: 180px;
     margin-left: auto;
+    text-wrap: balance;
+  }
+}
+
+@media (forced-colors: active) {
+  .tab-btn[aria-selected="true"],
+  .mobile-nav button[aria-current],
+  .segmented-btn[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .badge {
+    border: 1px solid CanvasText;
+  }
+  .permission-switch::before {
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+  .permission-switch::after {
+    background: CanvasText;
+  }
+  .permission-switch[aria-checked="true"]::before {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .permission-switch[aria-checked="true"]::after {
+    background: HighlightText;
+  }
+  .progress-track {
+    border: 1px solid CanvasText;
+  }
+  .progress-fill,
+  .chart-seg {
+    background: Highlight;
+    forced-color-adjust: none;
   }
 }

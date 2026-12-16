@@ -1,6 +1,6 @@
 # Kịch bản kiểm thử: thông báo từ chối mở cửa và mã hóa dữ liệu kit
 
-Ngày lập: 14/12/2026. Đi kèm [kế hoạch](../plans/ke-hoach-bao-mat-kit-va-thong-bao-tu-choi.md). Trạng thái: **đã thử chuyển đổi Nấc 1 trên bo, còn thiếu thử mẫu thật**. Bản HTML: `.local/kich-ban-kiem-thu-bao-mat-va-tu-choi/index.html`.
+Ngày lập: 14/12/2026. Đi kèm [kế hoạch](../plans/ke-hoach-bao-mat-kit-va-thong-bao-tu-choi.md). Trạng thái: **đã thử chuyển đổi Nấc 1 trên bo, còn thiếu thử mẫu thật**. Bản HTML: `.local/tai-lieu/kich-ban-kiem-thu-bao-mat-va-tu-choi/index.html`.
 
 Theo quy ước dự án: viết test host cho bảng tình huống, chạy thấy **fail** rồi mới code. Logic quyết định nằm ở `core/` (hàm thuần), `main/` chỉ nối dây.
 

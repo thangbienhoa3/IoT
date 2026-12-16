@@ -13,6 +13,7 @@ struct MemorySample {
     std::size_t free_psram = 0, min_psram = 0;
     unsigned oom_count = 0;
     bool oom_recent = false;
+    std::size_t largest_default_internal = 0;
 };
 
 enum class MemoryPressure { kNormal, kWarning, kCritical };

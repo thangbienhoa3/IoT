@@ -1,6 +1,6 @@
 # Kế hoạch: mã hóa dữ liệu kit và thông báo từ chối mở cửa trên LCD
 
-Ngày lập: 14/12/2026. Trạng thái: **đã chuyển bo sang Nấc 1**. Bản HTML để đọc: `.local/ke-hoach-bao-mat-va-tu-choi/index.html` (không commit).
+Ngày lập: 14/12/2026. Trạng thái: **đã chuyển bo sang Nấc 1**. Bản HTML để đọc: `.local/tai-lieu/ke-hoach-bao-mat-va-tu-choi/index.html` (không commit).
 
 **Trước khi chuyển Nấc 1 hôm 14/12.** Face thường đã chạy trên `ota_0`, heartbeat trực tiếp báo `healthy` và `access_notice=1` sau reset RTS. Giữ kho v1. Chưa thử nhận diện người thật, LCD, chuông hay mức 2.
 

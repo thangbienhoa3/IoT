@@ -2,6 +2,16 @@
 
 Tài liệu này thiết kế ca kiểm thử cho 32 kịch bản `MQTT-01..32` trong kế hoạch kiểm thử bảo mật MQTT. **U/S đã chạy qua `./iot test local` ngày 15-12-2026.** PASS chỉ áp dụng cho phần đã đo. Xem giới hạn trong biên bản cuối trang.
 
+## Tóm tắt kết quả
+
+| Nhóm | Ca | Ý nghĩa |
+|---|---:|---|
+| PASS đầy đủ | 22 | Đã đo ở mọi mức được yêu cầu |
+| PASS một phần | 8 | MQTT-01, 04, 07, 16, 22, 25, 28, 30. Phần U/S đạt, phần B hoặc H còn BLOCKED hoặc mới đo một phần |
+| BLOCKED | 2 | MQTT-05, 06. Cần tài khoản EMQX thử riêng và phê duyệt |
+
+Không có ca FAIL. Bảng chi tiết, phạm vi bằng chứng và biên bản chạy nằm bên dưới.
+
 ## Quy ước
 
 | Ký hiệu | Môi trường | Ghi chú |
@@ -122,7 +132,7 @@ Lưu ý: trước khi chạy P5/P11 phải đảm bảo `{A}` là kit thử khô
 
 ---
 
-## Tổng hợp ca cần viết mới
+## Tổng hợp ca cần viết mới (kế hoạch ban đầu)
 
 | Nhóm | Ca mới | Mức |
 |---|---|---|
@@ -133,7 +143,7 @@ Lưu ý: trước khi chạy P5/P11 phải đảm bảo `{A}` là kit thử khô
 | Bo thật | TC-04b, 16c, 25a–c, 28a, 30b | H |
 | Cần chủ dự án duyệt | TC-07b (disable credential trên EMQX), tạo `kit-test-a/b`, `backend-test` | B |
 
-Thứ tự đề xuất: ACL (P1–P14) → 02.4 → 02.2 → còn lại.
+Thứ tự đề xuất ban đầu: ACL (P1–P14) → 02.4 → 02.2 → còn lại. ACL và 02.4 đã đo. Còn lại 02.2 (MQTT-05, 06) và các ca bo thật.
 
 ## Ghi chú
 

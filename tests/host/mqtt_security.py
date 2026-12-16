@@ -1,4 +1,5 @@
 """MQTT-04/08/21/30/31. Không in dòng có thể chứa bí mật."""
+from hashlib import sha256
 import re
 import subprocess
 import sys
@@ -27,10 +28,18 @@ patch = subprocess.check_output(
 ).decode(errors="replace")
 fixture = "  for (const error of [new Error('mqtts://" + "sample-user:synthetic-secret@broker.example.com'),"
 matcher = re.compile(pattern.replace("[[:space:]]", r"\s").replace("[:space:]", r"\s").replace("[:alnum:]", "a-zA-Z0-9"))
+# Chỉ chấp nhận đúng dòng ví dụ user/pass của MQTT-29 từng có trong commit 800a04d.
+doc = "docs/tests/mqtt-security-review-2026-12-15.md"
+examples = {
+    "tools/mqtt-d22/measure-board.test.mjs": sha256(fixture.encode()).hexdigest(),
+    doc: "b32d9860d1d3d5bab76cabf8dcbcab3189591f38b1e0e5609f32ffbc001bd197",
+}
 filename = ""
 for line in patch.splitlines():
     if line.startswith("diff --git "):
         filename = line
     elif line.startswith(("+", "-")) and matcher.search(line[1:]):
-        assert filename == "diff --git a/tools/mqtt-d22/measure-board.test.mjs b/tools/mqtt-d22/measure-board.test.mjs" and line[1:] == fixture, "Rà soát credential MQTT trong lịch sử Git"
+        digest = sha256(line[1:].encode()).hexdigest()
+        assert any(filename == f"diff --git a/{path} b/{path}" and digest == expected
+                   for path, expected in examples.items()), "Rà soát credential MQTT trong lịch sử Git"
 print("MQTT-04/08/21/30/31 kiểm tra tĩnh PASS")

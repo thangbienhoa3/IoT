@@ -1,15 +1,20 @@
 import { createServer, type TLSSocket } from "node:tls";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import packet from "mqtt-packet";
+// LibreSSL của macOS không tạo được chứng chỉ hết hạn với -days -1.
+const openssl = process.platform === "darwin"
+  ? ["/opt/homebrew", "/usr/local"].map(root => root + "/opt/openssl@3/bin/openssl")
+      .find(path => existsSync(path)) ?? "openssl"
+  : "openssl";
 let certificate: { key: Buffer; cert: Buffer } | undefined;
 function testCertificate() {
   if (!certificate) {
     const dir = mkdtempSync(join(tmpdir(), "kit-mqtt-tls-"));
     execFileSync(
-      "openssl",
+      openssl,
       [
         "req",
         "-x509",
@@ -48,10 +53,10 @@ export async function testBroker(mode?: "expired" | "deny-login") {
     const dir = mkdtempSync(join(tmpdir(), "kit-expired-"));
     const key = join(dir, "key.pem");
     writeFileSync(key, cert.key, { mode: 0o600 });
-    const dates = /^OpenSSL (?:3\.[4-9]|4\.)/.test(execFileSync("openssl", ["version"]).toString())
+    const dates = /^OpenSSL (?:3\.[4-9]|4\.)/.test(execFileSync(openssl, ["version"]).toString())
       ? ["-not_before", "20200101000000Z", "-not_after", "20200102000000Z"]
       : ["-days", "-1"];
-    cert.cert = execFileSync("openssl", ["x509", "-signkey", key, ...dates],
+    cert.cert = execFileSync(openssl, ["x509", "-signkey", key, ...dates],
       { input: cert.cert });
   }
   const results: Record<string, unknown>[] = [];

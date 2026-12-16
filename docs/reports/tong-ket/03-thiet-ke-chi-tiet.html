@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>03 Thiết kế chi tiết · Báo cáo tổng kết</title>
+<link rel="stylesheet" href="bao-cao.css">
+<style>
+  .mobile { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); gap:18px }
+  figure { margin: 0 }
+  img { display:block; width:100%; border:1px solid var(--line); border-radius:8px }
+  figcaption { margin:8px 0 16px; color:var(--muted) }
+</style>
+</head>
+<body>
+<main>
+<nav class="topnav" aria-label="Điều hướng báo cáo"><a href="index.html">← Mục lục báo cáo tổng kết</a><span>Trang 03/08</span></nav>
+<h1>03. Thiết kế chi tiết</h1>
+<p class="meta">Cập nhật 16/12/2026 · ESP32-S3 · MQTT v1.1 · MariaDB</p>
+<p class="lead">Một lượt nhận diện đúng vẫn có thể kết thúc bằng quyết định từ chối mở cửa. Bo xác định người đứng trước camera, máy chủ xét quyền tại thời điểm nhận sự kiện, sau đó bo kiểm tra lệnh trước khi đổi trạng thái ngõ ra.</p>
+
+<h2>1. Từ khung hình đến danh tính</h2>
+<p>Camera OV3660 cung cấp khung hình RGB565 kích thước 320 × 240. Hai bước MSR và MNP tìm khuôn mặt và các điểm mốc. Sau khi căn chỉnh, mô hình MFN_S8_V1 trích một vector 512 chiều. Bo so sánh vector này với các mẫu trong kho cục bộ và ánh xạ mã mẫu sang mã người dùng.</p>
+<p>Nếu hai danh tính có điểm gần nhau đến mức không thể phân biệt, hệ thống trả về kết quả không chắc chắn. Khi không có mẫu phù hợp, phần mềm áp dụng điều kiện xác nhận người lạ qua ba khung. Quy trình đăng ký hỗ trợ năm góc mặt. Ngày 16/12, nhóm xác nhận hai người đều có đủ năm góc đã lưu. Khi người đã đăng ký nghiêng mặt, log ghi ba khung không khớp trước sự kiện người lạ. Phép so khớp này chưa kiểm tra người thật hay ảnh chụp.</p>
+<p>Kho <code>face_store</code> có hai vùng dữ liệu và hai vùng siêu dữ liệu. Nếu mất điện giữa lúc ghi, bo kiểm tra dấu hoàn tất và phiên bản kho trước khi cho nhận diện. Khi không xác định được bản đáng tin cậy, bo chặn việc dùng mẫu để tránh khôi phục nhầm quyền của người đã bị xóa.</p>
+
+<h2>2. Máy trạng thái của khóa</h2>
+<div class="card table-wrap"><table>
+<thead><tr><th>Trạng thái trước</th><th>Điều kiện</th><th>Kết quả trên bo</th></tr></thead>
+<tbody>
+<tr><td>Đang khóa</td><td>Lệnh mở đúng phiên khởi động, còn hạn và qua kiểm tra trạng thái thiết bị</td><td>Kích hoạt ngõ ra, báo <code>triggered</code>.</td></tr>
+<tr><td>Đang mở</td><td>Nhận lệnh khóa hợp lệ</td><td>Đưa ngõ ra về trạng thái khóa và bắt đầu khoảng chờ 2 giây.</td></tr>
+<tr><td>Đang chờ</td><td>Lệnh mở đến trước khi hết khoảng chờ</td><td>Từ chối mở lại. Sau khoảng chờ, bo có thể xét lệnh mới.</td></tr>
+<tr><td>Bất kỳ</td><td>Lệnh mở sai phiên hoặc hết hạn, đồng hồ chưa đồng bộ, OTA đang chạy hoặc chờ xác minh</td><td>Không kích hoạt ngõ ra theo lệnh này.</td></tr>
+</tbody></table></div>
+<p>Với <a href="../../plans/ke-hoach-giu-trang-thai-mo-khoa.md">giao thức cửa phiên bản 2</a>, ngõ ra đang mở vẫn giữ nguyên khi mất Wi-Fi hoặc MQTT. Bo không tự khóa theo hẹn giờ. Khi khởi động lại, bắt đầu OTA hoặc đổi đích MQTT, bo đưa ngõ ra về trạng thái khóa.</p>
+<p>Trạng thái ngõ ra cho biết phần mềm đã điều khiển khóa đến bước nào. Muốn xác nhận cánh cửa đã di chuyển hoặc có người đi qua cần thêm bằng chứng vật lý.</p>
+
+<h2>3. Giao nhận qua MQTT</h2>
+<p>Mỗi kit có một nhánh riêng dưới <code>door/v1/devices/</code>. Cả năm topic dùng QoS 1, nên bên nhận có thể thấy lại cùng một bản tin. Mã sự kiện giúp máy chủ nhận ra bản gửi lặp. Mã phiên khởi động giúp bo từ chối lệnh được tạo cho phiên trước.</p>
+<div class="card table-wrap"><table>
+<thead><tr><th>Luồng</th><th>Topic</th><th>Cách xử lý</th></tr></thead>
+<tbody>
+<tr><td>Máy chủ → bo</td><td><code>commands</code></td><td>Gửi lệnh kèm mã đối chiếu. Broker không giữ lệnh cho lần đăng ký sau.</td></tr>
+<tr><td>Bo → máy chủ</td><td><code>results</code></td><td>Gắn kết quả với lệnh gốc để cập nhật lịch sử.</td></tr>
+<tr><td>Bo → máy chủ</td><td><code>presence</code></td><td>Broker lưu bản tin gần nhất. Máy chủ còn phải kiểm tra độ mới.</td></tr>
+<tr><td>Hai chiều</td><td><code>events</code>, <code>event-acks</code></td><td>Bo gửi sự kiện và chờ máy chủ xác nhận theo mã sự kiện. Xác nhận đã nhận sự kiện và lệnh mở cửa là hai bản tin riêng.</td></tr>
+</tbody></table></div>
+<p>Khi mất mạng, bo vẫn có thể nhận diện tại chỗ. Khi kết nối lại, máy chủ từ chối tự mở cho sự kiện đã quá 10 giây. Nhờ vậy một lượt nhận diện cũ có thể xuất hiện trong lịch sử mà không làm cửa mở muộn.</p>
+
+<h2>4. Dữ liệu và phân quyền</h2>
+<p>Fastify kiểm tra phiên và quan hệ sở hữu trước khi trả dữ liệu của kit. Truy vấn lịch sử giới hạn theo mã thiết bị, sau đó áp dụng bộ lọc. Các yêu cầu thay đổi dữ liệu còn phải qua kiểm tra nguồn gửi và mã chống giả mạo yêu cầu.</p>
+<div class="card table-wrap"><table>
+<thead><tr><th>Migration</th><th>Dữ liệu và vai trò</th></tr></thead>
+<tbody>
+<tr><td>001–003</td><td>Thiết bị, người dùng, quyền truy cập, lượt ra vào, lệnh, hàng đợi MQTT và sự kiện thiết bị.</td></tr>
+<tr><td>004–005</td><td>Tài khoản quản trị, phiên đăng nhập, quan hệ sở hữu kit, bản phát hành và tiến độ cập nhật OTA.</td></tr>
+<tr><td>006–008</td><td>Người dùng theo kit, mã mẫu và trạng thái kho mặt, sự kiện, chống ghi lặp, lệnh cửa và thông tin góc đăng ký. Vector sinh trắc học nằm trên bo.</td></tr>
+<tr><td>009</td><td>Cấu hình tự mở theo kit và liên kết quyết định xét quyền với sự kiện truy cập, lệnh cửa.</td></tr>
+<tr><td>010</td><td>Phân biệt lệnh mở và khóa. Lệnh v2 không có thời lượng mở, dữ liệu cũ giữ nguyên thời lượng.</td></tr>
+<tr><td>010</td><td>Lệnh cửa có hành động mở hoặc khóa. Lệnh khóa không mang thời hạn mở, khớp giao thức cửa phiên bản 2.</td></tr>
+</tbody></table></div>
+
+<h2>5. Đọc kết quả trên Web Console</h2>
+<p>Tổng quan gộp các lượt mở bằng khuôn mặt liên tiếp của cùng người, cùng thời lượng và cùng ngày trong vòng 30 giây tính từ lượt mới nhất. Lịch sử giữ từng lượt riêng. Chẳng hạn, để xem ngày 14/12/2026 theo giờ Việt Nam, web lấy từ 17 giờ UTC ngày 13/12 đến trước 17 giờ UTC ngày 14/12.</p>
+<figure><img src="hinh/ok-1440-access.png" alt="Lịch sử trên máy tính với bộ lọc ngày, loại sự kiện, người và bảng kết quả"><figcaption>Hình 3.1. Lịch sử ra vào ở 1440 px. Dữ liệu minh họa do API giả cung cấp.</figcaption></figure>
+<div class="mobile">
+<figure><img src="hinh/fail-375-overview.png" alt="Thông báo lỗi và nút Thử lại"><figcaption>Tổng quan cho phép thử lại ngay khi tải lỗi.</figcaption></figure>
+<figure><img src="hinh/ok-375-face.png" alt="Trạng thái kho và danh sách thao tác quản lý người dùng"><figcaption>Khuôn mặt hiển thị tình trạng kho trước các thao tác quản lý.</figcaption></figure>
+<figure><img src="hinh/ok-375-door.png" alt="Màn hình điều khiển cửa trên điện thoại"><figcaption>Cửa hiển thị trạng thái và các thao tác điều khiển.</figcaption></figure>
+</div>
+<p class="meta">Hình 3.2. Ba màn hình ở 375 px với API giả. Ảnh chỉ minh họa bố cục.</p>
+<p>Nguồn đối chiếu gồm <a href="../../reference/kit-console-mqtt-protocol.md">giao thức MQTT</a>, <a href="../../../firmware/kit-console/core/door_lock.hpp">mã điều khiển khóa</a>, <a href="../../../tools/kit-console/src/access.ts">truy vấn lịch sử</a> và <a href="../../../database/mariadb/">các migration</a>.</p>
+<nav class="pager" aria-label="Chuyển trang"><a href="02-phan-cung-kit.html">← 02 Phần cứng kit</a><a href="04-trien-khai.html">04 Triển khai →</a></nav>
+</main>
+</body>
+</html>
