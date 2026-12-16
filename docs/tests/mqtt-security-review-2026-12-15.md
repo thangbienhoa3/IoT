@@ -2,6 +2,16 @@
 
 Tài liệu này thiết kế ca kiểm thử cho 32 kịch bản `MQTT-01..32` trong kế hoạch kiểm thử bảo mật MQTT. **U/S đã chạy qua `./iot test local` ngày 15-12-2026.** PASS chỉ áp dụng cho phần đã đo. Xem giới hạn trong biên bản cuối trang.
 
+## Tóm tắt kết quả
+
+| Nhóm | Ca | Ý nghĩa |
+|---|---:|---|
+| PASS đầy đủ | 22 | Đã đo ở mọi mức được yêu cầu |
+| PASS một phần | 8 | MQTT-01, 04, 07, 16, 22, 25, 28, 30. Phần U/S đạt, phần B hoặc H còn BLOCKED hoặc mới đo một phần |
+| BLOCKED | 2 | MQTT-05, 06. Cần tài khoản EMQX thử riêng và phê duyệt |
+
+Không có ca FAIL. Bảng chi tiết, phạm vi bằng chứng và biên bản chạy nằm bên dưới.
+
 ## Quy ước
 
 | Ký hiệu | Môi trường | Ghi chú |
@@ -115,14 +125,14 @@ Lưu ý: trước khi chạy P5/P11 phải đảm bảo `{A}` là kit thử khô
 
 | ID | Mức | Bằng chứng có sẵn | Ca kiểm thử bổ sung | Kết quả mong đợi | Trạng thái |
 |---|---|---|---|---|---|
-| MQTT-29 | U | — | **TC-29a (U):** chạy backend với mật khẩu `SENTINEL-MQTT-PW-7f3a`, gây các lỗi: sai mật khẩu (CONNACK từ chối), TLS lỗi, mất kết nối, lỗi DB; bắt toàn bộ stdout/stderr và các lỗi trả qua API → không chứa chuỗi canh hay URL MQTT chứa tên đăng nhập và mật khẩu. | Không lộ | PASS U |
+| MQTT-29 | U | — | **TC-29a (U):** chạy backend với mật khẩu `SENTINEL-MQTT-PW-7f3a`, gây các lỗi: sai mật khẩu (CONNACK từ chối), TLS lỗi, mất kết nối, lỗi DB; bắt toàn bộ stdout/stderr và các lỗi trả qua API → không chứa chuỗi canh hay URL dạng `mqtts://user:pass@`. | Không lộ | PASS U |
 | MQTT-30 | U (tĩnh), H | — | **TC-30a (U):** quét `ESP_LOG*`/`printf` trong `firmware/kit-console/main/` có tham số `password`, `username`, `cfg.credentials`. Lưu ý `mqtt_transport.cpp` ghép `hostname/device_id/username` thành chuỗi — kiểm tra chuỗi này có được log hay gửi đi không. **TC-30b (H):** bo dùng credential thử, ghi UART khi khởi động + lỗi đăng nhập vào `.local/`, grep mật khẩu thử. | Không lộ mật khẩu | PASS U · H một phần |
 | MQTT-31 | U | `face-protocol.test.ts`, giới hạn 1024 B | **TC-31a (U):** danh sách trắng khóa của event nhận diện; khóa như `image`, `jpeg`, `embedding`, `template`, `feature` → bị parser từ chối. **TC-31b:** rà tĩnh firmware: không publish buffer camera hay `face_store` lên MQTT. | Chỉ truyền nhãn/điểm/ID | PASS U |
 | MQTT-32 | U | `AU10`, `AU18`, bảng kiểm toán | **TC-32a (U):** sau một lệnh mở từ web, truy vấn DB: có `command_id`, người yêu cầu, thời điểm tạo/phát/kết quả, mã kết quả; với lệnh hết hạn có `unconfirmed`/`failed`. | Truy vết đủ một chuỗi lệnh → kết quả | PASS U |
 
 ---
 
-## Tổng hợp ca cần viết mới
+## Tổng hợp ca cần viết mới (kế hoạch ban đầu)
 
 | Nhóm | Ca mới | Mức |
 |---|---|---|
@@ -133,7 +143,7 @@ Lưu ý: trước khi chạy P5/P11 phải đảm bảo `{A}` là kit thử khô
 | Bo thật | TC-04b, 16c, 25a–c, 28a, 30b | H |
 | Cần chủ dự án duyệt | TC-07b (disable credential trên EMQX), tạo `kit-test-a/b`, `backend-test` | B |
 
-Thứ tự đề xuất: ACL (P1–P14) → 02.4 → 02.2 → còn lại.
+Thứ tự đề xuất ban đầu: ACL (P1–P14) → 02.4 → 02.2 → còn lại. ACL và 02.4 đã đo. Còn lại 02.2 (MQTT-05, 06) và các ca bo thật.
 
 ## Ghi chú
 

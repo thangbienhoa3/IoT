@@ -14,14 +14,14 @@
   </nav>
 
   <h1>Hệ thống kiểm soát cửa bằng nhận diện khuôn mặt trên ESP32-S3</h1>
-  <p class="meta">Báo cáo tổng kết · 02/11 – 19/12/2026 · Nguồn: <code>git log</code>, <code>gh pr list</code>, sổ tiến độ, báo cáo kiểm thử trong <code>docs/tests/</code> · Cập nhật 14/12/2026</p>
-  <p class="lead">Đồ án đã có một hệ thống chạy từ đầu đến cuối: trình duyệt ở mạng bất kỳ mở <code>https://iot.vuquangthang.xyz</code>, backend gửi lệnh qua MQTT/TLS tới bo ESP32-S3, bo nhận diện khuôn mặt ngay trên chip và điều khiển ngõ ra khóa cửa. Các luồng hiển thị LCD, OTA, kho mẫu khuôn mặt và mở cửa từ xa (bậc A, thử bằng LED) đã nghiệm thu trên bo thật. Chuông loa, đăng ký 5 góc, cổng xác nhận 3 khung và tự mở cửa khi nhận diện đúng mới hoàn thành phần mềm, chưa nghiệm thu trên bo.</p>
+  <p class="meta">Báo cáo tổng kết · 02/11 – 19/12/2026 · Nguồn: <code>git log</code>, <code>gh pr list</code>, sổ tiến độ, báo cáo kiểm thử trong <code>docs/tests/</code> · Cập nhật 16/12/2026</p>
+  <p class="lead">Đồ án đã có một hệ thống chạy từ đầu đến cuối: trình duyệt ở mạng bất kỳ mở <code>https://iot.vuquangthang.xyz</code>, backend gửi lệnh qua MQTT/TLS tới bo ESP32-S3, bo nhận diện khuôn mặt ngay trên chip và điều khiển ngõ ra khóa cửa. Các luồng hiển thị LCD, OTA, kho mẫu khuôn mặt và mở cửa từ xa (bậc A, thử bằng LED) đã nghiệm thu trên bo thật. Ngày 16/12, nhóm ghi nhận chuông và lệnh tự mở trên ngõ ra thử. Kho có hai người, mỗi người đủ năm góc. Phép thử ba khung dùng người đã đăng ký nghiêng mặt. Chưa thử khóa cơ khí.</p>
 
   <div class="kpis">
     <div class="kpi"><b>124</b><span>commit, 02/11 – 14/12/2026</span></div>
     <div class="kpi"><b>29</b><span>pull request đã merge</span></div>
-    <div class="kpi"><b>9</b><span>migration MariaDB (<code>001</code>–<code>009</code>)</span></div>
-    <div class="kpi"><b>206/206</b><span>test Kit Console trên MariaDB tạm (14/12)</span></div>
+    <div class="kpi"><b>10</b><span>migration MariaDB (<code>001</code>–<code>010</code>)</span></div>
+    <div class="kpi"><b>259/259</b><span>test Kit Console trên MariaDB tạm (16/12)</span></div>
     <div class="kpi"><b>10/10</b><span>lệnh LCD từ điện thoại 4G/5G tới bo thật (25/11)</span></div>
   </div>
 
@@ -32,9 +32,9 @@
       <thead><tr><th class="num">#</th><th>Trang</th><th>Nội dung</th><th>Trạng thái</th></tr></thead>
       <tbody>
         <tr><td class="num">01</td><td><a href="01-kien-truc-tong-quan.html">Kiến trúc tổng quan</a></td><td>Bài toán, phạm vi, sơ đồ khối, các luồng chính, hành vi khi mất mạng</td><td><span class="tag ok">Đã viết 14/12</span></td></tr>
-        <tr><td class="num">02</td><td>Phần cứng kit</td><td>Ảnh kit có chú thích, sơ đồ chân, bản đồ flash, ngân sách bộ nhớ, phần mềm điều chỉnh theo phần cứng</td><td><span class="tag info">Dự kiến 15/12</span></td></tr>
-        <tr><td class="num">03</td><td>Thiết kế chi tiết</td><td>Máy trạng thái firmware, giao thức MQTT v1.1, schema MariaDB 001–009, backend/web, pipeline nhận diện</td><td><span class="tag info">Dự kiến 16/12</span></td></tr>
-        <tr><td class="num">04</td><td>Triển khai</td><td>Tiến độ D1–D7, B0–B5, CI, công cụ <code>./iot</code> và script nạp flash an toàn</td><td><span class="tag info">Dự kiến 16/12</span></td></tr>
+        <tr><td class="num">02</td><td><a href="02-phan-cung-kit.html">Phần cứng kit</a></td><td>Ảnh kit có chú thích, sơ đồ chân, bản đồ flash, ngân sách bộ nhớ, phần mềm điều chỉnh theo phần cứng</td><td><span class="tag ok">Đã viết 15/12</span></td></tr>
+        <tr><td class="num">03</td><td><a href="03-thiet-ke-chi-tiet.html">Thiết kế chi tiết</a></td><td>Máy trạng thái firmware, giao thức MQTT v1.1, schema MariaDB 001–010, backend/web, pipeline nhận diện</td><td><span class="tag ok">Đã viết 16/12</span></td></tr>
+        <tr><td class="num">04</td><td><a href="04-trien-khai.html">Triển khai</a></td><td>Tiến độ D1–D7, B0–B5, CI, công cụ <code>./iot</code> và script nạp flash an toàn</td><td><span class="tag ok">Đã viết 16/12</span></td></tr>
         <tr><td class="num">05</td><td>Quyết định kỹ thuật</td><td>Bối cảnh, phương án, lý do chọn và hệ quả của từng quyết định</td><td><span class="tag info">Dự kiến 17/12</span></td></tr>
         <tr><td class="num">06</td><td>Đánh giá</td><td>Kết quả test, nghiệm thu bo thật, bộ nhớ, độ trễ, nhận diện; tách "đã đo" và "chưa đo"</td><td><span class="tag info">Dự kiến 18/12</span></td></tr>
         <tr><td class="num">07</td><td>An toàn thông tin</td><td>Mô hình mối đe dọa, biện pháp, kết quả rà soát, rủi ro chấp nhận</td><td><span class="tag info">Dự kiến 18/12</span></td></tr>
@@ -62,8 +62,9 @@
       <li><time>30/11 – 02/12</time><div><b>B1–B3: model, camera OV3660, FaceService</b><p>Cắt kernel ESP-DL; phát hiện mặt trực tiếp từ camera; trích đặc trưng và so khớp trên bo.</p></div></li>
       <li><time>03/12</time><div><b>B4: kho mẫu khuôn mặt bền vững</b><p>Thêm phân vùng <code>face_store</code>; 7/7 ca nghiệm thu trên bo, gồm giữ mẫu qua reboot, chống rollback kho và ghi dở (tiêm lỗi rồi reset).</p></div></li>
       <li><time>04/12</time><div><b>B5: tích hợp nhận diện vào firmware chính</b><p>MQTT Face v1.1, MariaDB v6 và Web Console quản lý mẫu khuôn mặt.</p></div></li>
-      <li><time>09/12</time><div><b>Mở cửa từ xa, nghiệm thu bậc A</b><p>GPIO14 với LED: mở và tự khóa đúng hạn, từ chối lệnh trùng, hết hạn, sai phiên; mất Wi-Fi vẫn tự khóa.</p></div></li>
-      <li><time>11/12 – 13/12</time><div><b>Chuông loa, đăng ký 5 góc, xác nhận 3 khung, tự mở cửa</b><p>Hoàn thành phần mềm và test host/MariaDB. Chưa nghiệm thu trên bo.</p></div></li>
+      <li><time>09/12</time><div><b>Mở cửa từ xa, nghiệm thu bậc A</b><p>Bản cũ dùng LED ở GPIO14, mở và tự khóa đúng hạn, từ chối lệnh trùng, hết hạn, sai phiên; mất Wi-Fi vẫn tự khóa.</p></div></li>
+      <li><time>11/12 – 13/12</time><div><b>Chuông loa, đăng ký 5 góc, xác nhận 3 khung, tự mở cửa</b><p>Hoàn thành phần mềm và kiểm thử trên máy phát triển.</p></div></li>
+      <li><time>16/12</time><div><b><a href="02-phan-cung-kit.html#kit-led">Thử trên bo và đo lại bộ nhớ</a></b><p>Khối RAM nội và DMA liên tục tăng từ 31 lên 86 KiB. Kiểm tra UART còn một chỉ số chưa đạt, PSRAM trống cuối lượt giảm 228 B so với đầu lượt.</p></div></li>
     </ul>
   </div>
 

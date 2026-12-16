@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>04 Triển khai · Báo cáo tổng kết</title>
+<link rel="stylesheet" href="bao-cao.css">
+</head>
+<body>
+<main>
+<nav class="topnav" aria-label="Điều hướng báo cáo"><a href="index.html">← Mục lục báo cáo tổng kết</a><span>Trang 04/08</span></nav>
+<h1>04. Triển khai</h1>
+<p class="meta">Cập nhật 16/12/2026 · Kết quả trên máy phát triển và trên ESP32-S3 được ghi riêng.</p>
+<p class="lead">Nhóm thử đường truyền bằng lệnh hiển thị lên LCD trước khi tích hợp nhận diện. Cách làm này giúp tách lỗi giao nhận MQTT khỏi lỗi camera, mô hình và kho mẫu. Khi chuyển sang điều khiển cửa, nhóm dùng LED để quan sát ngõ ra trong các thử nghiệm ban đầu.</p>
+
+<h2>1. Đường truyền và Web Console</h2>
+<div class="card table-wrap"><table>
+<thead><tr><th>Mốc</th><th>Công việc</th><th>Bằng chứng và giới hạn</th></tr></thead>
+<tbody>
+<tr><td>D1</td><td>Thử broker và môi trường đặt máy chủ</td><td>Hosting thử nghiệm từ chối kết nối ra cổng 8883. Backend chạy trên máy local và nhận yêu cầu HTTPS qua Cloudflare Tunnel.</td></tr>
+<tr><td>D2</td><td>Quy định topic và quyền theo tài khoản</td><td><a href="../../tests/mqtt-d2-2-2026-11-19.md">Bộ mô phỏng</a> kiểm tra lệnh, kết quả và giới hạn truy cập giữa các kit.</td></tr>
+<tr><td>D3</td><td>Tích hợp MQTT/TLS vào firmware</td><td><a href="../../tests/mqtt-d3-2-2026-11-20.md">Ngày 20/11</a>, MQTTX nhận 20/20 kết quả <code>flushed</code> cho lệnh LCD.</td></tr>
+<tr><td>D4</td><td>Gắn lệnh với bản ghi MariaDB, xử lý sự kiện từ bo</td><td><a href="../../tests/mqtt-d4-1-2026-11-23.md">Kiểm thử backend</a> đối chiếu trạng thái lệnh. Khi ghi sự kiện thất bại, máy chủ phải giữ lại khả năng gửi lại từ bo.</td></tr>
+<tr><td>D5</td><td>Thêm đăng nhập, ghép nối và kiểm tra chủ sở hữu</td><td><a href="../../tests/mqtt-d5-hardware-2026-11-24.md">Thử trên bo ngày 24/11</a> nối thao tác web với bản tin MQTT và phản hồi từ kit.</td></tr>
+<tr><td>D6</td><td>Đưa web ra ngoài mạng nội bộ</td><td><a href="../../tests/mqtt-d6-domain-4g-2026-11-25.md">Ngày 25/11</a>, điện thoại dùng mạng di động gửi thành công 10/10 lệnh LCD. Thời gian từ gửi đến xác nhận khoảng 1,08–1,23 giây.</td></tr>
+<tr><td>D7</td><td>Kiểm tra độ ổn định trong hai giờ</td><td>CLI có chế độ gửi 100 lượt cách nhau 72 giây. Chưa có biên bản hoàn tất cả đợt trong các tài liệu đã đối chiếu.</td></tr>
+</tbody></table></div>
+
+<h2>2. Tích hợp nhận diện trên ESP32-S3</h2>
+<p><b>B0 và B1.</b> Nhóm giới hạn các phép toán ESP-DL được liên kết vào ứng dụng để vừa phân vùng OTA. Ngày 30/11, bo chạy mô hình với ảnh mẫu trước khi dùng camera. Phép thử này kiểm tra khả năng nạp mô hình và trích đặc trưng độc lập với ánh sáng thực tế.</p>
+<p><b>B2 và B3.</b> Ngày 01/12, nhóm kiểm tra cảm biến OV3660 và thứ tự byte của khung hình. Ngày 02/12, chương trình thử FaceService nhận đúng cùng một người trong 5/5 lượt, trả kết quả không chắc chắn khi hai danh tính có mẫu trùng và giữ đúng mã mẫu sau thao tác xóa, thêm. Năm lượt của một người chưa đủ để suy ra độ chính xác trên quần thể.</p>
+<p><b>B4.</b> Ngày 03/12, nhóm dành 256 KiB cuối flash cho kho mẫu và kiểm tra lưu trữ trên bo. Các ca mô phỏng flash kiểm tra thêm trường hợp bản ghi hỏng hoặc quá trình ghi bị gián đoạn. Tách hai loại thử nghiệm giúp tránh quy kết kết quả mô phỏng cho tình huống mất nguồn vật lý.</p>
+<p><b>B5.</b> Từ 04/12, firmware chuyển sự kiện nhận diện sang MQTT, backend lưu kết quả, web quản lý liên kết giữa người và mẫu. LCD hiển thị tên tại kit. Các thay đổi sau đó bổ sung xét quyền theo người và tự mở cửa. Ngày 16/12, một lượt nhận diện đúng dẫn đến lệnh tự mở và chuông trên bo thử.</p>
+<p>Chi tiết thí nghiệm nằm ở mục 34–44 của <a href="../../plans/ke-hoach-ket-noi-server-rieng.md">sổ tiến độ</a>.</p>
+
+<h2>3. Build và kiểm thử liên tục</h2>
+<p>CLI tra mã firmware trong <a href="../../../config/firmware.json">danh mục cấu hình</a>. Lệnh build tạo ứng dụng theo cấu hình đã chọn. Lệnh verify đối chiếu tệp đầu ra, kích thước và các điều kiện của cấu hình. Cả hai bước đều thực hiện được khi không có bo.</p>
+<div class="card table-wrap"><table>
+<thead><tr><th>Kiểm tra</th><th>Điều có thể kết luận</th></tr></thead>
+<tbody>
+<tr><td><code>./iot test host</code></td><td>Kiểm tra logic C++, portal và phép đo MQTT giả lập. Trình kiểm tra bộ nhớ phát hiện một số lỗi truy cập vùng nhớ trong chương trình thử.</td></tr>
+<tr><td><code>./iot test database</code></td><td>Khởi tạo MariaDB tạm qua socket riêng để thử migration, quyền truy cập, giao dịch và xử lý sự kiện. AH01 và AH02 kiểm tra lịch sử và ranh giới ngày Việt Nam.</td></tr>
+<tr><td><code>npm run build</code> và <code>npm run test:ui</code> trong Kit Console</td><td>TypeScript kiểm tra kiểu, Vite đóng gói web. Chromium dùng API giả để kiểm tra thao tác, lỗi tải và bố cục.</td></tr>
+<tr><td><code>./iot verify kit_console --profile secure</code></td><td>Kiểm tra sản phẩm build của cấu hình bảo mật. Cần thêm log khởi động và kết quả thực thi để đánh giá bo.</td></tr>
+</tbody></table></div>
+<p><a href="../../../.github/workflows/ci.yml">Quy trình CI</a> cài phụ thuộc theo tệp khóa và kiểm tra các gói dùng khi vận hành. Kết quả rà soát ngày 16/12 được ghi trong <a href="../../tests/kit-console-2026-12-16.md">bảng lỗi Kit Console</a>.</p>
+
+<h2>4. Cập nhật firmware và khôi phục</h2>
+<p>Script <code>flash-kit-app-only.sh</code> chỉ ghi ứng dụng tại <code>ota_0</code>. Trước và sau khi ghi, script đối chiếu SHA-256 vùng bảo vệ gồm bootloader, bảng phân vùng, NVS, dữ liệu chọn ô khởi động và cấu hình vô tuyến. Với bo đã chuyển sang NVS mã hóa, các bản cập nhật tiếp theo phải tương thích với cấu hình bảo mật đang dùng.</p>
+<p>Ngày 15/12, bản 0.1.1-sec15 trên <code>ota_0</code> nhận bản 0.1.2-sec15 qua Wi-Fi. Máy chủ ghi nhận hoàn tất sau 136,6 giây kể từ phản hồi tạo tác vụ. Sau khởi động lại, <code>ota_1</code> ở trạng thái hợp lệ, số thứ tự 6. Kho mặt mã hóa khớp từng byte trước và sau cập nhật. Lần đo này không thử tác động chốt.</p>
+<p>Ở thời điểm đó, việc chuyển về <code>ota_0</code> cần đi qua OTA chính thức bằng ảnh bảo mật tương thích. Không ghi đè ô này qua USB khi <code>ota_1</code> đang chạy.</p>
+
+<h2>5. Đối chiếu trên bo ngày 16/12</h2>
+<p>Trong lượt thử đầu, bo chạy 0.1.2-sec15. Máy chủ ghi nhận lệnh tự mở lúc 14:50:28 và lệnh khóa thủ công lúc 14:51:53. Chủ kit nghe rõ chuông mở thành công. Dữ liệu kho có hai người, mỗi người đủ năm góc. Thử nghiệm ba khung dùng chính người đã đăng ký nghiêng mặt, nên chưa thay thế được phép thử với người lạ.</p>
+<p>Sau đó, nhóm chuyển về <code>ota_0</code> qua OTA chính thức bằng bản secure chẩn đoán, rồi nạp bản secure tối ưu 0.1.0 vào ô này qua script bảo vệ. Kho vẫn có 10 mẫu. Khối trống liên tục của RAM nội và DMA tăng từ 31 lên 86 KiB. Trong 601,34 giây đo lại, không ghi nhận lỗi cấp phát. Kiểm tra UART vẫn không đạt vì PSRAM trống cuối lượt giảm 228 B so với đầu lượt.</p>
+<p>Xem <a href="02-phan-cung-kit.html#ram-1612">bảng trước và sau tối ưu</a> và <a href="../../tests/nghiem-thu-kit-2026-12-16.md">biên bản nghiệm thu</a>. Các tình huống còn thiếu gồm quyền bị thu hồi, người chưa đăng ký, nhận diện liên tục và khóa cơ khí thật.</p>
+<nav class="pager" aria-label="Chuyển trang"><a href="03-thiet-ke-chi-tiet.html">← 03 Thiết kế chi tiết</a><a href="index.html">Mục lục →</a></nav>
+</main>
+</body>
+</html>

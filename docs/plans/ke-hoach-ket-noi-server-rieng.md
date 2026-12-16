@@ -4,7 +4,9 @@
 
 Ngày chốt: 12/11/2026. Phần kế hoạch ban đầu được giữ làm căn cứ thiết kế; tiến độ phần mềm ở mục 8, tiến độ sao lưu/nạp/kiểm thử bo ở mục 9 và hợp nhất schema project ở mục 11, vận hành PostgreSQL local/kit thật ở mục 12 và chuyển MariaDB ở mục 13 (mục 10 ghi phương án PostgreSQL ban đầu, đã được thay thế). Các lựa chọn SQLite trong kế hoạch ban đầu là lịch sử, đã lần lượt được thay bằng PostgreSQL rồi MariaDB ở mã hiện tại. Việc lưu kế hoạch ban đầu không tự cấp quyền ghi flash; phiên phần cứng tiếp theo được người dùng yêu cầu rõ ràng.
 
-Cập nhật 15/12/2026. [CLI, kiểm thử tích hợp và OTA trên kit Nấc 1](../tests/kit-cli-ota-2026-12-15.md). Kit đang chạy `ota_1` với profile `secure`. Cần đo lại bộ nhớ sau khi mô hình trích xuất embedding.
+Cập nhật 16/12/2026. [Biên bản mới nhất](../tests/nghiem-thu-kit-2026-12-16.md) ghi nhận bản secure trên `ota_0`, khối RAM liên tục 86 KiB và chênh lệch PSRAM −228 B.
+
+Ngày 15/12/2026. [CLI, kiểm thử tích hợp và OTA trên kit Nấc 1](../tests/kit-cli-ota-2026-12-15.md). Kit khi đó chạy `ota_1` với profile `secure`. Cần đo lại bộ nhớ sau khi mô hình trích xuất embedding.
 
 ## 1. Mục tiêu và quyết định đã chốt
 
@@ -966,3 +968,35 @@ Chưa chạy P1–P14 trên broker. Cần tách mật khẩu thử để tránh 
 ### 15-12-2026 — Đo reset trên kit-01
 
 [MQTT-28 và MQTT-30](../tests/mqtt-security-review-2026-12-15.md) có bằng chứng một phần tại `.local/bo-mqtt.85os6IVz/`. Sau một lần khởi động, boot ID đổi, app secure 0.1.2-sec15 trên ota_1 VALID, 12 presence trực tiếp đều báo locked. Lượt sau ghi nhận lệnh mở thủ công đúng phiên mới. UART có cảnh báo bộ nhớ, không ghi nhận OOM. Không đổi Wi-Fi, MQTT, ACL hay firmware. Cần portal thử và phương án khôi phục để đo lỗi đăng nhập, kiểm tra lệnh của phiên cũ trên ID thử và chốt lại kỳ vọng TC-25b trước khi ngắt mạng thử.
+
+### 16/12/2026 — Hoàn thiện giao diện Kit Console và báo cáo
+
+Đã thống nhất giờ Việt Nam giữa bộ lọc, biểu đồ và sự kiện. Tổng quan cảnh báo khi thiếu kết nối và có nút thử lại. Lịch sử báo lỗi danh sách người dùng. Đã bỏ tiêu đề phụ Khuôn mặt trên điện thoại. Build đạt, Chromium đạt 12/12 với API giả, kiểm tra 34 ảnh ở 375 và 1440 px. Hai trang [thiết kế](../reports/tong-ket/03-thiet-ke-chi-tiet.html) và [triển khai](../reports/tong-ket/04-trien-khai.html) mở được offline ở cả hai kích thước.
+
+Trên Mac, test MQTT ưu tiên OpenSSL Homebrew. MariaDB tạm 10.6 và 10.11 từng dừng với signal 11 trong hai lượt chạy song song. Script chạy tuần tự trên macOS. Cả 10.11.20 và 10.6.28 mặc định đều đạt 259/259 với cách chạy này. Xem [bảng lỗi và kết quả kiểm tra](../tests/kit-console-2026-12-16.md).
+
+Chưa có cổng USB-UART trong phiên này. Không nạp firmware hay điều khiển cửa. Bước tiếp theo là xác nhận trạng thái bo, thử loa, năm góc, ba khung, tự mở với ngõ ra thử và đo ít nhất 600 giây sau mốc mfn_ready. Rà các cảnh báo phụ thuộc và thử lại tình huống mất mạng theo kế hoạch cửa v2.
+
+### 16/12/2026 — Nghiệm thu trên bo sau khi kết nối USB
+
+[Biên bản đo](../tests/nghiem-thu-kit-2026-12-16.md) ghi nhận chuông khi mở, lệnh tự mở và khóa lại trên ngõ ra thử. Kho có hai ID đủ năm góc, không đăng ký lại. Đã quan sát ba khung không khớp và sự kiện người lạ khi người đã đăng ký nghiêng mặt. Chưa thử người khác hoặc quyền thu hồi.
+
+Sau lần ngắt USB, đo lại 601,41 giây với 21 mẫu. Không OOM nhưng cổng bộ nhớ không đạt vì khối RAM nội và DMA đều 31.744 B, PSRAM trống tăng 40 B. Cần đo theo giai đoạn cấp phát và khi nhận diện liên tục. Kết thúc ở trạng thái locked. Không thay firmware hay quyền.
+
+### 16/12/2026 — Chẩn đoán phân mảnh RAM nội (`31.744 B`), `ALWAYSINTERNAL=0` và bật/tắt Portal động
+
+- Đã thêm `heap_caps_print_heap_info(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)` ở 6 mốc boot và ngay sau `mfn_ready`, thêm `largest_main` vào `memory_monitor::sample()` và đo thời gian nhận diện (`detect_ms`, `extract_ms`, `total_ms`) trong `face_worker.cpp`.
+- Kiểm tra chỉ-đọc `otadata` xác nhận `ota_1 VALID (seq 6)` đang active (`0.1.2-sec15`). Đã đưa ảnh `secure` chẩn đoán qua 1 lượt OTA chính thức (`212,8 s`) để chuyển ô boot về **`ota_0 VALID`** (kho 10 mẫu `epoch 8, generation 2` giữ nguyên). Log `after_mfn_ready` chứng minh gốc `TD-B0-1`: do `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=2048`, hàng nghìn đối tượng C++ nhỏ của ESP-DL (`+1.738` khối, `228` lỗ phân mảnh) ép vào vùng chính `0x3fca6180`, kéo khối liền lớn nhất xuống chỉ còn `18.944 B`; `httpd` + `portal_dns` chiếm thêm `14.292 B`; vùng dự phòng 32 KiB `0x3fcad318` gánh `30.720 B` DMA camera nên `largest_*` rơi sang vùng DRAM phụ `0x3fcf0000` cố định ở `31.744 B`.
+- Đã triển khai cả hai hướng tối ưu: hạ `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0` trong `firmware/kit-console/sdkconfig.face.defaults` và chuyển `httpd` + `portal_dns` sang vòng đời động theo `portal(bool enabled)` (`dns_stop()` / `http_stop()`). Giữ nguyên toàn bộ pinout màn hình/loa (`test_pinout.py` 2/2). Host (`./iot test host`, `test_kit_memory.py` 8/8), `clang-format` và build/verify cả 4 profile (`default`, `mqtt`, `face`, `secure`) đều đạt.
+- Nạp bản `secure` mới (`3.628.016 B`, SHA-256 `3891856a35eba4b22543ff4c41d8ffc3644df1ab53c08b157217532b56759c1e`) vào `ota_0 (0x20000)` qua `scripts/flash-kit-app-only.sh --confirm-app-only --require-mqtt` (verify OK, SHA-256 vùng bảo vệ `0x00000–0x1FFFF` trùng khớp 100%, sao lưu `.local/kit-console/flash-guard-Hdi0UgLq/`).
+- Đo thực tế trên bo (`.local/logs/2026-12-16-heapdiag/after-opt-mfn.log`, `uart-10min-opt-2.log`, 21 mẫu / `601,34 s` sau `mfn_ready` ở `9,14 s`):
+  - **Giải quyết dứt điểm `TD-B0-1`:** `min_internal = 182.371 B` (`+100 KiB`), `free_internal = 183.007 B`, **`largest_internal = largest_dma = largest_main = 88.064 B`** (vượt xa ngưỡng 50 KiB / 36 KiB), `0x3fca61e0` giảm từ `228` xuống `3` lỗ phân mảnh, vùng dự phòng DMA 32 KiB còn trống `0 B` allocated, `pressure = NORMAL`, `oom_cnt = 0`, stack HWM các task `5.740 / 3.024 / 6.352 B` (đều `≥ 1.536 B`).
+  - **Tốc độ nhận diện khuôn mặt:** `detect_ms = 51–62 ms`, `extract_ms = 397–438 ms`, tổng **`total_ms = 453–498 ms/khung`** (khung đầu kèm lazy-load `555–556 ms`), gần như không đổi so với trước (`490–500 ms`).
+  - **Lưu ý `TD-B0-2`:** `free_psram` dao động phẳng giữa `3.069.264 B` (rỗi) và `3.069.004 B` (`−260 B` tức thời khi có gói MQTT đang bay, tự hồi về `3.069.264 B` sau PUBACK), nhưng `verify-kit-memory-uart.py` báo FAIL vì kiểm tra tuyệt đối `drift == 0` (`−228 B` giữa mẫu đầu và mẫu cuối).
+- Đã kiểm chứng trên bo thật: giữ `BOOT` 3 giây mở Portal động (`Kit-xxxx` / `192.168.4.1`), truy cập được trang cấu hình và gửi biểu mẫu MQTT qua `httpd` + `portal_dns` (Portal giữ mở đến khi reboot theo Cách B). Chưa kiểm thử đóng/mở lặp lại nhiều vòng trong cùng một lần boot và chưa chỉnh ngưỡng dao động tức thời `TD-B0-2` trong `verify-kit-memory-uart.py`. Bước tiếp theo là rà lại quy tắc `psram_drift_bytes` (`TD-B0-2`).
+
+### 16/12/2026 — Đối chiếu số liệu sau tối ưu và kiểm thử cuối ngày
+
+Đã cập nhật [biên bản trên bo](../tests/nghiem-thu-kit-2026-12-16.md) và [bảng so sánh RAM](../reports/tong-ket/02-phan-cung-kit.html#ram-1612). Bản secure 0.1.0 đạt ngưỡng RAM nội và DMA. Chạy lại bộ kiểm tra trên log 601,34 giây vẫn báo không đạt do PSRAM lệch −228 B. Giữ nguyên tiêu chí, chưa xử lý TD-B0-2. Hai ảnh LED đã bỏ metadata và không hiển thị tên.
+
+Bộ local đạt 7/7 bước, gồm 259/259 ca MariaDB và 35/35 ca MQTT. Chromium đạt 12/12. Build Face và kiểm tra ngân sách tĩnh đạt. Log ở `.local/kit-console/auto-test-2026-12-16T09-18-14Z/`. Cần phân biệt kết quả này với CI GitHub trên commit cũ. Đã chỉnh định dạng C++ và đặt giá trị mặc định cho `Ack::door`. Kết quả sau chỉnh sửa ở `.local/kit-console/auto-test-2026-12-16T09-41-41Z/`.

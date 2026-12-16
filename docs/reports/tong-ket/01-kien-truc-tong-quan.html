@@ -17,7 +17,7 @@
   </nav>
 
   <h1>01. Kiến trúc tổng quan</h1>
-  <p class="meta">Nguồn: <code>docs/explanation/tong-quan.md</code>, <code>docs/plans/ke-hoach-mqtt-cloud-va-nhan-dien.md</code>, <code>docs/reference/kit-console-mqtt-protocol.md</code>, sổ tiến độ <code>docs/plans/ke-hoach-ket-noi-server-rieng.md</code> · Cập nhật 14/12/2026</p>
+  <p class="meta">Nguồn: <code>docs/explanation/tong-quan.md</code>, <code>docs/plans/ke-hoach-mqtt-cloud-va-nhan-dien.md</code>, <code>docs/reference/kit-console-mqtt-protocol.md</code>, sổ tiến độ <code>docs/plans/ke-hoach-ket-noi-server-rieng.md</code>, mã nguồn <code>tools/kit-console/src/</code> · Cập nhật 16/12/2026</p>
   <p class="lead">Hệ thống chia làm bốn phần: Web, Backend, MQTT broker và bo ESP32-S3. Bo nhận diện khuôn mặt ngay trên chip, nên ảnh và vector khuôn mặt không rời khỏi bo. Backend giữ quyền truy cập và quyết định có mở cửa hay không. Bo chỉ mở ngõ ra khóa khi nhận lệnh hợp lệ, còn hạn, đúng phiên khởi động. Mất kết nối máy chủ thì bo vẫn nhận diện và hiện tên, nhưng cửa không tự mở.</p>
 
   <div class="kpis">
@@ -32,7 +32,7 @@
   <ul class="plain">
     <li><b>Nhận diện tại kit.</b> Không gửi ảnh khuôn mặt lên máy chủ mỗi lần có người đứng trước cửa. Vector đặc trưng vẫn là dữ liệu sinh trắc nên chỉ lưu trong phân vùng <code>face_store</code> trên flash của kit.</li>
     <li><b>Điều khiển được từ mạng khác.</b> Kit chủ động kết nối ra broker, nên không cần mở cổng router nơi đặt kit. Người quản lý vào web qua HTTPS từ điện thoại 4G/5G.</li>
-    <li><b>An toàn khi lỗi.</b> Lệnh có hạn dùng và gắn với phiên khởi động. Cửa tự khóa lại bằng timer trên kit, kể cả khi mất mạng giữa chừng.</li>
+    <li><b>An toàn khi lỗi.</b> Lệnh có hạn dùng và gắn với phiên khởi động. Với giao thức cửa v2, mất mạng khi đang mở thì ngõ ra vẫn giữ mở.</li>
   </ul>
 
   <h2>2. Phạm vi</h2>
@@ -46,8 +46,8 @@
         <tr><td>OTA qua Wi-Fi, tự kiểm 60 giây sau khi khởi động</td><td>Có</td><td><span class="tag ok">Đã nghiệm thu trên bo</span> <span class="tag warn">Chưa thử rollback thật</span></td></tr>
         <tr><td>Phát hiện, nhận diện khuôn mặt, kho mẫu bền vững</td><td>Có</td><td><span class="tag ok">Đã nghiệm thu trên bo</span></td></tr>
         <tr><td>Mở cửa từ xa</td><td>Có</td><td><span class="tag ok">Bậc A (LED) trên bo</span> <span class="tag warn">Chưa thử relay, khóa thật</span></td></tr>
-        <tr><td>Đăng ký 5 góc, xác nhận người lạ qua 3 khung, chuông loa</td><td>Có</td><td><span class="tag info">Đã test phần mềm</span></td></tr>
-        <tr><td>Tự mở cửa khi nhận diện đúng người có quyền</td><td>Có</td><td><span class="tag info">Đã test phần mềm</span></td></tr>
+        <tr><td>Đăng ký 5 góc, xác nhận qua 3 khung, chuông loa</td><td>Có</td><td><span class="tag info">Đã đối chiếu kho và log, nghe chuông mở thành công</span></td></tr>
+        <tr><td>Tự mở cửa khi nhận diện đúng người có quyền</td><td>Có</td><td><span class="tag ok">Đã thử trên bo với LED</span></td></tr>
         <tr><td>Mã PIN, cảm biến trạng thái cửa</td><td>Không, để mốc sau</td><td>Chưa làm</td></tr>
         <tr><td>Chống giả mạo (ảnh in, màn hình), Secure Boot, mã hóa flash</td><td>Không</td><td>Chưa làm, ghi ở trang 07</td></tr>
         <tr><td>Đồng bộ mẫu khuôn mặt giữa nhiều cửa (PA3 Hybrid)</td><td>Không, đã có kế hoạch</td><td>Chưa làm, ghi ở trang 08</td></tr>
@@ -87,7 +87,7 @@
         <text x="762" y="74">Backend Fastify</text><text class="sub" x="762" y="93">Node.js 22, REST, web</text><text class="sub" x="762" y="110">React, worker MQTT</text>
 
         <rect class="node" x="530" y="150" width="170" height="64" rx="6"/>
-        <text x="542" y="176">MariaDB</text><text class="sub" x="542" y="196">schema v9, Unix socket</text>
+        <text x="542" y="176">MariaDB</text><text class="sub" x="542" y="196">schema v10, Unix socket</text>
 
         <rect class="node info" x="750" y="290" width="176" height="72" rx="6"/>
         <text x="762" y="314">EMQX Serverless</text><text class="sub" x="762" y="333">MQTT 3.1.1, TLS 8883</text><text class="sub" x="762" y="350">ACL riêng từng kit</text>
@@ -108,7 +108,7 @@
         <text x="244" y="410">Phân vùng face_store</text><text class="sub" x="244" y="430">256 KiB, tối đa 32 mẫu</text>
 
         <rect class="node warn" x="492" y="384" width="196" height="64" rx="6"/>
-        <text x="504" y="410">Ngõ ra khóa GPIO14</text><text class="sub" x="504" y="430">tự khóa bằng timer</text>
+        <text x="504" y="410">Ngõ ra khóa GPIO14</text><text class="sub" x="504" y="430">giữ trạng thái mở</text>
 
         <path class="wire" d="M210,82 L268,82" marker-end="url(#ah)" marker-start="url(#ah)"/>
         <text class="edge" x="216" y="74">HTTPS</text>
@@ -149,8 +149,22 @@
         <tr><td>Broker</td><td>EMQX Serverless, MQTT 3.1.1 qua TLS</td><td>Chuyển lệnh, kết quả, trạng thái, sự kiện. ACL theo username, mỗi kit chỉ đọc ghi topic của mình</td><td>Cấu hình trên EMQX Cloud</td></tr>
         <tr><td>Backend</td><td>Node.js 22, Fastify 5, thư viện <code>mqtt</code> 4</td><td>Đăng nhập, CSRF, quyền sở hữu kit, quyết định mở cửa, outbox lệnh, nhận sự kiện và ACK sau COMMIT</td><td><code>tools/kit-console/src/</code></td></tr>
         <tr><td>Web Console</td><td>React 19, Vite 6, không tải font hay CDN ngoài</td><td>6 mục: Tổng quan, Lịch sử ra vào, Khuôn mặt, Cửa, Cập nhật OTA, Thiết bị</td><td><code>tools/kit-console/web/</code></td></tr>
-        <tr><td>Database</td><td>MariaDB, 9 migration <code>001</code>–<code>009</code></td><td>Tài khoản, kit, lệnh, sự kiện, mẫu khuôn mặt (chỉ metadata), quyền, lịch sử ra vào</td><td><code>database/mariadb/</code></td></tr>
+        <tr><td>Database</td><td>MariaDB, 10 migration <code>001</code>–<code>010</code></td><td>Tài khoản, kit, lệnh, sự kiện, mẫu khuôn mặt (chỉ metadata), quyền, lịch sử ra vào</td><td><code>database/mariadb/</code></td></tr>
         <tr><td>Truy cập công khai</td><td>Cloudflare Named Tunnel</td><td>Đưa <code>https://iot.vuquangthang.xyz</code> về <code>127.0.0.1:8080</code> trên máy Mac</td><td><code>scripts/kit-console-tunnel.sh</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>4.1. Tổ chức nội bộ Backend: Routing, Hooks, Xử lý lỗi và Phân lớp</h3>
+  <p>Backend chọn <b>Fastify 5</b> thay vì Express.js. Chuỗi xử lý request dùng vòng đời hook của Fastify và một bộ bắt lỗi tập trung để lỗi nghiệp vụ hoặc lỗi cơ sở dữ liệu không làm dừng tiến trình. Mã nguồn trong <code>tools/kit-console/src/</code> tổ chức phẳng theo mảng nghiệp vụ thay vì tách sẵn thành cây thư mục <code>routes/</code>, <code>controllers/</code>, <code>services/</code>, <code>repositories/</code>, <code>models/</code>, <code>validations/</code>.</p>
+  <div class="card table-wrap">
+    <table>
+      <thead><tr><th>Thành phần</th><th>Cách triển khai hiện tại</th><th>Mã nguồn</th><th>Ghi chú / Giới hạn</th></tr></thead>
+      <tbody>
+        <tr><td>Routing &amp; parse dữ liệu</td><td>Ánh xạ HTTP verb/URL và WebSocket bằng Fastify; parse JSON mặc định, bổ sung <code>addContentTypeParser("application/octet-stream")</code> cho tải tệp firmware OTA và giới hạn dung lượng qua <code>bodyLimit</code></td><td><code>src/server.ts</code></td><td>Toàn bộ route đang khai báo tập trung trong một tệp (khoảng 700 dòng)</td></tr>
+        <tr><td>Middleware / Lifecycle hooks</td><td>Dùng <code>onRequest</code> gắn header bảo mật (CSP, <code>nosniff</code>, <code>Referrer-Policy</code>), kiểm cookie phiên, <code>Origin</code> và CSRF cho <code>/api/admin/*</code>, <code>/api/kits/*</code>, <code>/api/auth/logout</code>; <code>preValidation</code> xác thực WebSocket; <code>onResponse</code> gọi <code>sweepNow()</code></td><td><code>src/server.ts</code>, <code>src/auth.ts</code></td><td>Không dùng plugin CORS vì Web Console chạy cùng origin qua <code>@fastify/static</code>; HTTP logger của Fastify đang tắt (<code>logger: false</code>)</td></tr>
+        <tr><td>Xử lý lỗi tập trung</td><td>Dùng <code>app.setErrorHandler((error, req, reply) =&gt; …)</code> (vai trò tương đương middleware 4 tham số của Express) bắt lỗi từ route/service/store, ánh xạ mã lỗi sang HTTP status (<code>400</code>–<code>507</code>) và thông báo tiếng Việt</td><td><code>src/server.ts</code></td><td>Không trả stack trace ra client; giữ tiến trình chạy ổn định khi DB tạm gián đoạn (<code>503</code>)</td></tr>
+        <tr><td>Phân lớp nghiệp vụ, dữ liệu &amp; kiểm tra đầu vào</td><td>Handler trong <code>server.ts</code> giữ mỏng, chuyển xử lý sang các module nghiệp vụ (<code>service.ts</code>, <code>auth.ts</code>, <code>door.ts</code>, <code>face.ts</code>, <code>access.ts</code>, <code>ota.ts</code>); quản lý pool MariaDB qua <code>store.ts</code>; kiểm tra dữ liệu dùng chung qua <code>protocol.ts</code> (<code>record</code>, <code>identifier</code>, <code>text</code>)</td><td><code>src/service.ts</code>, <code>src/store.ts</code>, <code>src/protocol.ts</code></td><td>Chưa tách riêng thư mục <code>repositories/</code>, <code>models/</code>, <code>validations/</code>; các module nghiệp vụ và một vài route vẫn gọi trực tiếp <code>store.query()</code></td></tr>
       </tbody>
     </table>
   </div>
@@ -189,7 +203,7 @@
         <li>Đủ 5 góc thì ghi một lần vào <code>face_store</code>. Thiếu một góc thì không ghi gì.</li>
         <li>Kit gửi <code>face.command_result</code>. Backend lưu metadata, không lưu vector.</li>
       </ol>
-      <p class="caption"><span class="tag info">Đã test phần mềm</span> Chưa nghiệm thu luồng 5 góc trên bo.</p>
+      <p class="caption">Ngày 16/12, kho có hai ID đủ năm góc. Cả hai lệnh đăng ký trước đó đều hoàn tất. Nhóm giữ nguyên các mẫu đã có.</p>
     </div>
     <div class="card">
       <h3>6.3. Cập nhật firmware qua OTA</h3>
@@ -208,7 +222,7 @@
     <table>
       <thead><tr><th>Tình huống</th><th>Hệ thống làm gì</th><th>Bằng chứng</th></tr></thead>
       <tbody>
-        <tr><td>Mất Wi-Fi khi cửa đang mở</td><td>Timer trên kit vẫn tự khóa đúng hạn</td><td><span class="tag ok">Bậc A, 09/12</span></td></tr>
+        <tr><td>Mất Wi-Fi khi cửa đang mở</td><td>Ngõ ra giữ mở, kết nối lại cũng không tự khóa</td><td><span class="tag info">Giao thức cửa v2</span></td></tr>
         <tr><td>Lệnh mở cửa đến muộn, phát lại hoặc gửi cho phiên khởi động cũ</td><td>Từ chối <code>expired</code>, <code>wrong_boot_id</code>. Lệnh trùng ID chỉ trả lại kết quả cũ, không mở lần nữa</td><td><span class="tag ok">Bậc A, 09/12</span></td></tr>
         <tr><td>Kit mất kết nối máy chủ hoặc broker</td><td>Vẫn nhận diện và hiện tên trên LCD. Sự kiện nằm trong hàng đợi KFEO trên flash (28 chỗ, giữ 24 giờ) và gửi lại khi có mạng. Cửa không tự mở vì không có đường quyết định offline</td><td><span class="tag info">Đã test phần mềm</span></td></tr>
         <tr><td>Backend khởi động lại</td><td>Không phát lại lệnh LCD đã hết hạn</td><td><span class="tag ok">D6, 25/11</span></td></tr>
@@ -225,7 +239,7 @@
     <li><b>Một máy chủ.</b> Backend và MariaDB chạy trên một máy Mac. Máy tắt thì web không vào được và cửa không tự mở. Kit vẫn nhận diện, xếp sự kiện chờ gửi.</li>
     <li><b>Mẫu khuôn mặt nằm trên từng kit.</b> Thêm cửa thứ hai phải đăng ký lại. Kế hoạch đồng bộ PA3 Hybrid ở trang 08.</li>
     <li><b>Ngưỡng nhận diện chưa hiệu chuẩn đủ.</b> Đang dùng <code>match_threshold = 0,55</code>, <code>match_margin = 0,08</code>. Chưa đo tỷ lệ nhận đúng, nhận sai trên nhiều người.</li>
-    <li><b>Bảo vệ phần cứng còn tắt.</b> Secure Boot và Flash Encryption chưa bật. Ai cầm được bo có thể đọc flash.</li>
+    <li><b>Bảo vệ dữ liệu.</b> Bản secure mã hóa NVS và kho mẫu bằng khóa dẫn xuất từ HMAC. Secure Boot và mã hóa toàn bộ flash chưa bật.</li>
   </ul>
 
   <nav class="pager" aria-label="Chuyển trang">
@@ -245,8 +259,8 @@ seq("c-seq-mo-cua",
     { from: "be", to: "db", text: "Ghi lịch sử và lệnh cửa, 1 transaction" },
     { from: "be", to: "kit", text: "event-acks (sau COMMIT)", dashed: true },
     { from: "be", to: "kit", text: "commands: door.unlock, hạn 10 giây" },
-    { from: "kit", text: "Kiểm hạn, phiên; bật GPIO14, hẹn giờ khóa" },
-    { from: "kit", to: "be", text: "results: triggered, rồi completed" },
+    { from: "kit", text: "Kiểm hạn, phiên và kích ngõ ra" },
+    { from: "kit", to: "be", text: "results: triggered" },
     { from: "be", to: "db", text: "Cập nhật trạng thái lệnh" }
   ]);
 </script>
