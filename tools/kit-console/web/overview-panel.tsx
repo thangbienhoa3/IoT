@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { api, atTime, errorText, pollVisible } from "./api.js";
+import { api, atTime, dayVN, timeVN, errorText, pollVisible } from "./api.js";
 import { AlertCircleIcon, FaceIcon, MonitorIcon } from "./icons.js";
 import {
   type AccessItem,
@@ -47,8 +47,8 @@ const value = (p: Point, key: (typeof stack)[number]["key"]) =>
 function tick(p: Point, bucket: Stats["bucket"]) {
   const d = new Date(p.t);
   return bucket === "hour"
-    ? `${d.getHours()} giờ`
-    : d.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit" });
+    ? `${Number(timeVN(d).slice(0, 2))} giờ`
+    : dayVN(d).slice(0, 5);
 }
 
 // Hai đầu trục luôn hiện. CSS bật thêm mốc khi đủ chỗ.
@@ -76,7 +76,7 @@ function recentGroups(items: AccessItem[]) {
       last.item.result === item.result &&
       last.item.duration_ms === item.duration_ms &&
       Date.parse(last.item.at) - Date.parse(item.at) <= 30000 &&
-      new Date(last.item.at).toDateString() === new Date(item.at).toDateString()
+      dayVN(new Date(last.item.at)) === dayVN(new Date(item.at))
     ) {
       last.count++;
     } else {
@@ -104,7 +104,7 @@ function RecentEvent({ item, count }: { item: AccessItem; count: number }) {
     ? (item.duration_ms / 1000).toLocaleString("vi-VN") + " s"
     : "";
   const [time, date] = atTime(item.at).split(" ");
-  const today = new Date(item.at).toDateString() === new Date().toDateString();
+  const today = dayVN(new Date(item.at)) === dayVN(new Date());
   const uncertain = item.result === "unconfirmed";
   let detail = result;
   if (item.result === "opened" && duration)
@@ -140,9 +140,11 @@ function RecentEvent({ item, count }: { item: AccessItem; count: number }) {
 
 export function OverviewPanel({
   deviceId,
+  online,
   endSession,
 }: {
   deviceId: string;
+  online: boolean;
   endSession: () => void;
 }) {
   const heading = useId();
@@ -150,6 +152,7 @@ export function OverviewPanel({
   const [range, setRange] = useState<Range>("today");
   const [stats, setStats] = useState<{ key: string; value: Stats }>();
   const [recent, setRecent] = useState<AccessItem[]>();
+  const [retry, setRetry] = useState(0);
   const [error, setError] = useState("");
   const key = `kits/${deviceId}/access/stats?range=${range}`;
 
@@ -175,7 +178,7 @@ export function OverviewPanel({
         }
         return 10000;
       }),
-    [key, deviceId, endSession],
+    [key, deviceId, endSession, retry],
   );
 
   const data = stats?.key === key ? stats.value : undefined;
@@ -208,12 +211,21 @@ export function OverviewPanel({
         </div>
       </div>
 
+      {!online && (data || recent) && (
+        <p role="status" className="alert alert-warn">
+          Chưa có kết nối mới với kit. Số liệu đã lưu có thể thiếu các sự kiện gần đây.
+        </p>
+      )}
       {error && (
-        <div role="alert" className="alert alert-error">
+        <div role="alert" className="alert alert-error access-error">
           <span className="alert-content">
             <AlertCircleIcon />
-            <span>{error}</span>
+            <span>{error} Trang sẽ tự thử lại sau 10 giây.</span>
           </span>
+          <button type="button" className="btn btn-secondary btn-sm"
+            onClick={() => { setError(""); setRetry(n => n + 1); }}>
+            Thử lại
+          </button>
         </div>
       )}
       {!data ? (

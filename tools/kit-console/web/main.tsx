@@ -951,11 +951,9 @@ function Dashboard({
               }
               className="tab-panel"
             >
-              {compact && currentMore?.id === "face" && (
-                <h3 className="section-title">{currentMore.label}</h3>
-              )}
               {effectiveTab === "overview" && (
                 <OverviewPanel
+                  online={fresh && device.presence === "online"}
                   key={device.id}
                   deviceId={device.id}
                   endSession={endSession}
