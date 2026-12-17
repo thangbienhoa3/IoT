@@ -1000,3 +1000,9 @@ Sau lần ngắt USB, đo lại 601,41 giây với 21 mẫu. Không OOM nhưng c
 Đã cập nhật [biên bản trên bo](../tests/nghiem-thu-kit-2026-12-16.md) và [bảng so sánh RAM](../reports/tong-ket/02-phan-cung-kit.html#ram-1612). Bản secure 0.1.0 đạt ngưỡng RAM nội và DMA. Chạy lại bộ kiểm tra trên log 601,34 giây vẫn báo không đạt do PSRAM lệch −228 B. Giữ nguyên tiêu chí, chưa xử lý TD-B0-2. Hai ảnh LED đã bỏ metadata và không hiển thị tên.
 
 Bộ local đạt 7/7 bước, gồm 259/259 ca MariaDB và 35/35 ca MQTT. Chromium đạt 12/12. Build Face và kiểm tra ngân sách tĩnh đạt. Log ở `.local/kit-console/auto-test-2026-12-16T09-18-14Z/`. Cần phân biệt kết quả này với CI GitHub trên commit cũ. Đã chỉnh định dạng C++ và đặt giá trị mặc định cho `Ack::door`. Kết quả sau chỉnh sửa ở `.local/kit-console/auto-test-2026-12-16T09-41-41Z/`.
+
+### 17/12/2026 — Kiểm tra dao động PSRAM (TD-B0-2)
+
+Bộ kiểm tra UART giữ số chênh đầu và cuối phiên để đối chiếu. Khi đánh giá, bộ kiểm tra xét mức nền, trung vị, độ sâu và thời gian sụt PSRAM. Cả 10 ca kiểm thử bộ nhớ đều đạt. Log ngày 16/12 dài 601,34 giây và log rỗi ngày 17/12 dài 631,50 giây đều đạt với mức sụt tối đa 260 B.
+
+Log có tải ngày 17/12 chưa đạt. Trong 635,22 giây giữa hai mẫu bộ nhớ đầu và cuối có 138 lượt nhận diện, có khoảng trống 197 giây. Không ghi nhận OOM. PSRAM sụt tối đa 2.328 B, vượt ngưỡng 2.048 B và 21 mẫu cuối đều thấp hơn mẫu đầu. Chưa đủ dữ liệu để kết luận rò rỉ. Giữ nguyên ngưỡng và đo lại với tải đều trước khi nghiệm thu dài hạn G4.

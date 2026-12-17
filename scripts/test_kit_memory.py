@@ -114,6 +114,11 @@ class UartMemoryTests(unittest.TestCase):
         self.samples = [sample(ms) for ms in range(60000, 660001, 30000)]
         self.measure = uart_gate["measure"]
 
+    def samples_with_psram(self, values):
+        self.assertEqual(len(values), len(self.samples))
+        return [line.replace("free_psram=2621440", f"free_psram={value}")
+                for line, value in zip(self.samples, values)]
+
     def test_jsonl_uses_steady_state_window(self):
         lines = [json.dumps({"line": f"\x1b[0;32m{line}\x1b[0m"}) for line in self.warmup + self.samples]
         report, failures = self.measure(lines, jsonl=True)
@@ -122,11 +127,67 @@ class UartMemoryTests(unittest.TestCase):
         self.assertEqual(report["psram_drift_bytes"], 0)
 
     def test_limits_and_drift(self):
-        self.samples[3] = self.samples[3].replace("largest_dma=36864", "largest_dma=36863")
-        self.samples[-1] = self.samples[-1].replace("free_psram=2621440", "free_psram=2621439")
-        report, failures = self.measure(self.warmup + self.samples)
+        samples = self.samples_with_psram([2621440] * 19 + [2621439, 2621439])
+        samples[3] = samples[3].replace("largest_dma=36864", "largest_dma=36863")
+        report, failures = self.measure(self.warmup + samples)
         self.assertEqual(report["psram_drift_bytes"], -1)
-        self.assertEqual(len(failures), 3)
+        self.assertEqual(report["psram_trailing_dip_samples"], 2)
+        self.assertIn("largest_dma=36863 B < 36864 B", failures)
+        self.assertIn("free_psram=2621439 B < 2621440 B", failures)
+        self.assertTrue(any("2 mẫu cuối liên tiếp" in msg for msg in failures))
+
+    def test_psram_transient_mqtt_dips_and_early_release_pass(self):
+        opt2_pattern = [
+            3069232, 3069260, 3069260, 3069264, 3069264, 3069264, 3069264,
+            3069264, 3069264, 3069004, 3069004, 3069264, 3069264, 3069264,
+            3069264, 3069264, 3069264, 3069264, 3069264, 3069264, 3069004,
+        ]
+        cases = (
+            ("flat_zero", [2621440] * 21, 0, 0, 0),
+            ("early_release_20", [3141068] * 4 + [3141088] * 17, 20, 0, 0),
+            ("early_release_40", [3128092] * 3 + [3128132] * 18, 40, 0, 0),
+            ("mqtt_opt2_pattern", opt2_pattern, -228, 260, 2),
+            ("first_sample_dip", [3069004] + [3069264] * 20, 260, 0, 0),
+            ("boundary_2048_dip", [2623488] * 10 + [2621440] + [2623488] * 10, 0, 2048, 1),
+        )
+        for name, values, drift, max_dip, max_streak in cases:
+            with self.subTest(name=name):
+                report, failures = self.measure(self.warmup + self.samples_with_psram(values))
+                self.assertEqual(failures, [])
+                self.assertEqual(report["psram_drift_bytes"], drift)
+                self.assertGreaterEqual(report["psram_baseline_drift_bytes"], 0)
+                self.assertGreaterEqual(report["psram_median_drift_bytes"], 0)
+                self.assertEqual(report["psram_max_transient_dip_bytes"], max_dip)
+                self.assertEqual(report["psram_max_dip_streak"], max_streak)
+        opt2_report, _ = self.measure(self.warmup + self.samples_with_psram(opt2_pattern))
+        self.assertEqual(opt2_report["psram_baseline_drift_bytes"], 0)
+        self.assertEqual(opt2_report["psram_median_drift_bytes"], 0)
+        self.assertEqual(opt2_report["psram_trailing_dip_samples"], 1)
+
+    def test_psram_real_leaks_and_anomalies_fail(self):
+        linear_leak = [2622000 - i * 10 for i in range(21)]
+        step_leak = [2621441] * 11 + [2621440] * 10
+        middle_baseline_drop = [2621500] * 7 + [2621440] * 7 + [2621500] * 7
+        late_median_drop = [2621500] * 10 + [2621440, 2621440, 2621500] * 3 + [2621440, 2621500]
+        oversized_mid_dip = [2623489] * 10 + [2621440] + [2623489] * 10
+        oversized_end_dip = [2623489] * 20 + [2621440]
+        three_sample_streak = [2621700] * 8 + [2621440] * 3 + [2621700] * 10
+        two_trailing_dips = [2621700] * 19 + [2621440, 2621440]
+
+        cases = (
+            ("linear_slow_leak", linear_leak, "baseline giảm"),
+            ("permanent_step_leak", step_leak, "median nửa sau giảm"),
+            ("middle_segment_drop", middle_baseline_drop, "baseline giảm"),
+            ("dense_late_dips_median", late_median_drop, "median nửa sau giảm"),
+            ("oversized_mid_dip", oversized_mid_dip, "> 2048 B"),
+            ("oversized_end_dip", oversized_end_dip, "> 2048 B"),
+            ("three_sample_streak", three_sample_streak, "3 mẫu liên tiếp"),
+            ("two_trailing_dips", two_trailing_dips, "2 mẫu cuối liên tiếp"),
+        )
+        for name, values, expected_msg in cases:
+            with self.subTest(name=name):
+                _, failures = self.measure(self.warmup + self.samples_with_psram(values))
+                self.assertTrue(any(expected_msg in msg for msg in failures), failures)
 
     def test_full_face_line_reports_stack_minima(self):
         noise = [
