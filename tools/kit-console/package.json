@@ -24,7 +24,7 @@
     "@fastify/websocket": "11.2.0",
     "fastify": "5.12.8",
     "mariadb": "3.5.5",
-    "mqtt": "4.3.8",
+    "mqtt": "5.18.0",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "ws": "8.23.2"
