@@ -63,6 +63,7 @@ jobs:
           python3 -m unittest scripts/test_firmware_registry.py
           python3 -m unittest discover -s scripts -p test_kit_memory.py
           python3 -m unittest scripts/test_check_report_html.py
+          python3 -m unittest scripts/test_check_signed_image.py
 
   test:
     timeout-minutes: 20

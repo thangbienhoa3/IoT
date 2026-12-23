@@ -56,6 +56,7 @@ Cập nhật `config/ota-signing.json`:
    app="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["app_bin"])' "$build/project_description.json")"
    bash scripts/sign-kit-ota.sh --key /Volumes/KitSigningKeys/kit-ota-rsa3072.pem --image "$build/$app"
    ```
+   Script nạp từ chối ảnh chưa ký hoặc chữ ký hỏng khi firmware bật kiểm chữ ký, vì ảnh đó làm kit khởi động lại liên tục.
    Giữ ảnh `*-signed.bin` mặc định cạnh `project_description.json` để script nạp app-only với `--require-mqtt` kiểm tra đúng sdkconfig. Chỉ khóa riêng nằm trên ổ mã hóa. Lần nạp UART cần chủ bo phê duyệt riêng.
 3. Tải ảnh đã ký lên Kit Console web/API. Server đọc descriptor v2 tại offset `288`, kiểm khối chữ ký SBv2 (block 0, magic `0xE7`, version `0x02`) ở sector 4 KiB cuối và đối chiếu `SHA-256(block[36:812])` với `config/ota-signing.json`. **Server không verify toán học RSA; kit kiểm chữ ký từ flash trong `esp_ota_end()` trước khi đổi `otadata`.**
 

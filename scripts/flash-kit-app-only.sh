@@ -22,6 +22,7 @@ Cach dung:
 Quy tac an toan co dinh:
   - Chi nap app vao ota_0 (0x20000), kich thuoc <= 0x3f0000 (4.128.768 byte).
   - Tu dong sao luu va doi chieu SHA-256 vung bao ve 0x00000-0x1FFFF truoc va sau nap.
+  - Tu choi anh chua ky hoac chu ky hong neu firmware bat kiem chu ky.
   - Khong cho phep doi offset, xoa flash hay ghi vao bootloader/partition/NVS/otadata.
 EOF
   exit 2
@@ -115,6 +116,7 @@ if ! grep -q 'Chip ID: 9 (ESP32-S3)' <<< "$IMAGE_INFO" \
   echo "Loi: anh app khong hop le cho ESP32-S3 hoac checksum/hash loi." >&2
   exit 1
 fi
+python "$ROOT/scripts/check_signed_image.py" "$IMAGE"
 
 mkdir -p "${IOT_OUTPUT_ROOT:-$ROOT/.local}/kit-console"
 GUARD_DIR="$(mktemp -d "${IOT_OUTPUT_ROOT:-$ROOT/.local}/kit-console/flash-guard-XXXXXXXX")"
