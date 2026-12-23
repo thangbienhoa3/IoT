@@ -1061,3 +1061,11 @@ Tiếp theo cần kiểm tra đúng bo và ô khởi động, chuẩn bị khóa
 - Build riêng profile secure 0.1.0 với `CONFIG_KIT_OTA_ALLOW_ACTIVATION=y`, verify đạt (`ota_activation: true`, `nvs_migration: false`). Ảnh đã ký 3.674.112 B, SHA-256 `ac4d42072d94580fcca751c9a594fdf79e85cd589d20a3d6ee4c3b84af446ef3`, nạp app-only vào `ota_0` đang VALID. `verify_flash` đạt, SHA-256 vùng bảo vệ giữ nguyên.
 - UART 60 giây: khởi động một lần, camera và Wi-Fi hoạt động, `oom_cnt=0`, `largest_internal=88.064 B`, cửa báo locked. Chưa đối chiếu presence trên máy chủ, chưa thử OTA ảnh đã ký, rollback, nhận diện hay ngõ ra.
 - Bước tiếp theo: xác nhận bản sao lưu USB của khóa, đưa Kit Console schema 12 lên máy chủ, kiểm tra presence báo `ready`, rồi thử một lượt OTA với phiên bản khác 0.1.0.
+
+### 23/12/2026 — Nâng schema 12 trên máy chủ và OTA đầu tiên có chữ ký
+
+- Sao lưu rồi nâng `door_mqtt_local` từ schema 10 lên 12, cấp lại quyền. Số dòng dữ liệu không đổi. Trước đó đã thử nâng trên bản sao, chạy riêng ở localhost. Tài khoản quản trị đã bật 2FA bằng Google Authenticator trên web thật. `KIT_TOTP_KEY` nằm ngoài repository, phải nạp vào môi trường trước khi chạy `./iot server start`.
+- Lệnh mở, khóa từ web và tự mở bằng khuôn mặt được kit xác nhận trên bản 0.1.0 đã ký.
+- OTA qua Wi-Fi từ 0.1.0 (`ota_0`) sang 0.1.1 (`ota_1`), chỉ khác số phiên bản. Ảnh 3.674.112 B, SHA-256 `1377ccfb4a252b505bd496f0db3fbc42e8e665dbf502aa9cea69cd87acb9cc66`. UART ghi `app key digest == trusted key digest` và `Signature verified successfully`, khởi động `PENDING_VERIFY`, tự kiểm đạt sau 10,6 giây. Máy chủ báo completed sau 111 giây, kho mặt giữ 10 mẫu, epoch 8, generation 2.
+- Ô đang chạy là `ota_1`: không nạp UART vào `ota_0` để cập nhật cho đến khi OTA quay về `ota_0`.
+- Chưa thử trên bo: từ chối ảnh sai khóa hoặc hỏng chữ ký ở phía kit, rollback khi bản mới lỗi, chờ 5 phút sau lỗi OTA, mất điện khi đang ghi. Đã bật Always Use HTTPS trên Cloudflare, HTTP trả 301 sang HTTPS.
