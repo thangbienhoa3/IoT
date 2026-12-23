@@ -68,3 +68,9 @@ Thumbs.db
 /backups/
 /test-results/
 /coverage/
+
+# Dữ liệu làm việc của công cụ AI
+.superpowers/
+.impeccable/
+docs/superpowers/
+.claude/settings.local.json
