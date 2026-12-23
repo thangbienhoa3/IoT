@@ -14,31 +14,30 @@
   </nav>
 
   <h1>Hệ thống kiểm soát cửa bằng nhận diện khuôn mặt trên ESP32-S3</h1>
-  <p class="meta">Báo cáo tổng kết · 02/11 – 19/12/2026 · Nguồn: <code>git log</code>, <code>gh pr list</code>, sổ tiến độ, báo cáo kiểm thử trong <code>docs/tests/</code> · Cập nhật 14/12/2026</p>
-  <p class="lead">Đồ án đã có một hệ thống chạy từ đầu đến cuối: trình duyệt ở mạng bất kỳ mở <code>https://iot.vuquangthang.xyz</code>, backend gửi lệnh qua MQTT/TLS tới bo ESP32-S3, bo nhận diện khuôn mặt ngay trên chip và điều khiển ngõ ra khóa cửa. Các luồng hiển thị LCD, OTA, kho mẫu khuôn mặt và mở cửa từ xa (bậc A, thử bằng LED) đã nghiệm thu trên bo thật. Chuông loa, đăng ký 5 góc, cổng xác nhận 3 khung và tự mở cửa khi nhận diện đúng mới hoàn thành phần mềm, chưa nghiệm thu trên bo.</p>
+  <p class="meta">Báo cáo tổng kết · Cập nhật 21/12/2026 · Các phép đo trên bo dùng firmware của từng đợt thử.</p>
+  <p class="lead">ESP32-S3 nhận diện khuôn mặt tại chỗ. Máy chủ xét quyền rồi gửi lệnh mở qua MQTT/TLS. Ngày 16/12, nhóm ghi nhận chuông và tín hiệu mở trên LED. Kho có hai người, mỗi người đủ năm góc. Nhóm thử ba khung không khớp bằng cách cho người đã đăng ký nghiêng mặt. Chưa thử khóa cơ khí.</p>
+  <p><a href="on-demo.html">Tập demo trong 5 phút và ôn câu hỏi phản biện</a> · <a href="../../tests/chot-kit-2026-12-21.md">Kiểm tra firmware ngày 21/12</a></p>
 
   <div class="kpis">
     <div class="kpi"><b>124</b><span>commit, 02/11 – 14/12/2026</span></div>
     <div class="kpi"><b>29</b><span>pull request đã merge</span></div>
-    <div class="kpi"><b>9</b><span>migration MariaDB (<code>001</code>–<code>009</code>)</span></div>
-    <div class="kpi"><b>206/206</b><span>test Kit Console trên MariaDB tạm (14/12)</span></div>
+    <div class="kpi"><b>12</b><span>tệp migration MariaDB trong mã nguồn (001–012)</span></div>
+    <div class="kpi"><b>259/259</b><span>test Kit Console trên MariaDB tạm (16/12)</span></div>
     <div class="kpi"><b>10/10</b><span>lệnh LCD từ điện thoại 4G/5G tới bo thật (25/11)</span></div>
   </div>
 
   <h2>1. Mục lục</h2>
-  <p>Mỗi trang viết xong trong một ngày theo <a href="../../superpowers/plans/2026-12-13-ke-hoach-tuan-cuoi.md">kế hoạch tuần cuối</a>. Trang chưa viết chưa có liên kết.</p>
+  <p>Mỗi trang viết xong trong một ngày theo kế hoạch tuần cuối (lưu cục bộ). Ngày 17/12 tôi sắp xếp lại còn sáu trang: phần quyết định kỹ thuật và an toàn thông tin được chia vào trang 03 (thiết kế) và trang 04 (triển khai).</p>
   <div class="card table-wrap">
     <table>
       <thead><tr><th class="num">#</th><th>Trang</th><th>Nội dung</th><th>Trạng thái</th></tr></thead>
       <tbody>
         <tr><td class="num">01</td><td><a href="01-kien-truc-tong-quan.html">Kiến trúc tổng quan</a></td><td>Bài toán, phạm vi, sơ đồ khối, các luồng chính, hành vi khi mất mạng</td><td><span class="tag ok">Đã viết 14/12</span></td></tr>
-        <tr><td class="num">02</td><td>Phần cứng kit</td><td>Ảnh kit có chú thích, sơ đồ chân, bản đồ flash, ngân sách bộ nhớ, phần mềm điều chỉnh theo phần cứng</td><td><span class="tag info">Dự kiến 15/12</span></td></tr>
-        <tr><td class="num">03</td><td>Thiết kế chi tiết</td><td>Máy trạng thái firmware, giao thức MQTT v1.1, schema MariaDB 001–009, backend/web, pipeline nhận diện</td><td><span class="tag info">Dự kiến 16/12</span></td></tr>
-        <tr><td class="num">04</td><td>Triển khai</td><td>Tiến độ D1–D7, B0–B5, CI, công cụ <code>./iot</code> và script nạp flash an toàn</td><td><span class="tag info">Dự kiến 16/12</span></td></tr>
-        <tr><td class="num">05</td><td>Quyết định kỹ thuật</td><td>Bối cảnh, phương án, lý do chọn và hệ quả của từng quyết định</td><td><span class="tag info">Dự kiến 17/12</span></td></tr>
-        <tr><td class="num">06</td><td>Đánh giá</td><td>Kết quả test, nghiệm thu bo thật, bộ nhớ, độ trễ, nhận diện; tách "đã đo" và "chưa đo"</td><td><span class="tag info">Dự kiến 18/12</span></td></tr>
-        <tr><td class="num">07</td><td>An toàn thông tin</td><td>Mô hình mối đe dọa, biện pháp, kết quả rà soát, rủi ro chấp nhận</td><td><span class="tag info">Dự kiến 18/12</span></td></tr>
-        <tr><td class="num">08</td><td>Tương lai và kinh nghiệm</td><td>Hướng phát triển (PA3 Hybrid, ký OTA, chống giả mạo) và bài học thực tế</td><td><span class="tag info">Dự kiến 18/12</span></td></tr>
+        <tr><td class="num">02</td><td><a href="02-thiet-ke-phan-cung.html">Thiết kế phần cứng</a></td><td>Ảnh kit có chú thích, sơ đồ chân, ghép nối khóa và nguồn, bản đồ flash, ngân sách bộ nhớ</td><td><span class="tag ok">Đã viết 15/12</span></td></tr>
+        <tr><td class="num">03</td><td><a href="03-thiet-ke-chi-tiet.html">Thiết kế chi tiết</a></td><td>Thiết kế của bản đang chạy: nhận diện, điều khiển cửa, <a href="03-thiet-ke-chi-tiet.html#s-3-3">kết nối Wi-Fi và MQTT</a>, dữ liệu và web, <a href="03-thiet-ke-chi-tiet.html#s-3-5">nguyên tắc an toàn thông tin</a>; kèm lý do của từng lựa chọn</td><td><span class="tag ok">Sắp xếp lại 17/12</span></td></tr>
+        <tr><td class="num">04</td><td><a href="04-trien-khai.html">Triển khai</a></td><td>Tôi đã làm gì, theo đúng thứ tự commit: Wi-Fi, MQTT/TLS, Backend, Tunnel, OTA, nhận diện, <a href="04-trien-khai.html#s-4-9">bộ nhớ</a>, cửa và <a href="04-trien-khai.html#s-4-11">mã hóa flash</a></td><td><span class="tag ok">Viết lại 17/12</span></td></tr>
+        <tr><td class="num">05</td><td><a href="05-ket-qua.html">Kết quả</a></td><td>Kết quả test, nghiệm thu bo thật, bộ nhớ, độ trễ, nhận diện; tách "đã đo" và "chưa đo"</td><td><span class="tag ok">Đã viết 17/12</span></td></tr>
+        <tr><td class="num">06</td><td><a href="06-huong-phat-trien.html">Hướng phát triển và kinh nghiệm</a></td><td>Hướng phát triển (PA3 Hybrid, Secure Boot, chống giả mạo) và bài học thực tế</td><td><span class="tag ok">Đã viết 17/12</span></td></tr>
       </tbody>
     </table>
   </div>
@@ -62,8 +61,9 @@
       <li><time>30/11 – 02/12</time><div><b>B1–B3: model, camera OV3660, FaceService</b><p>Cắt kernel ESP-DL; phát hiện mặt trực tiếp từ camera; trích đặc trưng và so khớp trên bo.</p></div></li>
       <li><time>03/12</time><div><b>B4: kho mẫu khuôn mặt bền vững</b><p>Thêm phân vùng <code>face_store</code>; 7/7 ca nghiệm thu trên bo, gồm giữ mẫu qua reboot, chống rollback kho và ghi dở (tiêm lỗi rồi reset).</p></div></li>
       <li><time>04/12</time><div><b>B5: tích hợp nhận diện vào firmware chính</b><p>MQTT Face v1.1, MariaDB v6 và Web Console quản lý mẫu khuôn mặt.</p></div></li>
-      <li><time>09/12</time><div><b>Mở cửa từ xa, nghiệm thu bậc A</b><p>GPIO14 với LED: mở và tự khóa đúng hạn, từ chối lệnh trùng, hết hạn, sai phiên; mất Wi-Fi vẫn tự khóa.</p></div></li>
-      <li><time>11/12 – 13/12</time><div><b>Chuông loa, đăng ký 5 góc, xác nhận 3 khung, tự mở cửa</b><p>Hoàn thành phần mềm và test host/MariaDB. Chưa nghiệm thu trên bo.</p></div></li>
+      <li><time>09/12</time><div><b>Mở cửa từ xa, nghiệm thu bậc A</b><p>Bản cũ dùng LED ở GPIO14, mở và tự khóa đúng hạn, từ chối lệnh trùng, hết hạn, sai phiên; mất Wi-Fi vẫn tự khóa.</p></div></li>
+      <li><time>11/12 – 13/12</time><div><b>Chuông loa, đăng ký 5 góc, xác nhận 3 khung, tự mở cửa</b><p>Hoàn thành phần mềm và kiểm thử trên máy phát triển.</p></div></li>
+      <li><time>16/12</time><div><b><a href="02-thiet-ke-phan-cung.html#kit-led">Thử trên bo và đo lại bộ nhớ</a></b><p>Khối RAM nội và DMA liên tục tăng từ 31 lên 86 KiB. Kiểm tra UART còn một chỉ số chưa đạt, PSRAM trống cuối lượt giảm 228 B so với đầu lượt.</p></div></li>
     </ul>
   </div>
 

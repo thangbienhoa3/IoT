@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>03 Thiết kế chi tiết · Báo cáo tổng kết</title>
+<link rel="stylesheet" href="bao-cao.css">
+<style>
+  .chart svg.diagram { min-width: 880px; }
+  .mobile { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); gap:18px }
+  figure { margin: 0 }
+  img { display:block; width:100%; border:1px solid var(--line); border-radius:8px }
+  figcaption { margin:8px 0 16px; color:var(--muted) }
+  .grid2 > .card { min-width: 0 }
+  pre { margin: 0; padding: 12px; overflow-x: auto; background: var(--soft); border: 1px solid var(--line); border-radius: 6px; font-size: 12.5px; line-height: 1.5 }
+</style>
+</head>
+<body>
+<main>
+<nav class="topnav" aria-label="Điều hướng báo cáo"><a href="index.html">← Mục lục báo cáo tổng kết</a><span>Trang 03/06</span></nav>
+<h1>03. Thiết kế chi tiết</h1>
+<p class="meta">Nguồn: <code>firmware/kit-console/core/</code>, <code>docs/reference/kit-console-mqtt-protocol.md</code>, <code>database/mariadb/001–012</code>, <code>tools/kit-console/src/</code>, <code>docs/plans/ke-hoach-bao-mat-kit-va-thong-bao-tu-choi.md</code> · Cập nhật 23/12/2026</p>
+<p class="lead">Trang này mô tả hệ thống đang chạy, không kể lại các phương án đã bỏ. Ba khâu ra quyết định nằm ở ba nơi. Bo xác định ai đứng trước camera. Máy chủ xét quyền ngay khi nhận sự kiện. Bo kiểm tra lại lệnh trước khi đổi ngõ ra. Vì vậy một lượt nhận diện đúng người vẫn có thể bị từ chối, và lần từ chối đó vẫn vào lịch sử.</p>
+
+
+<div class="kpis">
+  <div class="kpi"><b>0,55</b><span>ngưỡng điểm khớp, kèm chênh ≥ 0,08 với người kế tiếp</span></div>
+  <div class="kpi"><b>3 khung</b><span>liên tiếp không khớp mới báo người lạ</span></div>
+  <div class="kpi"><b>10 s</b><span>hạn tối đa của lệnh <code>door.unlock</code>, <code>door.lock</code></span></div>
+  <div class="kpi"><b>32</b><span>bản ghi sự kiện chờ gửi trên flash, giữ tối đa 24 giờ</span></div>
+</div>
+
+<nav class="page-toc" aria-label="Mục trong trang"><span>Trong trang</span><a href="#s-3-1">3.1 Nhận diện</a><a href="#s-3-2">3.2 Điều khiển cửa</a><a href="#s-3-3">3.3 Kết nối Wi-Fi và MQTT</a><a href="#s-3-4">3.4 Dữ liệu và Web</a><a href="#s-3-5">3.5 An toàn thông tin</a></nav>
+
+<h2 id="s-3-1">3.1. Nhận diện khuôn mặt</h2>
+<p>Toàn bộ chuỗi xử lý chạy trên bo. Ảnh và vector đặc trưng không rời khỏi bo, máy chủ chỉ nhận mã mẫu, mã người và điểm số.</p>
+<div class="card">
+  <div class="chart" id="c-face-flow"></div>
+  <p class="caption">Ba kết luận đều cần điểm cao nhất ≥ 0,55, riêng người lạ là dưới ngưỡng. Hộp mặt phải ≥ 40×40 px. Khung không đạt chất lượng, có nhiều mặt hoặc kho rỗng sẽ bị bỏ, không phát sự kiện và đếm lại chuỗi người lạ từ đầu.</p>
+</div>
+
+<div class="card table-wrap"><table>
+<thead><tr><th>Bước</th><th>Thiết kế</th><th>Tham số</th></tr></thead>
+<tbody>
+<tr><td>Thu nhận hình ảnh</td><td>Camera OV3660 cấp khung RGB565. Worker nhận diện chạy riêng với tác vụ MQTT và LCD.</td><td>320 × 240</td></tr>
+<tr><td>Phát hiện và căn chỉnh</td><td>Hai tầng MSR và MNP tìm hộp mặt và các điểm mốc, sau đó căn chỉnh về ảnh chuẩn cho mô hình. Khi có nhiều mặt, khung bị từ chối thay vì chọn mặt lớn nhất.</td><td><code>min_detect_score = 0,70</code>, hộp tối thiểu 40 × 40 px</td></tr>
+<tr><td>Trích xuất đặc trưng</td><td>Mô hình MFN_S8_V1 sinh vector, chuẩn hóa độ dài trước khi so khớp. Kho ghi mã băm mô hình; đổi mô hình làm kho báo <code>model_mismatch</code>.</td><td>512 chiều</td></tr>
+<tr><td>So khớp kho mẫu</td><td>Tính độ tương đồng với mọi mẫu, lấy điểm cao nhất và điểm cao nhất của người khác.</td><td><code>match_threshold = 0,55</code>, <code>match_margin = 0,08</code></td></tr>
+<tr><td>Kết luận</td><td>Đạt ngưỡng và cách người kế tiếp ít nhất 0,08: <code>face.recognized</code>. Đạt ngưỡng nhưng hai người quá gần nhau: <code>face.ambiguous</code>. Dưới ngưỡng đủ 3 khung liên tiếp: <code>face.unknown</code>.</td><td>Watch phát tối đa 1 sự kiện mỗi 5 giây</td></tr>
+</tbody></table></div>
+
+<h3>Đăng ký năm góc</h3>
+<p>Lệnh <code>face.enroll</code> chế độ <code>multi_5</code> hướng dẫn người dùng lần lượt nhìn thẳng, trái, phải, lên, xuống. Bo chỉ lấy mẫu khi góc mặt ổn định đủ lâu và giữ năm vector trong PSRAM. Đủ năm góc mới ghi kho một lần. Hết giờ, lỗi camera, OTA hay hủy giữa chừng thì không ghi mẫu nào.</p>
+<div class="card table-wrap"><table>
+<thead><tr><th>Điều kiện</th><th>Giá trị</th><th>Mục đích</th></tr></thead>
+<tbody>
+<tr><td>Giữ đúng góc</td><td class="num">900 ms</td><td>Tránh lấy mẫu lúc đang quay đầu.</td></tr>
+<tr><td>Khoảng cách giữa hai mẫu</td><td class="num">350 ms</td><td>Không lấy hai khung gần như trùng nhau.</td></tr>
+<tr><td>Mất mặt cho phép trong một bước</td><td class="num">2 khung</td><td>Chịu được nhòe ngắn mà không bắt đầu lại.</td></tr>
+<tr><td>Tương đồng trong cùng góc</td><td class="num">≥ 0,65</td><td>Các mẫu của một góc phải là cùng một người.</td></tr>
+<tr><td>Tương đồng giữa các góc</td><td class="num">≥ 0,40</td><td>Chặn đổi người giữa phiên đăng ký.</td></tr>
+<tr><td>Thời gian phiên</td><td class="num">10–90 s, mặc định 60</td><td>Tính cả lúc chờ bấm BOOT xác nhận.</td></tr>
+<tr><td>Dung lượng kho</td><td class="num">32 mẫu, 5 mẫu mỗi người</td><td>Kiểm trước khi mở camera, trả <code>database_full</code> hoặc <code>user_limit</code>.</td></tr>
+</tbody></table></div>
+
+<h3>Kho mẫu <code>face_store</code></h3>
+<p>Phân vùng 256 KiB có hai vùng dữ liệu và hai vùng siêu dữ liệu, ghi luân phiên. Mỗi bản kho mang <code>epoch</code>, <code>generation</code> và thẻ HMAC. Nếu mất điện giữa lúc ghi, bo kiểm tra dấu hoàn tất và phiên bản trước khi cho nhận diện. Khi không xác định được bản đáng tin cậy, kho báo trạng thái khác <code>healthy</code> và máy chủ chặn tự mở, tránh khôi phục nhầm quyền của người đã bị xóa.</p>
+<p class="callout warn">So khớp khuôn mặt chưa phân biệt người thật với ảnh chụp hay màn hình. Ngưỡng 0,55 và 0,08 chưa được hiệu chuẩn trên nhiều người; chưa đo tỷ lệ nhận nhầm.</p>
+
+
+<h3 id="vi-sao-3-1">Vì sao thiết kế như vậy</h3>
+<p>Bốn thẻ dưới đây ghi lại các lựa chọn đứng sau phần nhận diện: chạy ở đâu, trên chip gì, lưu mẫu ra sao và khi nào thì dám kết luận.</p>
+<div class="card" id="d-esp32s3">
+<h3>ESP32-S3</h3>
+<div class="table-wrap"><table class="dec"><tbody>
+<tr><th scope="row">Bối cảnh</th><td>Một kit giá thấp phải có camera, màn hình, loa, Wi-Fi và chạy được mô hình nhận diện khuôn mặt.</td></tr>
+<tr><th scope="row">Phương án</th><td>ESP32 đời đầu (ít PSRAM, không có kernel tối ưu cho ESP-DL); máy tính nhúng chạy Linux (mạnh hơn nhưng tốn điện, giá cao, khởi động chậm); ESP32-S3-N16R8.</td></tr>
+<tr><th scope="row">Lý do chọn</th><td>ESP-DL có kernel tối ưu riêng cho S3 (<code>tie728</code>). Bo có 8 MiB PSRAM cho ảnh và mô hình, 16 MiB flash đủ hai ô OTA. Kit của nhà bán đã có camera OV3660, LCD ST7789 và loa.</td></tr>
+<tr><th scope="row">Kết quả</th><td>Trích xuất đặc trưng trung vị 419 ms, cả lượt nhận diện 478 ms khi kit chạy đủ Wi-Fi, MQTT, LCD (log UART 17/12).</td></tr>
+<tr><th scope="row">Đánh đổi</th><td>RAM nội phải chia cho Wi-Fi, TLS, LCD, camera và AI. Đây là nguồn gốc của vấn đề phân mảnh ở <a href="04-trien-khai.html#s-4-9">mục 4.9</a>. Mô hình phải lượng tử 8 bit.</td></tr>
+</tbody></table></div>
+</div>
+
+<div class="card" id="d-tai-kit">
+<h3>Nhận diện tại kit</h3>
+<div class="table-wrap"><table class="dec"><tbody>
+<tr><th scope="row">Bối cảnh</th><td>Có thể gửi ảnh lên máy chủ để nhận diện, hoặc nhận diện ngay trên kit và chỉ gửi kết quả.</td></tr>
+<tr><th scope="row">Phương án</th><td>Máy chủ nhận diện (gửi ảnh hoặc vector); kit nhận diện, máy chủ xét quyền; kết hợp kho mẫu trung tâm (PA3 Hybrid).</td></tr>
+<tr><th scope="row">Lý do chọn</th><td>Ảnh mặt không rời kit. Thời gian nhận diện không phụ thuộc mạng. Kế hoạch Hybrid ước tính phương án chỉ dùng máy chủ tăng độ trễ từ khoảng 0,3 s lên 0,7–1,5 s và tốn hạn mức 1 GB/tháng của gói EMQX miễn phí.</td></tr>
+<tr><th scope="row">Kết quả</th><td>Kit chỉ gửi ID, điểm khớp và lý do. Backend vẫn là nơi quyết định có mở cửa hay không, nên quyền bị thu hồi có hiệu lực ngay.</td></tr>
+<tr><th scope="row">Đánh đổi</th><td>Mẫu sinh trắc nằm trên flash của kit, phải mã hóa (<a href="#d-nvs">thẻ NVS mã hóa ở mục 3.5</a>). Mất mạng thì vẫn nhận diện được nhưng không tự mở được, vì cần Backend xét quyền. Đồng bộ mẫu giữa nhiều kit chưa làm.</td></tr>
+</tbody></table></div>
+</div>
+<div class="card" id="d-facestore">
+<h3>Phân vùng <code>face_store</code></h3>
+<div class="table-wrap"><table class="dec"><tbody>
+<tr><th scope="row">Bối cảnh</th><td>Mẫu khuôn mặt phải sống qua OTA, khởi động lại và mất điện giữa lúc ghi. Không được để một bản cũ đã thu hồi quay lại.</td></tr>
+<tr><th scope="row">Phương án</th><td>Lưu trong NVS cùng cấu hình Wi-Fi; dùng hệ tệp SPIFFS hoặc LittleFS; tách 256 KiB cuối flash thành phân vùng riêng tự quản lý.</td></tr>
+<tr><th scope="row">Lý do chọn</th><td>Tự chủ bố cục: hai ô dữ liệu, hai sector metadata, ghi hai pha. Phát hiện được bản cũ, lần ghi dở hoặc lệnh xóa dở. Khi đó kit khóa nhận diện thay vì đoán.</td></tr>
+<tr><th scope="row">Kết quả</th><td>7/7 ca nghiệm thu trên bo ngày 03/12, gồm giữ mẫu qua reset, chống rollback và xóa dở. OTA ngày 15/12 giữ kho mặt khớp từng byte.</td></tr>
+<tr><th scope="row">Đánh đổi</th><td>Phải ghi lại bảng phân vùng tại <code>0x8000</code> một lần, kèm bản sao lưu 16 MiB. Mất điện đúng lúc ghi bảng phân vùng có thể buộc khôi phục từ bản sao. Chưa thử rút nguồn thật trong lúc ghi kho.</td></tr>
+</tbody></table></div>
+</div>
+<div class="card" id="d-nam-goc">
+<h3>Đăng ký năm góc</h3>
+<div class="table-wrap"><table class="dec"><tbody>
+<tr><th scope="row">Bối cảnh</th><td>Với một mẫu chính diện, người đã đăng ký hay bị báo là người lạ khi nghiêng đầu hoặc đưa mặt lại gần.</td></tr>
+<tr><th scope="row">Phương án</th><td>Một mẫu; nhiều mẫu chụp tự do; năm góc có hướng dẫn (thẳng, trái, phải, ngẩng, cúi).</td></tr>
+<tr><th scope="row">Lý do chọn</th><td>Có hướng dẫn trên LCD nên mẫu phủ đủ tư thế. Mỗi góc giữ 900 ms. Hệ thống kiểm các mẫu cùng người đủ giống nhau (≥ 0,65) và khác người đã có (dưới 0,40).</td></tr>
+<tr><th scope="row">Kết quả</th><td>Ngày 16/12, kho có hai người, mỗi người đủ năm nhãn góc. Từ 11/12 tôi bắt buộc đăng ký năm góc.</td></tr>
+<tr><th scope="row">Đánh đổi</th><td>32 mẫu chia 5 mẫu mỗi người, tối đa 6 người trên một kit. Một lượt đăng ký mất 10–90 s. Khi nghiêng mạnh, vẫn có khung không khớp.</td></tr>
+</tbody></table></div>
+</div>
+
+<div class="card" id="d-ba-khung">
+<h3>Xác nhận ba khung</h3>
+<div class="table-wrap"><table class="dec"><tbody>
+<tr><th scope="row">Bối cảnh</th><td>Một khung mờ, lệch hoặc đang quay đầu cho điểm thấp. Nếu báo người lạ ngay, người có quyền sẽ thấy cảnh báo sai.</td></tr>
+<tr><th scope="row">Phương án</th><td>Quyết định theo từng khung; lấy trung bình điểm nhiều khung; đếm số khung không khớp liên tiếp.</td></tr>
+<tr><th scope="row">Lý do chọn</th><td>Bộ đếm đơn giản, kiểm thử được trên máy: bỏ qua hai khung đầu và đếm lại khi mất dấu khuôn mặt.</td></tr>
+<tr><th scope="row">Kết quả</th><td>Ngày 16/12, UART ghi ba khung không khớp cách nhau khoảng 530 ms. Máy chủ ghi <code>face.unknown</code>, không có lệnh cửa.</td></tr>
+<tr><th scope="row">Đánh đổi</th><td>Báo người lạ chậm thêm khoảng 1 s. Lượt thử dùng người đã đăng ký nghiêng mặt, chưa có người lạ thử độc lập.</td></tr>
+</tbody></table></div>
+</div>
+
+<h2 id="s-3-2">3.2. Điều khiển cửa</h2>
+<p>Lớp <code>kit::door::Lock</code> trong <code>core/door_lock.hpp</code> giữ trạng thái ngõ ra và không phụ thuộc phần cứng, nên được kiểm thử trên máy tính. Giao thức cửa phiên bản 2 tách hai lệnh: <code>door.unlock</code> mở và giữ mở, <code>door.lock</code> khóa lại.</p>
+<div class="card">
+  <div class="chart">
+    <svg class="diagram" viewBox="0 0 960 250" role="img" aria-label="Máy trạng thái khóa: Đang khóa sang Đang mở khi có lệnh mở hợp lệ, Đang mở sang Đang khóa kèm 2 giây nghỉ khi có lệnh khóa hoặc khởi động lại, OTA, đổi đích MQTT">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill: var(--muted)"/></marker>
+      </defs>
+      <rect class="node ok" x="60" y="90" width="220" height="72" rx="8"/>
+      <text x="76" y="118">Đang khóa</text><text class="sub" x="76" y="138">ngõ ra tắt, presence: locked</text>
+      <rect class="node warn" x="680" y="90" width="220" height="72" rx="8"/>
+      <text x="696" y="118">Đang mở</text><text class="sub" x="696" y="138">ngõ ra bật, kèm open_command_id</text>
+      <path class="wire" d="M280,108 L678,108" marker-end="url(#ah)"/>
+      <text class="edge" x="300" y="98">door.unlock hợp lệ, hết 2 s nghỉ, không OTA → triggered</text>
+      <path class="wire" d="M678,146 L282,146" marker-end="url(#ah)"/>
+      <text class="edge" x="300" y="166">door.lock → completed; khởi động lại, bắt đầu OTA, đổi đích MQTT</text>
+      <text class="edge" x="300" y="184">sau khi khóa: chặn mở lại trong 2 giây (DOOR_COOLDOWN)</text>
+      <path class="wire" d="M120,90 C120,40 220,40 220,88" marker-end="url(#ah)"/>
+      <text class="edge" x="84" y="34">door.lock khi đã khóa → completed</text>
+      <path class="wire" d="M740,90 C740,40 840,40 840,88" marker-end="url(#ah)"/>
+      <text class="edge" x="660" y="34">door.unlock khi đã mở → triggered, không đếm lại</text>
+      <path class="wire" d="M790,162 C790,220 690,220 690,164" marker-end="url(#ah)"/>
+      <text class="edge" x="560" y="236">mất Wi-Fi hoặc MQTT → giữ nguyên</text>
+    </svg>
+  </div>
+  <p class="caption">Bo không tự khóa theo hẹn giờ. Lệnh khóa không bị chặn bởi OTA hay thời gian nghỉ. Trên điện thoại, vuốt ngang để xem hết sơ đồ.</p>
+</div>
+
+<h3>Mở cửa từ xa và tự mở theo quyền</h3>
+<div class="card table-wrap"><table>
+<thead><tr><th>Nguồn lệnh</th><th>Ai quyết định</th><th>Payload</th><th>Điều kiện riêng</th></tr></thead>
+<tbody>
+<tr><td>Mở từ xa</td><td>Quản trị viên sở hữu kit bấm trên Web Console</td><td><code>{}</code></td><td>Kit online, heartbeat còn tươi, đúng phiên, ngõ ra bật.</td></tr>
+<tr><td>Tự mở</td><td>Backend khi nhận <code>face.recognized</code></td><td><code>{"face_event_id": …}</code></td><td>Qua 14 điều kiện trong <code>src/auto-unlock.ts</code>: bật tự mở, đồng hồ đồng bộ, sự kiện không quá 10 giây, kho mặt tin cậy, người dùng còn hoạt động, quyền còn hạn và đúng khung giờ, không quá 6 lệnh mỗi phút.</td></tr>
+<tr><td>Khóa</td><td>Quản trị viên</td><td><code>{}</code></td><td>Luôn được xét, kể cả khi đang OTA.</td></tr>
+</tbody></table></div>
+<p>Khi cửa đang mở, lượt nhận diện đủ điều kiện vẫn ghi <code>granted</code> nhưng không tạo lệnh mới. Luồng tự mở từ sự kiện đến ngõ ra được vẽ ở <a href="01-kien-truc-tong-quan.html">trang 01</a>.</p>
+
+<h3>Lệnh trùng, hết hạn và sai phiên</h3>
+<div class="card table-wrap"><table>
+<thead><tr><th>Tình huống</th><th>Bo kiểm tra</th><th>Kết quả</th></tr></thead>
+<tbody>
+<tr><td>QoS 1 giao lại cùng lệnh</td><td>Cache <code>command_id</code> giữ kết quả ít nhất đến hạn cộng 2 giây</td><td>Trả lại kết quả cũ, không kích ngõ ra lần hai.</td></tr>
+<tr><td>Cùng ID nhưng đổi hành động hoặc nội dung</td><td>So nội dung đã lưu</td><td><code>failed / duplicate_conflict</code></td></tr>
+<tr><td>Cache đầy, mọi mục còn hiệu lực</td><td>Không loại mục còn hạn</td><td><code>failed / busy</code></td></tr>
+<tr><td>Lệnh tạo cho lần khởi động trước</td><td><code>target_boot_id</code> khác phiên hiện tại</td><td><code>failed / wrong_boot_id</code></td></tr>
+<tr><td>Đồng hồ chưa SNTP</td><td>Không thể xét hạn</td><td><code>failed / clock_unsynced</code></td></tr>
+<tr><td>Đến muộn</td><td>TTL ≤ 10 s, <code>issued_at ≤ now + 2 s</code>, <code>now &lt; command_expires_at</code></td><td><code>failed / expired</code></td></tr>
+<tr><td>Trường lạ, khóa JSON trùng, có <code>duration_ms</code></td><td>Parser kiểm toàn bộ schema</td><td><code>failed / invalid_command</code></td></tr>
+<tr><td>Đang OTA hoặc chờ xác minh bản mới</td><td><code>Lock::check()</code></td><td><code>OTA_BUSY</code>, <code>OTA_PENDING_VERIFY</code></td></tr>
+</tbody></table></div>
+<p>Phía máy chủ, lệnh đã phát quá hạn cộng 10 giây mà chưa có kết quả chuyển sang <code>unconfirmed</code>. Kết quả đến muộn vẫn được ghi nhận để lịch sử khớp với ngõ ra thật.</p>
+
+<h3>Hành vi khi mất kết nối</h3>
+<div class="card table-wrap"><table>
+<thead><tr><th>Sự cố</th><th>Ngõ ra</th><th>Ghi nhận</th></tr></thead>
+<tbody>
+<tr><td>Mất Wi-Fi hoặc MQTT</td><td>Giữ nguyên trạng thái đang có</td><td>Bo vẫn nhận diện, hiện tên. Sự kiện nằm trong hàng đợi flash chờ gửi lại.</td></tr>
+<tr><td>Máy chủ hoặc broker ngừng</td><td>Không tự mở cho bất kỳ ai</td><td>Kit chuyển <code>stale</code> sau 45 giây; Backend ngừng gửi lệnh.</td></tr>
+<tr><td>Kết nối lại sau thời gian dài</td><td>Không mở muộn</td><td>Sự kiện cũ hơn 10 giây bị từ chối tự mở (<code>EVENT_STALE</code>) nhưng vẫn vào lịch sử.</td></tr>
+<tr><td>Mất điện, khởi động lại</td><td>Khóa khi khởi động</td><td><code>boot_id</code> mới làm mọi lệnh cũ hết hiệu lực. Hàng đợi flash còn nguyên.</td></tr>
+<tr><td>Bắt đầu OTA, đổi đích MQTT</td><td>Khóa</td><td>Chặn lệnh mở đến khi bản mới được xác minh.</td></tr>
+</tbody></table></div>
+<p>Trạng thái ngõ ra chỉ cho biết phần mềm đã điều khiển khóa đến đâu. Muốn biết cánh cửa đã thực sự mở hay có người đi qua cần thêm cảm biến cửa. Thử nghiệm trên bo hiện dùng LED ở bậc A; chưa thử relay và khóa thật.</p>
+
+
+<h2 id="s-3-3">3.3. Kết nối Wi-Fi và MQTT</h2>
+<p>Kit đi ra Internet theo hai tầng. Tầng dưới là Wi-Fi: kit phải có IP trước đã. Tầng trên là một kết nối MQTT/TLS duy nhất tới broker EMQX, dùng cho cả lệnh, sự kiện và heartbeat. Kit không mở cổng nào để chờ ai gọi vào, nên đặt sau router gia đình vẫn chạy.</p>
+
+<h3>Tầng Wi-Fi: máy trạng thái và portal cấu hình</h3>
+<div class="card">
+  <div class="chart" id="c-wifi"></div>
+  <p class="caption">Mã nguồn: <code>firmware/kit-console/core/state.hpp</code> (<code>WifiMachine</code>), kiểm thử trên máy bằng <code>./iot test host</code>. Tên trạng thái trùng với chuỗi kit báo lên portal và LCD.</p>
+</div>
+<div class="card table-wrap"><table>
+<thead><tr><th>Tình huống</th><th>Kit làm gì</th><th>Lý do</th></tr></thead>
+<tbody>
+<tr><td>Chưa có Wi-Fi đã lưu</td><td>Phát hotspot <code>Kit-XXXX</code>, mở portal tại <code>http://192.168.4.1</code>. DNS của portal trỏ mọi tên miền về kit để điện thoại tự bật trang.</td><td>Người dùng không cần cài ứng dụng.</td></tr>
+<tr><td>Người dùng gửi Wi-Fi mới</td><td>Thử cấu hình mới trong RAM. Chỉ ghi vào NVS khi có IP trong 60 giây; quá hạn thì giữ cấu hình cũ.</td><td>Gõ sai mật khẩu không làm kit mất mạng đang chạy.</td></tr>
+<tr><td>Đang chạy thì rớt Wi-Fi</td><td>Đóng phiên MQTT, chuyển <code>RETRY_WAIT</code>, thử lại sau 1, 2, 4, 8, 16 rồi tối đa 30 giây, cộng độ lệch ngẫu nhiên tới 250 ms.</td><td>Nhiều kit cùng mất điện sẽ không cùng lúc dội vào router.</td></tr>
+<tr><td>Mất mạng từ 60 giây</td><td>Mở thêm portal, vẫn tiếp tục thử nối nền.</td><td>Router đổi mật khẩu thì người dùng sửa được ngay tại chỗ.</td></tr>
+<tr><td>Giữ nút BOOT 3 giây</td><td>Mở portal dù đang có mạng. Không xóa dữ liệu nào.</td><td>Đổi Wi-Fi chủ động mà không cần reset.</td></tr>
+<tr><td>RAM nội ở mức nguy hiểm</td><td>Hoãn tự mở portal, chỉ mở khi giữ BOOT.</td><td>Máy chủ HTTP và DNS của portal tốn khoảng 9 KiB stack.</td></tr>
+</tbody></table></div>
+<p>Portal nhận cả cấu hình MQTT: hostname broker, mã kit, username và mật khẩu. API ghi của portal (<code>/api/v1/provision</code>, <code>/api/v1/mqtt</code>) đòi token portal; mật khẩu hotspot sinh riêng cho từng kit.</p>
+
+<h3>Tầng MQTT: một kết nối, năm topic</h3>
+<p>Hai bên dùng MQTT 3.1.1 qua TLS. Mỗi kit có một nhánh riêng <code>door/v1/devices/{device_id}/</code>, ACL trên EMQX chỉ cho kit đọc ghi đúng nhánh của mình. Mọi bản tin đều là JSON có <code>v: 1</code>, khóa lạ hoặc trùng bị từ chối ở cả hai đầu.</p>
+<div class="card table-wrap"><table>
+<thead><tr><th>Topic</th><th>Chiều</th><th>QoS</th><th>Retain</th><th>Tối đa</th><th>Nội dung</th></tr></thead>
+<tbody>
+<tr><td><code>commands</code></td><td>Backend → kit</td><td class="num">1</td><td>Tắt</td><td class="num">1.024 B</td><td><code>door.*</code>, <code>face.*</code>, <code>ota.update</code>, <code>display.set</code></td></tr>
+<tr><td><code>results</code></td><td>Kit → Backend</td><td class="num">1</td><td>Tắt</td><td class="num">1.024 B</td><td>Kết quả gắn với <code>command_id</code> và <code>boot_id</code></td></tr>
+<tr><td><code>presence</code></td><td>Kit → Backend</td><td class="num">1</td><td>Bật</td><td class="num">1.024 B</td><td>Heartbeat, LWT, trạng thái cửa, kho mặt, OTA</td></tr>
+<tr><td><code>events</code></td><td>Kit → Backend</td><td class="num">1</td><td>Tắt</td><td class="num">1.024 B</td><td><code>face.recognized</code>, <code>face.unknown</code>, <code>face.command_result</code>, <code>face.catalog</code></td></tr>
+<tr><td><code>event-acks</code></td><td>Backend → kit</td><td class="num">1</td><td>Tắt</td><td class="num">512 B</td><td>Xác nhận đã lưu, kèm kết quả xét quyền cho LCD</td></tr>
+</tbody></table></div>
+
+<div class="grid2">
+  <div class="card">
+    <h3>Lệnh mở cửa</h3>
+<pre>{"v":1,"device_id":"kit-01",
+ "command_id":"…","type":"door.unlock",
+ "target_boot_id":"…",
+ "issued_at":"2026-12-16T07:00:00Z",
+ "command_expires_at":"2026-12-16T07:00:10Z",
+ "payload":{}}</pre>
+    <p class="caption">Kết quả thành công là <code>triggered</code>. Không có <code>completed</code> vì cửa giữ mở đến khi có lệnh khóa.</p>
+  </div>
+  <div class="card">
+    <h3>Sự kiện nhận diện</h3>
+<pre>{"v":1,"event_id":"&lt;boot_id&gt;-42",
+ "device_id":"kit-01","boot_id":"…",
+ "type":"face.recognized",
+ "timestamp":"2026-12-16T07:00:00Z",
+ "payload":{"user_id":"u01","template_id":11,
+  "score":0.71,"margin":0.19,
+  "store_epoch":7,"generation":5,"seq":42}}</pre>
+    <p class="caption">Giá trị minh họa định dạng. <code>event_id</code> giữ nguyên qua mọi lần gửi lại.</p>
+  </div>
+</div>
+
+<h3>QoS, ACK, heartbeat và hàng đợi sự kiện</h3>
+<p>QoS 1 bảo đảm bản tin đến ít nhất một lần, nên cả hai đầu phải chịu được bản trùng. PUBACK chỉ xác nhận tầng MQTT. Kit chỉ xóa sự kiện khỏi hàng đợi khi nhận ACK ứng dụng, mà Backend chỉ phát ACK sau khi COMMIT vào MariaDB.</p>
+<div class="card">
+  <div class="chart" id="c-seq-retry"></div>
+  <p class="caption">Mất ACK không làm mất hay nhân đôi sự kiện: bảng <code>event_dedup</code> khóa theo <code>(device_id, event_id)</code>. Cùng ID mà khác nội dung bị ghi <code>MQTT_EVENT_CONFLICT</code> và không được ACK.</p>
+</div>
+<div class="card table-wrap"><table>
+<thead><tr><th>Cơ chế</th><th>Thông số</th><th>Ghi chú</th></tr></thead>
+<tbody>
+<tr><td>Heartbeat <code>online</code></td><td class="num">15 s</td><td>Backend chỉ tin bản tin trực tiếp, không tin bản retained cũ.</td></tr>
+<tr><td>Chuyển <code>stale</code></td><td class="num">45 s</td><td>Tính bằng đồng hồ đơn điệu; dừng gửi lệnh ngay.</td></tr>
+<tr><td>LWT <code>offline</code></td><td>Retain, <code>timestamp: null</code></td><td>Broker phát khi mất kết nối bất thường.</td></tr>
+<tr><td>Hàng đợi KFEO trên flash</td><td class="num">32 bản ghi × 256 B</td><td>4 chỗ dành cho kết quả lệnh sửa kho, 28 chỗ cho sự kiện nhận diện. Có HMAC từng bản ghi.</td></tr>
+<tr><td>Gửi lại</td><td>5, 10, 20, 30 rồi 60 s</td><td>Giữ tối đa 24 giờ; quá hạn tăng bộ đếm <code>outbox_dropped</code>.</td></tr>
+<tr><td>Trần ghi khi offline</td><td class="num">200 lượt/ngày</td><td>Bảo vệ tuổi thọ flash khi mất mạng lâu.</td></tr>
+<tr><td>Chờ kết quả xét quyền trên LCD</td><td class="num">3.000 ms</td><td>Kết quả hiện 2.500 ms. ACK không bao giờ dùng để kích ngõ ra.</td></tr>
+</tbody></table></div>
+
+<h3>Đồng bộ trạng thái giữa kit và server</h3>
+<div class="card table-wrap"><table>
+<thead><tr><th>Dữ liệu</th><th>Bên giữ gốc</th><th>Cách đồng bộ</th></tr></thead>
+<tbody>
+<tr><td>Trạng thái ngõ ra</td><td>Kit</td><td><code>presence.door.state</code> và <code>open_command_id</code> trong mỗi heartbeat.</td></tr>
+<tr><td>Danh mục mẫu mặt</td><td>Kit (vector chỉ trên bo)</td><td><code>face.sync</code> lấy từng trang 8 mẫu qua <code>face.catalog</code>; chỉ đối soát ở trang cuối, cùng <code>epoch</code> và <code>generation</code>.</td></tr>
+<tr><td>Phiên bản kho</td><td>Kit, Backend lưu mốc</td><td>Lệnh sửa kho mang <code>expected_epoch/generation</code>; lệch trả HTTP <code>409 STALE_STATE</code>. Stamp lùi báo <code>STORE_ROLLBACK_DETECTED</code> và khóa sửa kho.</td></tr>
+<tr><td>Quyền, người dùng, tự mở</td><td>Backend</td><td>Không gửi xuống kit. Kit không tự quyết định mở cửa.</td></tr>
+<tr><td>Năng lực firmware</td><td>Kit</td><td><code>face.proto_v</code>, <code>door.proto_v</code>, <code>access_notice</code> trong heartbeat; Backend chỉ gửi lệnh kit hiểu được.</td></tr>
+</tbody></table></div>
+
+
+<h3 id="vi-sao-3-3">Vì sao thiết kế như vậy</h3>
+<div class="card" id="d-mqtt">
+<h3>MQTT/TLS qua broker thay vì để máy chủ gọi thẳng vào kit</h3>
+<div class="table-wrap"><table class="dec"><tbody>
+<tr><th scope="row">Bối cảnh</th><td>Kit nằm sau NAT của router. Máy chủ không biết địa chỉ của kit và không gọi vào được.</td></tr>
+<tr><th scope="row">Phương án</th><td>Kit hỏi máy chủ theo chu kỳ (HTTP polling); kit giữ một WebSocket TLS tới máy chủ; kit giữ một kết nối MQTT/TLS tới broker.</td></tr>
+<tr><th scope="row">Lý do chọn</th><td>Kit chỉ mở một kết nối ra ngoài và giữ nó, lệnh tới ngay. MQTT có sẵn QoS 1, Last Will cho trạng thái offline và phân quyền topic theo từng tài khoản ngay trên broker.</td></tr>
+<tr><th scope="row">Đánh đổi</th><td>Phụ thuộc broker bên thứ ba (EMQX Serverless, gói miễn phí). QoS 1 có thể giao một lệnh hai lần, nên mọi lệnh phải có <code>command_id</code> và kit phải nhận ra bản trùng.</td></tr>
+</tbody></table></div>
+</div>
+<div class="card" id="d-portal">
+<h3>Portal động</h3>
+<div class="table-wrap"><table class="dec"><tbody>
+<tr><th scope="row">Bối cảnh</th><td>Máy chủ HTTP (stack 6.144 B) và DNS (3.072 B) của portal cấu hình Wi-Fi chạy thường trực, kể cả khi không ai dùng.</td></tr>
+<tr><th scope="row">Phương án</th><td>Luôn bật; tắt hẳn portal sau lần cấu hình đầu; chỉ bật khi cần.</td></tr>
+<tr><th scope="row">Lý do chọn</th><td>Kit chỉ mở portal khi chưa có Wi-Fi đã lưu, mất mạng từ 60 giây hoặc người dùng giữ nút BOOT 3 giây. Nếu RAM đang ở mức nguy hiểm thì hoãn mở.</td></tr>
+<tr><th scope="row">Kết quả</th><td>Giải phóng stack và socket của portal trong lúc chạy bình thường. Đo chung với thay đổi <code>ALWAYSINTERNAL</code> ở trên.</td></tr>
+<tr><th scope="row">Đánh đổi</th><td>Muốn đổi Wi-Fi khi kit vẫn có mạng thì phải giữ nút BOOT. Mở rồi thì giữ đến lần khởi động lại.</td></tr>
+</tbody></table></div>
+</div>
+
+<h2 id="s-3-4">3.4. Cơ sở dữ liệu và Web Console</h2>
+<p>MariaDB lưu mọi thứ trừ vector khuôn mặt. Mọi khóa ngoại dùng <code>ON DELETE RESTRICT</code>, nên không xóa được thiết bị hay người dùng còn lịch sử. Bảng nhật ký chỉ ghi thêm.</p>
+<div class="card">
+  <div class="chart">
+    <svg class="diagram" viewBox="0 0 960 470" role="img" aria-label="Sơ đồ quan hệ dữ liệu: bảng devices ở giữa, nối với nhóm tài khoản, người dùng và quyền, lịch sử và cửa, khuôn mặt, OTA và nhóm thử nghiệm">
+      <defs>
+        <marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill: var(--muted)"/></marker>
+      </defs>
+      <rect class="node info" x="380" y="196" width="200" height="78" rx="8"/>
+      <text x="396" y="222">devices</text><text class="sub" x="396" y="242">PK id = device_id (1–64 ký tự)</text><text class="sub" x="396" y="260">token_hash, paired</text>
+
+      <rect class="node" x="16" y="16" width="290" height="112" rx="8"/>
+      <text class="group" x="30" y="38">Tài khoản quản trị · 004</text>
+      <text x="30" y="62">admin_accounts</text><text class="sub" x="30" y="82">admin_sessions (token_hash)</text>
+      <text class="sub" x="30" y="100">device_owners (account_id, device_id)</text>
+      <text class="sub" x="30" y="118">tài khoản nào sở hữu kit nào</text>
+
+      <rect class="node" x="654" y="16" width="290" height="112" rx="8"/>
+      <text class="group" x="668" y="38">Người dùng và quyền · 001, 006</text>
+      <text x="668" y="62">users</text><text class="sub" x="668" y="82">access_permissions (user, device) duy nhất</text>
+      <text class="sub" x="668" y="100">device_users: người dùng theo kit</text>
+      <text class="sub" x="668" y="118">thời hạn, khung giờ, trạng thái khóa</text>
+
+      <rect class="node warn" x="654" y="190" width="290" height="112" rx="8"/>
+      <text class="group" x="668" y="212">Lịch sử và cửa · 001, 007, 009, 010</text>
+      <text x="668" y="236">access_events</text><text class="sub" x="668" y="256">door_commands (unlock/lock)</text>
+      <text class="sub" x="668" y="274">device_door_settings: bật tự mở</text>
+      <text class="sub" x="668" y="292">face_event_id liên kết sự kiện → lệnh</text>
+
+      <rect class="node ok" x="654" y="346" width="290" height="112" rx="8"/>
+      <text class="group" x="668" y="368">Khuôn mặt · 006, 008</text>
+      <text x="668" y="392">face_templates</text><text class="sub" x="668" y="412">face_commands, face_events</text>
+      <text class="sub" x="668" y="430">device_face_state (epoch, generation)</text>
+      <text class="sub" x="668" y="448">event_dedup (device_id, event_id)</text>
+
+      <rect class="node" x="16" y="346" width="290" height="112" rx="8"/>
+      <text class="group" x="30" y="368">OTA · 005</text>
+      <text x="30" y="392">ota_releases</text><text class="sub" x="30" y="412">ota_jobs: tiến độ theo kit</text>
+      <text class="sub" x="30" y="430">token tải dùng một lần, 90 s</text>
+
+      <rect class="node" x="16" y="190" width="290" height="112" rx="8"/>
+      <text class="group" x="30" y="212">Lệnh và sự kiện thử · 001–003</text>
+      <text x="30" y="236">device_commands</text><text class="sub" x="30" y="256">mqtt_command_outbox</text>
+      <text class="sub" x="30" y="274">device_events (device.test)</text>
+
+      <path class="wire" d="M306,90 C350,90 380,150 430,194" marker-end="url(#ah2)"/>
+      <path class="wire" d="M654,90 C610,90 580,150 530,194" marker-end="url(#ah2)"/>
+      <path class="wire" d="M654,246 L582,246" marker-end="url(#ah2)"/>
+      <path class="wire" d="M654,402 C610,402 580,330 530,276" marker-end="url(#ah2)"/>
+      <path class="wire" d="M306,402 C350,402 380,330 430,276" marker-end="url(#ah2)"/>
+      <path class="wire" d="M306,246 L378,246" marker-end="url(#ah2)"/>
+      <path class="wire" d="M799,128 L799,188" marker-end="url(#ah2)"/>
+      <text class="edge" x="806" y="164">user_id</text>
+    </svg>
+  </div>
+  <p class="caption">Mũi tên là khóa ngoại <code>device_id</code>. Mỗi nhóm là các bảng cùng tham chiếu <code>devices</code>; số là migration tạo ra chúng. Nhóm khuôn mặt chỉ lưu mã mẫu, mã người, góc chụp và stamp kho. Trên điện thoại, vuốt ngang để xem hết sơ đồ.</p>
+</div>
+
+<div class="card table-wrap"><table>
+<thead><tr><th>Migration</th><th>Thay đổi</th></tr></thead>
+<tbody>
+<tr><td>001</td><td>Bảng gốc: <code>users</code>, <code>devices</code>, <code>access_permissions</code>, <code>access_events</code>, <code>device_commands</code>, <code>schema_migrations</code>.</td></tr>
+<tr><td>002</td><td>Hàng đợi lệnh MQTT bền, gửi sau COMMIT.</td></tr>
+<tr><td>003</td><td>Sự kiện thử <code>device.test</code>, khóa duy nhất theo <code>(device_id, event_id)</code>.</td></tr>
+<tr><td>004</td><td>Tài khoản quản trị, phiên đăng nhập, quyền sở hữu kit.</td></tr>
+<tr><td>005</td><td>Bản phát hành và tiến độ OTA.</td></tr>
+<tr><td>006</td><td>Người dùng theo kit, mẫu mặt, lệnh và sự kiện mặt, trạng thái kho, chống ghi lặp.</td></tr>
+<tr><td>007</td><td>Lệnh cửa <code>door_commands</code>.</td></tr>
+<tr><td>008</td><td>Đăng ký năm góc: <code>pose_tag</code>, số mẫu trả về của một lệnh.</td></tr>
+<tr><td>009</td><td>Cấu hình tự mở theo kit; liên kết sự kiện truy cập với lệnh cửa qua <code>face_event_id</code>.</td></tr>
+<tr><td>010</td><td>Lệnh cửa có hành động mở hoặc khóa, lệnh khóa không mang thời hạn mở.</td></tr>
+<tr><td>011</td><td>Bản phát hành OTA lưu thêm cấu hình build, sàn bảo mật và mã băm khóa ký.</td></tr>
+<tr><td>012</td><td>Khóa TOTP đã mã hóa của tài khoản quản trị và bước thời gian đã dùng, để chặn dùng lại mã.</td></tr>
+</tbody></table></div>
+
+<h3>Quản lý người dùng, thiết bị, quyền và lịch sử</h3>
+<div class="card table-wrap"><table>
+<thead><tr><th>Chức năng</th><th>Thiết kế</th></tr></thead>
+<tbody>
+<tr><td>Thiết bị</td><td>Ghép nối kit qua <code>/api/admin/pair</code>, chỉ lưu <code>token_hash</code>. Mỗi tài khoản chỉ thấy kit mình sở hữu.</td></tr>
+<tr><td>Người dùng</td><td>Tạo theo kit, đăng ký năm góc, xóa mẫu hoặc xóa người. Lệnh sửa kho cần trạng thái quản trị viên đang xem còn đúng.</td></tr>
+<tr><td>Quyền</td><td>Mỗi cặp người dùng và kit có một quyền, kèm thời hạn và khung giờ. Bật hoặc tắt tự mở theo từng kit.</td></tr>
+<tr><td>Lịch sử</td><td>Truy vấn luôn lọc theo kit trước, sau đó theo ngày, loại sự kiện, người. Mỗi lượt từ chối có mã lý do.</td></tr>
+<tr><td>Bảo vệ API</td><td>Fastify kiểm tra phiên và quyền sở hữu trước khi trả dữ liệu. Yêu cầu ghi còn qua kiểm tra nguồn gửi và mã chống giả mạo yêu cầu.</td></tr>
+</tbody></table></div>
+
+<h3>Giao diện quản trị trên máy tính và điện thoại</h3>
+<p>Tổng quan gộp các lượt mở bằng khuôn mặt liên tiếp của cùng người, cùng thời lượng và cùng ngày trong vòng 30 giây tính từ lượt mới nhất. Lịch sử giữ từng lượt riêng. Ngày lọc tính theo giờ Việt Nam: xem ngày 14/12/2026 nghĩa là lấy từ 17 giờ UTC ngày 13/12 đến trước 17 giờ UTC ngày 14/12. Web không tải font hay CDN ngoài để chạy được trong LAN không có Internet.</p>
+<figure><img src="hinh/ok-1440-access.png" alt="Lịch sử trên máy tính với bộ lọc ngày, loại sự kiện, người và bảng kết quả"><figcaption>Hình 3.1. Lịch sử ra vào ở 1440 px. Dữ liệu minh họa do API giả cung cấp.</figcaption></figure>
+<div class="mobile">
+<figure><img src="hinh/fail-375-overview.png" alt="Thông báo lỗi và nút Thử lại"><figcaption>Tổng quan cho phép thử lại ngay khi tải lỗi.</figcaption></figure>
+<figure><img src="hinh/ok-375-face.png" alt="Trạng thái kho và danh sách thao tác quản lý người dùng"><figcaption>Khuôn mặt hiển thị tình trạng kho trước các thao tác quản lý.</figcaption></figure>
+<figure><img src="hinh/ok-375-door.png" alt="Màn hình điều khiển cửa trên điện thoại"><figcaption>Cửa hiển thị trạng thái và các thao tác điều khiển.</figcaption></figure>
+</div>
+<p class="meta">Hình 3.2. Ba màn hình ở 375 px với API giả. Ảnh chỉ minh họa bố cục.</p>
+<p>Nguồn đối chiếu gồm <a href="../../reference/kit-console-mqtt-protocol.md">giao thức MQTT</a>, <a href="../../../firmware/kit-console/core/door_lock.hpp">mã điều khiển khóa</a>, <a href="../../../firmware/kit-console/core/face_service.hpp">cấu hình nhận diện</a>, <a href="../../../tools/kit-console/src/auto-unlock.ts">điều kiện tự mở</a>, <a href="../../../tools/kit-console/src/access.ts">truy vấn lịch sử</a> và <a href="../../../database/mariadb/">các migration</a>.</p>
+
+<div class="card" id="d-mariadb">
+<h3>Vì sao MariaDB và ba tài khoản riêng</h3>
+<div class="table-wrap"><table class="dec"><tbody>
+<tr><th scope="row">Yêu cầu</th><td>Nhiều bảng có quan hệ chặt (thiết bị, người dùng, quyền, lịch sử), cần transaction để ghi sự kiện và ACK đúng một lần.</td></tr>
+<tr><th scope="row">Lựa chọn</th><td>MariaDB chạy cục bộ, chỉ nghe qua Unix socket (<code>--skip-networking</code>). Ba tài khoản: runtime chỉ đọc ghi dữ liệu, migrator đổi schema, reader chỉ đọc.</td></tr>
+<tr><th scope="row">Đánh đổi</th><td>DDL của MariaDB tự commit, nên công cụ migration từ chối chạy trên database không trống trừ khi bật chế độ nâng cấp và đã sao lưu. Dòng 10.6 đã hết hỗ trợ upstream.</td></tr>
+</tbody></table></div>
+</div>
+
+<h2 id="s-3-5">3.5. Thiết kế an toàn thông tin</h2>
+<p>Phần này nêu nguyên tắc và thiết kế. Cách tôi bật mã hóa trên bo thật nằm ở <a href="04-trien-khai.html#s-4-11">mục 4.11</a>, kết quả kiểm thử ở <a href="05-ket-qua.html">trang 05</a>.</p>
+<div class="card">
+<h3>Năm nguyên tắc</h3>
+<ol class="steps">
+<li><b>Kit không tự quyết mở cửa.</b> Kit chỉ báo “đây là ai”. Quyền nằm ở Backend, nên thu hồi quyền có hiệu lực ngay.</li>
+<li><b>Mọi kết nối đi từ trong ra.</b> Kit và máy chủ đều không mở cổng trên router. Kênh nào ra Internet cũng có TLS.</li>
+<li><b>Mỗi kit một danh tính, một nhánh topic.</b> Broker mặc định từ chối mọi thứ, chỉ mở đúng nhánh của tài khoản đó.</li>
+<li><b>Lệnh phải chứng minh nó còn mới.</b> Có hạn 10 giây, gắn với phiên khởi động, kit nhớ lệnh đã làm.</li>
+<li><b>Dữ liệu nhạy cảm không nằm dạng rõ trên flash.</b> Khóa gốc nằm trong eFuse của chip, phần mềm không đọc ra được.</li>
+</ol>
+</div>
+<h3>Tài sản cần bảo vệ</h3>
+<div class="card table-wrap"><table>
+<thead><tr><th>Tài sản</th><th>Nằm ở đâu</th><th>Hậu quả nếu lộ hoặc bị sửa</th></tr></thead>
+<tbody>
+<tr><td>Quyết định mở cửa</td><td>Backend, lệnh MQTT, ngõ ra GPIO</td><td>Người không có quyền vào được</td></tr>
+<tr><td>Vector khuôn mặt</td><td>Phân vùng <code>face_store</code> trên kit</td><td>Lộ dữ liệu sinh trắc học, không đổi được như mật khẩu</td></tr>
+<tr><td>Thông tin Wi-Fi, MQTT</td><td>NVS trên kit</td><td>Giả làm kit, đọc hoặc gửi bản tin thay kit</td></tr>
+<tr><td>Tài khoản quản trị</td><td>MariaDB (mật khẩu đã băm), cookie phiên</td><td>Cấp quyền, mở cửa từ xa, đổi firmware</td></tr>
+<tr><td>Firmware</td><td>Ô OTA, máy chủ OTA</td><td>Kit chạy mã của kẻ tấn công</td></tr>
+</tbody></table></div>
+<h3>Mối đe dọa và biện pháp</h3>
+<p>Mức ảnh hưởng và khả năng xảy ra là đánh giá của tôi cho bối cảnh một kit lắp ở nhà, không phải điểm theo một chuẩn chấm điểm.</p>
+<div class="card">
+<h3>Ma trận rủi ro: vị trí theo đánh giá ban đầu, màu theo rủi ro còn lại</h3>
+<div class="chart"><table class="matrix wide" aria-label="Ma trận ảnh hưởng và khả năng xảy ra của tám mối đe dọa">
+<colgroup><col class="head"><col><col><col></colgroup>
+<thead><tr><th></th><th>Khả năng thấp</th><th>Khả năng trung bình</th><th>Khả năng cao</th></tr></thead>
+<tbody>
+<tr><th scope="row">Ảnh hưởng cao</th>
+<td><span class="chip warn">Nghe lén dữ liệu</span><span class="chip bad">Đọc cấu hình từ flash</span><span class="chip warn">Firmware lạ qua mạng</span></td>
+<td><span class="chip warn">Topic trái phép</span><span class="chip ok">Phát lại lệnh mở</span><span class="chip warn">Web trái phép</span><span class="chip bad">Giả mạo khuôn mặt</span></td>
+<td><span class="chip bad">Firmware lạ khi cầm bo</span></td></tr>
+<tr><th scope="row">Ảnh hưởng trung bình</th>
+<td><span class="chip ok">Khôi phục mẫu đã thu hồi</span></td><td class="empty"></td><td class="empty"></td></tr>
+</tbody></table></div>
+<div class="legend"><span><i style="background:var(--ok)"></i>Rủi ro còn lại thấp</span><span><i style="background:var(--warn)"></i>Trung bình hoặc còn ca chưa thử</span><span><i style="background:var(--bad)"></i>Rủi ro còn lại cao</span></div>
+<p class="caption">"Firmware không hợp lệ" được tách làm hai ô vì khả năng xảy ra khác nhau: thấp qua đường OTA, cao khi kẻ tấn công cầm được bo. Hai mục đỏ về flash và firmware cùng một gốc là chưa có Secure Boot; giả mạo khuôn mặt cần camera hoặc mô hình khác.</p>
+</div>
+<div class="card table-wrap"><table>
+<thead><tr><th>Mối đe dọa</th><th>Ảnh hưởng</th><th>Khả năng</th><th>Biện pháp hiện tại</th><th>Đã kiểm chứng</th><th>Rủi ro còn lại</th></tr></thead>
+<tbody>
+<tr><td>Nghe lén dữ liệu</td><td>Cao</td><td>Thấp</td><td>MQTT/TLS cổng 8883, kit kiểm chứng chỉ bằng bộ CA của ESP-IDF. Web qua HTTPS.</td><td>Backend từ chối <code>mqtt://</code>, chứng chỉ tự ký, hết hạn, sai tên miền (MQTT-01 đến 04, U và S)</td><td><span class="tag warn">Thấp</span> chưa thử cổng 1883 trên broker thật; Cloudflare giải mã HTTPS ở biên</td></tr>
+<tr><td>Truy cập topic trái phép</td><td>Cao</td><td>Trung bình</td><td>Mỗi kit một tài khoản, quy tắc mặc định Deny <code>#</code>, chỉ cho phép topic của chính kit.</td><td>27/27 phép đo trên EMQX thật: đăng ký chéo bị từ chối, gửi chéo không tới đích (MQTT-09 đến 12)</td><td><span class="tag warn">Trung bình</span> tài khoản thử dùng chung mật khẩu; ca sai mật khẩu và trùng client ID còn chờ (MQTT-05, 06)</td></tr>
+<tr><td>Phát lại lệnh mở cửa</td><td>Cao</td><td>Trung bình</td><td>Mỗi lệnh có <code>command_id</code>, <code>boot_id</code>, hạn tối đa 10 s, <code>issued_at</code> không quá giờ hiện tại 2 s. Kit nhớ lệnh đã làm.</td><td>Trên bo 09/12: từ chối <code>expired</code>, <code>wrong_boot_id</code>, giao trùng QoS 1 không mở thêm (bản v1). U và S cho bản v2</td><td><span class="tag ok">Thấp</span> cần đo lại trên bo với giao thức cửa v2</td></tr>
+<tr><td>Truy cập Web trái phép</td><td>Cao</td><td>Trung bình</td><td>Cookie phiên HttpOnly, SameSite=Lax, mã CSRF, kiểm origin, giới hạn đăng nhập theo IP, quyền sở hữu kit theo tài khoản, đăng nhập hai lớp TOTP.</td><td>Kiểm thử trên MariaDB tạm (273/273 ngày 19/12)</td><td><span class="tag warn">Trung bình</span> TOTP chưa triển khai trên máy chủ, chưa kiểm thử xâm nhập độc lập</td></tr>
+<tr><td>Đọc thông tin cấu hình từ flash</td><td>Cao</td><td>Thấp</td><td>Nấc 1: NVS mã hóa AES-XTS, khóa sinh từ HMAC phần cứng, khóa KEY0 đã khóa đọc và ghi.</td><td>14/12 trên bo: chuyển đổi xác minh, 5/5 lần reset mở lại kho</td><td><span class="tag bad">Cao với người cầm bo</span> xem phạm vi NVS ở dưới</td></tr>
+<tr><td>Khôi phục mẫu đã thu hồi</td><td>Trung bình</td><td>Thấp</td><td>Kho có <code>epoch</code> và <code>generation</code>. Phát hiện bản cũ hoặc ghi dở thì khóa nhận diện. Backend đối soát kho khác epoch.</td><td>B4 trên bo 03/12: ca chống rollback và xóa dở đều khóa kho, không tự định dạng</td><td><span class="tag ok">Thấp</span> chưa thử chép đè toàn bộ flash bằng bản cũ</td></tr>
+<tr><td>Firmware không hợp lệ</td><td>Cao</td><td>Thấp qua mạng, cao khi cầm bo</td><td>OTA: kiểm kích thước, SHA-256, header chip, phiên bản; URL dùng một lần trong 90 s; tự quay về ô cũ sau 60 s nếu bản mới lỗi. Ảnh ký RSA-3072 và chặn hạ sàn bảo mật.</td><td>OTA trên bo 15/12 với ảnh chưa ký. Chữ ký và sàn chỉ kiểm trên máy</td><td><span class="tag bad">Cao với người cầm bo</span> chưa có Secure Boot, chưa nạp bản có chữ ký</td></tr>
+<tr><td>Giả mạo khuôn mặt</td><td>Cao</td><td>Trung bình</td><td>Không có biện pháp chống giả mạo chuyên dụng. Chỉ có kiểm quyền theo khung giờ và ghi lịch sử.</td><td>Chưa thử với ảnh in hay video</td><td><span class="tag bad">Cao</span> xem cuối mục 3.5</td></tr>
+</tbody></table></div>
+<h3 id="dang-nhap-hai-lop">Đăng nhập hai lớp (TOTP)</h3>
+<p>Ngoài mật khẩu, web quản trị yêu cầu mã 6 chữ số đổi mỗi 30 giây từ ứng dụng xác thực trên điện thoại. Khóa TOTP của từng tài khoản được mã hóa AES-256-GCM trước khi lưu vào database, còn khóa mã hóa <code>KIT_TOTP_KEY</code> nằm ngoài repo. Mỗi mã chỉ dùng được một lần.</p>
+<p>TOTP không chống được trang giả mạo chuyển tiếp mã theo thời gian thực, và không bảo vệ kênh MQTT. <span class="tag info">Đã test phần mềm</span> <span class="tag warn">Chưa triển khai trên máy chủ</span></p>
+
+<h3 id="ky-ota">Ký firmware OTA</h3>
+<p>Chủ dự án ký ảnh firmware bằng khóa RSA-3072 cất ngoài repo (<code>scripts/sign-kit-ota.sh</code>). Server chỉ nhận ảnh có mã băm khóa nằm trong <code>config/ota-signing.json</code>, nhưng không tự kiểm chữ ký RSA. Kit kiểm chữ ký trước khi chuyển sang bản mới. Ảnh mang cấu hình build và sàn bảo mật, nên bản sai cấu hình hoặc sàn thấp hơn bị từ chối.</p>
+<p>Đây là Nấc 1: người cầm bo vẫn nạp được firmware lạ qua USB. <span class="tag info">Đã test phần mềm</span> <span class="tag warn">Danh sách khóa còn trống, chưa nạp bản ký lên bo</span></p>
+
+<h3>Phạm vi bảo vệ của NVS mã hóa</h3>
+<div class="card">
+<h3>Khóa đi từ đâu tới đâu</h3>
+<div class="chart" id="c-keys"></div>
+<p class="caption">Khóa gốc không bao giờ rời chip: firmware chỉ nhờ khối HMAC tính ra khóa con. Đây cũng là chỗ yếu: firmware nào chạy được trên chip, kể cả firmware lạ nạp qua USB, đều nhờ được khối HMAC như vậy.</p>
+</div>
+<div class="grid2">
+<div class="card">
+<h3>Bảo vệ được</h3>
+<ul>
+<li>Đọc flash bằng máy nạp rồi phân tích trên máy tính: thông tin Wi-Fi, MQTT và vector khuôn mặt chỉ còn là bản mã.</li>
+<li>Tháo chip flash sang bo khác: khóa nằm trong eFuse của chip ESP32-S3 gốc, không đi theo flash.</li>
+<li>Sửa từng mẫu khuôn mặt: AES-GCM có thẻ xác thực, mẫu bị sửa sẽ bị từ chối.</li>
+</ul>
+</div>
+<div class="card">
+<h3>Chưa bảo vệ được</h3>
+<ul>
+<li>Nạp firmware lạ qua USB: chưa có Secure Boot, nên firmware lạ chạy trên đúng chip đó có thể dùng khối HMAC để dẫn xuất lại khóa.</li>
+<li>Bản sao lưu flash cũ trên máy phát triển, từ trước khi chuyển đổi.</li>
+<li>Mã firmware: chưa bật Flash Encryption, ai cũng đọc được ảnh firmware.</li>
+</ul>
+</div>
+</div>
+<p>Nấc 2 (Secure Boot V2, Flash Encryption chế độ Release, tắt JTAG) mới đóng các lỗ này. Nấc 2 phải ghi lại bootloader và eFuse, không đảo ngược được, nên tôi để sau buổi bảo vệ và chỉ thử trên bo dự phòng. Bản ký thử trên máy đã cho thấy bootloader ký vừa 28.672/32.768 B và app ký 3.739.648/4.128.768 B.</p>
+<div class="card" id="d-nvs">
+<h3>NVS mã hóa và HMAC</h3>
+<div class="table-wrap"><table class="dec"><tbody>
+<tr><th scope="row">Bối cảnh</th><td>Ai đọc được flash qua cổng USB là lấy được thông tin Wi-Fi, MQTT và vector khuôn mặt. Mã hóa bằng khóa nằm ngay trong flash thì không có tác dụng.</td></tr>
+<tr><th scope="row">Phương án</th><td>Không mã hóa; Nấc 1: khóa HMAC trong eFuse, mã hóa NVS và từng mẫu; Nấc 2: thêm Secure Boot và Flash Encryption.</td></tr>
+<tr><th scope="row">Lý do chọn</th><td>Nấc 1 bảo vệ dữ liệu mà không phải ghi lại bootloader hay bảng phân vùng. Nấc 2 không đảo ngược được, nên để sau buổi bảo vệ và thử trên bo dự phòng.</td></tr>
+<tr><th scope="row">Kết quả</th><td>Ngày 14/12: NVS dùng AES-XTS, mỗi mẫu dùng AES-256-GCM với khóa dẫn xuất từ HMAC phần cứng. Khóa KEY0 đã khóa đọc và ghi. Qua 5/5 lần reset, kit mở lại kho mà không chuyển đổi lại.</td></tr>
+<tr><th scope="row">Đánh đổi</th><td>Ghi eFuse chỉ một lần. Không được nạp hay OTA về bản đọc NVS dạng rõ. Mẫu cũ phải xóa và đăng ký lại. Chưa ngăn được firmware lạ.</td></tr>
+</tbody></table></div>
+</div>
+<h3 id="chong-gia-mao">Nhận diện khuôn mặt khác chống giả mạo</h3>
+<div class="card table-wrap"><table>
+<thead><tr><th></th><th>Nhận diện khuôn mặt</th><th>Chống giả mạo</th></tr></thead>
+<tbody>
+<tr><td>Câu hỏi trả lời</td><td>Khuôn mặt này giống ai trong kho?</td><td>Đây có phải người thật đang đứng trước camera?</td></tr>
+<tr><td>Hệ thống đã có</td><td>Có: so vector, ngưỡng 0,55, biên 0,08, ba khung</td><td>Không</td></tr>
+<tr><td>Ảnh in, ảnh trên điện thoại, video</td><td>Có thể cho điểm khớp cao như người thật</td><td>Cần phát hiện để từ chối</td></tr>
+<tr><td>Cách làm thường gặp</td><td>Mô hình trích đặc trưng</td><td>Camera hồng ngoại hoặc chiều sâu, yêu cầu chớp mắt, quay đầu, mô hình phân biệt ảnh thật và ảnh chụp lại</td></tr>
+</tbody></table></div>
+<p class="callout warn">Không dùng hệ thống này như lớp bảo vệ duy nhất cho cửa cần an ninh cao. Camera OV3660 của kit chỉ chụp ảnh màu, không có hồng ngoại hay chiều sâu.</p>
+<p>Cách giảm rủi ro trong phạm vi hiện tại: chỉ bật tự mở trong khung giờ cần thiết, theo dõi lịch sử ra vào trên web, và giữ cách mở từ xa có xác nhận cho người quản trị. Đánh giá thử bằng ảnh in và video là bước đầu tiên của hướng phát triển ở <a href="06-huong-phat-trien.html">trang 06</a>.</p>
+
+<nav class="pager" aria-label="Chuyển trang"><a href="02-thiet-ke-phan-cung.html">← 02 Thiết kế phần cứng</a><a href="04-trien-khai.html">04 Triển khai →</a></nav>
+</main>
+<script src="bieu-do.js"></script>
+<script>
+flow("c-wifi", [
+  [{ id: "boot", title: "Khởi động", sub: ["Đọc Wi-Fi, MQTT từ NVS"] }],
+  [{ id: "prov", title: "PROVISIONING", sub: ["Hotspot Kit-XXXX, 192.168.4.1", "Nhận Wi-Fi mới → thử kết nối"], tone: "warn" },
+   { id: "sta", title: "STA_CONNECTING", sub: ["Hạn 60 s"] }],
+  [{ id: "ip", title: "WAIT_IP", sub: ["Chờ DHCP"] },
+   { id: "retry", title: "RETRY_WAIT", sub: ["Chờ 1 → 30 s", "Mất mạng ≥ 60 s: mở portal"], tone: "warn" }],
+  [{ id: "lan", title: "LAN_READY", sub: ["Có IP, bắt đầu MQTT"], tone: "ok" }]
+], [["boot", "prov"], ["boot", "sta"], ["sta", "ip"], ["ip", "lan"], ["lan", "retry"], ["retry", "sta"]]);
+flow("c-face-flow", [
+  [{ id: "cam", title: "Camera OV3660", sub: ["RGB565, 320×240"], tone: "info" }],
+  [{ id: "det", title: "Phát hiện", sub: ["MSR + MNP, ≥ 0,70"] }],
+  [{ id: "emb", title: "Trích đặc trưng", sub: ["MFN, 512 chiều"] }],
+  [{ id: "match", title: "So khớp kho", sub: ["tối đa 32 mẫu"] }],
+  [
+    { id: "ok", title: "Nhận diện", sub: ["chênh ≥ 0,08"], tone: "ok" },
+    { id: "amb", title: "Không chắc chắn", sub: ["chênh < 0,08"], tone: "warn" },
+    { id: "unk", title: "Người lạ", sub: ["3 khung < 0,55"], tone: "bad" }
+  ]
+], [["cam", "det"], ["det", "emb"], ["emb", "match"], ["match", "ok"], ["match", "amb"], ["match", "unk"]]);
+
+seq("c-seq-retry",
+  [{ id: "kit", title: "Kit (hàng đợi KFEO)" }, { id: "be", title: "Backend" }, { id: "db", title: "MariaDB" }],
+  [
+    { from: "kit", text: "Ghi sự kiện vào flash, event_id = boot_id-seq" },
+    { from: "kit", to: "be", text: "events: face.recognized (lần 1)" },
+    { from: "be", to: "db", text: "INSERT event_dedup + nghiệp vụ, COMMIT" },
+    { from: "be", to: "kit", text: "event-acks bị mất trên đường", dashed: true },
+    { from: "kit", text: "Hết 5 giây chưa có ACK" },
+    { from: "kit", to: "be", text: "events: cùng event_id, cùng nội dung" },
+    { from: "be", to: "db", text: "Đã có, nội dung khớp: không thêm hàng" },
+    { from: "be", to: "kit", text: "event-acks: accepted" },
+    { from: "kit", text: "Ghi ack_marker, giải phóng bản ghi" }
+  ]);
+flow("c-keys", [
+  [{ id: "ef", title: "eFuse BLOCK_KEY0", sub: ["Mục đích HMAC_UP", "Đã khóa đọc và ghi"], tone: "info" },
+   { id: "usb", title: "Firmware lạ qua USB", sub: ["Chưa có Secure Boot", "nên vẫn chạy được"], tone: "bad" }],
+  [{ id: "hm", title: "Khối HMAC phần cứng", sub: ["Tính khóa con trong chip", "Không xuất khóa gốc"] }],
+  [{ id: "kn", title: "Khóa NVS", sub: ["AES-XTS của ESP-IDF"] },
+   { id: "kf", title: "Khóa mẫu khuôn mặt", sub: ["AES-256-GCM", "Dẫn xuất theo miền riêng"] }],
+  [{ id: "nvs", title: "NVS", sub: ["Wi-Fi, MQTT", "Khóa HMAC kho v1"], tone: "ok" },
+   { id: "fs", title: "face_store", sub: ["Từng mẫu: nonce, bản mã", "Thẻ xác thực 16 B"], tone: "ok" }]
+], [["ef", "hm"], ["usb", "hm"], ["hm", "kn"], ["hm", "kf"], ["kn", "nvs"], ["kf", "fs"]]);
+</script>
+</script>
+</body>
+</html>

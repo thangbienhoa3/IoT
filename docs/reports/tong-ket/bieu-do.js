@@ -24,6 +24,58 @@ document.querySelectorAll(".table-wrap table").forEach(t => {
   const head = [...t.querySelectorAll("thead th")].map(th => th.textContent.trim());
   t.querySelectorAll("tbody tr").forEach(tr => [...tr.children].forEach((td, i) => head[i] && td.setAttribute("data-label", head[i])));
 });
+
+// Điều hướng nhanh giữa 6 chương, mục lục trong trang và nút lên đầu trang.
+(function initReportNav() {
+  const pages = [
+    ["index.html", "Mục lục", "Mục lục báo cáo tổng kết"],
+    ["01-kien-truc-tong-quan.html", "01", "01. Kiến trúc tổng quan"],
+    ["02-thiet-ke-phan-cung.html", "02", "02. Thiết kế phần cứng"],
+    ["03-thiet-ke-chi-tiet.html", "03", "03. Thiết kế chi tiết"],
+    ["04-trien-khai.html", "04", "04. Triển khai hệ thống"],
+    ["05-ket-qua.html", "05", "05. Kết quả"],
+    ["06-huong-phat-trien.html", "06", "06. Hướng phát triển và kinh nghiệm"]
+  ];
+  const cur = (location.pathname.split("/").pop() || "index.html");
+  const main = document.querySelector("main");
+  if (main && !main.id) main.id = "top";
+
+  const topnav = document.querySelector("nav.topnav");
+  if (topnav && !topnav.querySelector(".nav-chapters")) {
+    const bar = document.createElement("div");
+    bar.className = "nav-chapters";
+    bar.innerHTML = pages.map(([href, short, full]) =>
+      `<a href="${href}" title="${full}"${href === cur ? ' aria-current="page"' : ""}>${short}</a>`
+    ).join("");
+    const right = topnav.lastElementChild;
+    if (right && topnav.children.length >= 2) topnav.insertBefore(bar, right);
+    else topnav.appendChild(bar);
+  }
+
+  const h2s = main ? [...main.querySelectorAll(":scope > h2")] : [];
+  if (h2s.length >= 2 && !document.querySelector(".page-toc")) {
+    const slug = (text, idx) => "muc-" + (text.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/gi, "d").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || idx);
+    const links = h2s.map((h, i) => {
+      if (!h.id) h.id = slug(h.textContent.trim(), i + 1);
+      return `<a href="#${h.id}">${h.textContent.trim()}</a>`;
+    }).join("");
+    const toc = document.createElement("nav");
+    toc.className = "page-toc";
+    toc.setAttribute("aria-label", "Mục lục trong trang");
+    toc.innerHTML = `<span>Trong trang:</span>${links}`;
+    h2s[0].parentNode.insertBefore(toc, h2s[0]);
+  }
+
+  const pager = document.querySelector("nav.pager");
+  if (pager && !pager.querySelector(".pager-top") && pager.children.length === 2) {
+    const topLink = document.createElement("a");
+    topLink.className = "pager-top";
+    topLink.href = "#top";
+    topLink.textContent = "↑ Đầu trang";
+    pager.insertBefore(topLink, pager.children[1]);
+  }
+})();
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const C = { ok: css("--ok"), bad: css("--bad"), warn: css("--warn"), accent: css("--accent"), gray: css("--gray"),
   line: css("--line"), muted: css("--muted"), ink: css("--ink") };
@@ -138,24 +190,31 @@ function flow(id, cols, edges) {
   const W = 900, bw = Math.min(220, (W - 40) / cols.length - 40), bh = 64, gap = 14;
   const H = Math.max(...cols.map(c => c.length)) * (bh + gap) + 10;
   const s = svg(W, H, "Sơ đồ khối");
-  const pos = {}, colX = i => 10 + i * ((W - 20 - bw) / Math.max(cols.length - 1, 1));
+  const pos = {}, fit = [], colX = i => 10 + i * ((W - 20 - bw) / Math.max(cols.length - 1, 1));
   cols.forEach((col, i) => {
     const y0 = (H - col.length * (bh + gap) + gap) / 2;
     col.forEach((n, j) => {
       const x = colX(i), y = y0 + j * (bh + gap), [bg, fg] = TONE[n.tone] || [null, null];
       pos[n.id] = { x, y };
       el(s, "rect", { x, y, width: bw, height: bh, rx: 6, fill: bg ? css(bg) : "#fff", stroke: fg ? css(fg) : C.line });
-      txt(s, x + 10, y + 22, n.title, { fill: C.ink, "font-size": 14, "font-weight": 600 });
-      (n.sub || []).forEach((t, k) => txt(s, x + 10, y + 40 + k * 15, t));
+      fit.push(txt(s, x + 10, y + 22, n.title, { fill: C.ink, "font-size": 14, "font-weight": 600 }));
+      (n.sub || []).forEach((t, k) => fit.push(txt(s, x + 10, y + 40 + k * 15, t)));
     });
   });
   edges.forEach(([a, b]) => {
     const p = pos[a], q = pos[b]; if (!p || !q) return;
-    const x1 = p.x + bw, y1 = p.y + bh / 2, x2 = q.x, y2 = q.y + bh / 2, mx = (x1 + x2) / 2;
-    el(s, "path", { d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - 6},${y2}`, fill: "none", stroke: C.muted, "stroke-width": 1.5 });
-    el(s, "path", { d: `M${x2 - 6},${y2 - 4} L${x2},${y2} L${x2 - 6},${y2 + 4}`, fill: C.muted });
+    // Cạnh ngược (đích nằm bên trái nguồn) đi từ mép trái nguồn sang mép phải đích, không cắt qua hộp.
+    const d = q.x < p.x ? -1 : 1, x1 = d > 0 ? p.x + bw : p.x, x2 = d > 0 ? q.x : q.x + bw;
+    const y1 = p.y + bh / 2, y2 = q.y + bh / 2, mx = (x1 + x2) / 2, a6 = x2 - 6 * d;
+    el(s, "path", { d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${a6},${y2}`, fill: "none", stroke: C.muted, "stroke-width": 1.5 });
+    el(s, "path", { d: `M${a6},${y2 - 4} L${x2},${y2} L${a6},${y2 + 4}`, fill: C.muted });
   });
   document.getElementById(id).appendChild(s);
+  // Chữ dài hơn hộp thì thu nhỏ cỡ chữ cho vừa (đo được sau khi SVG đã vào trang).
+  fit.forEach(t => {
+    const w = t.getComputedTextLength(), max = bw - 20, fs = +t.getAttribute("font-size");
+    if (w > max) t.setAttribute("font-size", Math.max(9, Math.floor(fs * max / w * 10) / 10));
+  });
 }
 
 function gauges(id, list) {

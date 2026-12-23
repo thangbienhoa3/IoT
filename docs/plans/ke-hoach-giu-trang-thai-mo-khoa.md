@@ -1,6 +1,6 @@
 # Kế hoạch: giữ trạng thái mở khóa đến khi có lệnh khóa
 
-Ngày lập: 14/12/2026. Trạng thái: **đã nâng schema 10 và nạp bo, còn nghiệm thu phần cứng**. Bản HTML: `.local/ke-hoach-giu-trang-thai-mo-khoa/index.html`.
+Ngày lập: 14/12/2026. Trạng thái: **đã nâng schema 10 và nạp bo, còn nghiệm thu phần cứng**. Bản HTML: `.local/tai-lieu/ke-hoach-giu-trang-thai-mo-khoa/index.html`.
 
 ## Yêu cầu đã chốt
 

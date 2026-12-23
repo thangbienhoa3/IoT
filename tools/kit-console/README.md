@@ -4,13 +4,21 @@ Server dùng MariaDB >=10.6 qua driver `mariadb` 3.5.5, Node.js >=22.13, TypeScr
 
 ## Dùng Web Console
 
-Chọn kit ở đầu trang và kiểm tra mã cùng trạng thái kết nối. Mã dài tự xuống dòng. Trên điện thoại, mở **Thêm** để vào **Khuôn mặt**, **Cập nhật OTA** (nếu có) hoặc **Thiết bị**. Nút **Thêm** giữ nguyên tên khi chuyển mục. Trình duyệt chưa hỗ trợ Popover API dùng các tab ở đầu trang.
+Chọn kit ở đầu trang và kiểm tra mã cùng trạng thái kết nối. Mã dài tự xuống dòng. Trên điện thoại, mở **Thêm** để vào **Khuôn mặt**, **Cập nhật OTA** (nếu có) hoặc **Thiết bị**. Trình duyệt chưa hỗ trợ Popover API dùng các tab ở đầu trang.
 
-- **Sự kiện gần nhất** trong Tổng quan hiển thị tối đa 5 dòng từ 20 sự kiện mới nhất. Các lượt mở thành công bằng khuôn mặt liên tiếp của cùng ID, cùng thời lượng, trong 30 giây tính từ lượt mới nhất và cùng ngày được gộp thành một dòng. Giờ bên phải là giờ của lượt mới nhất. Xem từng lượt trong **Lịch sử ra vào**. Thời lượng lấy từ lệnh, không phải số đo thực tế. Lệnh chưa xác nhận vẫn hiện riêng.
-- **Tổng quan** có bảng số liệu theo giờ hoặc ngày bên dưới biểu đồ khi có sự kiện. Khi màn hình hẹp hoặc chữ lớn, biểu đồ chỉ hiện một số nhãn thời gian. Dùng Enter hoặc chạm để mở bảng xem đủ các mốc.
-- **Lịch sử ra vào** giữ bộ lọc khi tải lỗi. Chọn **Thử lại** để tải ngay hoặc đợi 5 giây khi trang đang hiển thị.
-- **Cập nhật OTA** cho phép lưu tệp firmware trên máy chủ khi kit ngoại tuyến. Để kích hoạt, chọn phiên bản khác bản đang chạy và đợi kit trực tuyến, sẵn sàng cập nhật.
-- **Thiết bị** hiển thị IP, giao thức, firmware, phân vùng, Boot ID và lần liên lạc cuối nếu có dữ liệu. Các thao tác ghép nối cũng nằm ở đây.
+| Tab | Dùng để | Lưu ý |
+| --- | --- | --- |
+| Tổng quan | Xem trạng thái kit, biểu đồ và 5 sự kiện gần nhất | Cảnh báo khi kit mất kết nối: số liệu đã lưu có thể thiếu sự kiện mới. Khi tải lỗi, nhấn **Thử lại** hoặc chờ 10 giây |
+| Lịch sử ra vào | Tra từng lượt, lọc theo ngày, loại sự kiện, người | Giữ bộ lọc khi tải lỗi. Nếu ô **Người** bị vô hiệu hóa, chọn **Tải lại danh sách**. Tự tải lại sau 5 giây khi trang đang hiển thị |
+| Cập nhật OTA | Lưu tệp firmware và kích hoạt cập nhật | Lưu được khi kit ngoại tuyến. Để kích hoạt, chọn phiên bản khác bản đang chạy và đợi kit trực tuyến, sẵn sàng cập nhật |
+| Thiết bị | Xem IP, giao thức, firmware, phân vùng, Boot ID, lần liên lạc cuối; ghép nối kit | Chỉ hiện trường có dữ liệu |
+
+Quy tắc đọc số liệu:
+
+- Web hiển thị giờ Việt Nam (UTC+7). Chọn cùng một ngày ở **Từ ngày** và **Đến ngày** để xem từ 0 giờ đến trước 0 giờ hôm sau, kể cả khi máy dùng múi giờ khác.
+- **Sự kiện gần nhất** lấy tối đa 5 dòng từ 20 sự kiện mới nhất. Các lượt mở thành công bằng khuôn mặt của cùng ID, cùng thời lượng, cùng ngày và cách nhau trong 30 giây tính từ lượt mới nhất được gộp thành một dòng, hiển thị giờ của lượt mới nhất. Xem từng lượt trong **Lịch sử ra vào**. Lệnh chưa xác nhận vẫn hiện riêng.
+- Thời lượng mở lấy từ lệnh, không phải số đo thực tế.
+- Biểu đồ **Tổng quan** có bảng số liệu theo giờ hoặc ngày bên dưới. Khi màn hình hẹp hoặc chữ lớn, biểu đồ chỉ hiện một số nhãn thời gian. Dùng Enter hoặc chạm để mở bảng xem đủ các mốc.
 - Giao diện dùng phông chữ hệ thống, không cần tải font từ Internet.
 
 ## Chạy local
@@ -89,7 +97,9 @@ npm run build --prefix tools/kit-console
 bash scripts/test-kit-mariadb.sh
 ```
 
-Bộ test tạo MariaDB tạm riêng chỉ Unix socket, mỗi fixture một database mới, dữ liệu giả; dừng server khi xong, giữ log/data để điều tra. Không chạy test trong database hosting/local đang dùng. `bash scripts/kit-console.sh test-core` chạy bộ test C++ độc lập.
+Trên macOS, bài kiểm thử chứng chỉ MQTT hết hạn cần OpenSSL 3 của Homebrew. Bộ test ưu tiên `openssl@3` trong `/opt/homebrew` hoặc `/usr/local` vì LibreSSL hệ thống từ chối `-days -1`. Script chạy tuần tự các tệp test trên macOS vì MariaDB Homebrew từng dừng với signal 11 khi chạy song song.
+
+Bộ test tạo MariaDB tạm riêng chỉ Unix socket, mỗi fixture một database mới, dữ liệu giả; dừng server khi xong, giữ log/data để điều tra. Không chạy test trong database hosting/local đang dùng. `bash tests/host/run.sh` chạy bộ test C++ độc lập.
 
 Simulator: `npm run simulate --prefix tools/kit-console`, mã ghép nối/token tạm trong RAM; ACK giả không chứng minh LCD. [Báo cáo MariaDB](../../docs/tests/kit-console-mariadb.md), [schema](../../docs/reference/database.md), [giao thức](../../docs/reference/kit-console-protocol.md).
 
@@ -159,12 +169,18 @@ Sự kiện chứa payload object, không credential broker/token. Trước khi 
 
 ## D5 — Đăng nhập và quản lý kit theo tài khoản
 
-1. Với database cũ, dừng backend, sao lưu và xác nhận đúng database đích. Chạy `KIT_MIGRATION_UPGRADE=1 npm --prefix tools/kit-console run db:migrate` bằng tài khoản migrator để áp dụng các migration còn thiếu đến schema 10. Với database trống dùng `db:migrate` mặc định. Cấp lại quyền runtime bằng `db:grant-local` hoặc cơ chế tương ứng của hosting. Runtime đọc tài khoản/ownership và chỉ thêm hoặc thu hồi phiên.
-2. Khi backend dừng, dùng cấu hình MariaDB của quản trị viên. `KIT_ADMIN_DATABASE_URL` có thể trỏ riêng tới kết nối này. Tạo tài khoản bằng `npm --prefix tools/kit-console run admin -- create <username>`, đọc mật khẩu qua stdin (kết thúc bằng EOF trên pipe) hoặc `KIT_ADMIN_PASSWORD` được cấp từ ngoài shell history. Chọn mật khẩu riêng đủ mạnh. Username phân biệt hoa thường và dùng 1–64 chữ ASCII, chữ số, dấu gạch ngang hoặc gạch dưới.
+1. Với database cũ, dừng backend, sao lưu và xác nhận đúng database đích. Chạy `KIT_MIGRATION_UPGRADE=1 npm --prefix tools/kit-console run db:migrate` bằng tài khoản migrator để áp dụng các migration còn thiếu đến schema 12. Với database trống dùng `db:migrate` mặc định. Cấp lại quyền runtime bằng `db:grant-local` hoặc cơ chế tương ứng của hosting. Runtime đọc tài khoản/ownership, chỉ thêm hoặc thu hồi phiên, và chỉ được cập nhật cột `totp_last_step` trên `admin_accounts` và đặt khóa lần đầu qua view `admin_totp_enrollment`. Chạy lại `db:grant-local` cả khi đã ở schema 12.
+2. Khi backend dừng, dùng cấu hình MariaDB của quản trị viên. `KIT_ADMIN_DATABASE_URL` có thể trỏ riêng tới kết nối này. Tạo tài khoản bằng `npm --prefix tools/kit-console run admin -- create <username>`, đọc mật khẩu qua stdin (kết thúc bằng EOF trên pipe) hoặc `KIT_ADMIN_PASSWORD` được cấp từ ngoài shell history. Chọn mật khẩu riêng đủ mạnh. Username phân biệt hoa thường và dùng 1–64 chữ ASCII, chữ số, dấu gạch ngang hoặc gạch dưới. Sau khi tạo tài khoản, cấu hình `KIT_TOTP_KEY` (32 byte hex ngoài repo) cho backend. Đăng ký Google Authenticator khi đăng nhập web lần đầu hoặc dùng `npm --prefix tools/kit-console run admin -- totp-enroll <username>` trên TTY. Mất điện thoại hoặc mất khóa dùng `totp-reset <username>`. Xem chi tiết tại [hướng dẫn bật 2FA quản trị](../../docs/how-to/bat-2fa-quan-tri.md).
 3. Dùng `npm --prefix tools/kit-console run admin -- grant <username> <device_id>` hoặc thay `grant` bằng `revoke`. Kit phải có hàng trong registry trước khi gán. Với kit mới, dùng chế độ WebSocket trong LAN để đăng ký, dừng backend để gán quyền, rồi khởi động lại ở chế độ WebSocket và ghép nối bằng mã trên LCD. Sau khi ghép nối, có thể chuyển sang MQTT bằng cùng ID. Khi đã bật MQTT, `POST /api/v1/register` trả `403 MQTT_REGISTRATION_DISABLED` và chỉ kit đã được cấp trong registry mới có thể hoạt động. CLI giữ named lock chung với backend/migration khi sửa tài khoản/quyền. Thu hồi chỉ xóa liên kết ownership, giữ dữ liệu kit và lịch sử.
-4. Khởi động backend. `KIT_WEB_ORIGIN` đặt origin trình duyệt chính xác, gồm scheme, hostname và cổng nếu không mặc định, không có dấu slash cuối. Mặc định dùng `http://localhost:<KIT_PORT>`. Khi chạy qua HTTPS, đặt origin HTTPS công khai. Cookie có Secure nếu origin HTTPS, `NODE_ENV=production` hoặc `KIT_COOKIE_SECURE=1`. `KIT_SESSION_TTL_SECONDS` mặc định 43.200, từ 1 giây đến 30 ngày.
+4. Khởi động backend. `KIT_WEB_ORIGIN` đặt origin trình duyệt chính xác, gồm scheme, hostname và cổng nếu không mặc định, không có dấu slash cuối. Mặc định dùng `http://localhost:<KIT_PORT>`. Khi chạy qua HTTPS, đặt origin HTTPS công khai. Cookie có Secure nếu origin HTTPS, `NODE_ENV=production` hoặc `KIT_COOKIE_SECURE=1`. `KIT_SESSION_TTL_SECONDS` mặc định 43.200, từ 1 giây đến 30 ngày. Có tài khoản đã đăng ký TOTP mà thiếu hoặc sai `KIT_TOTP_KEY` thì server từ chối khởi động.
 
-`POST /api/auth/login` nhận `{username,password}` và trả `{user:{id,username},csrf_token,expires_at}` kèm cookie HttpOnly, SameSite=Lax, Path=/. `GET /api/auth/me` trả phiên hiện tại. `POST /api/auth/logout` thu hồi phiên và trả 204 kèm cookie hết hạn. API đổi trạng thái quản trị và logout yêu cầu `X-CSRF-Token`; nếu có Origin thì phải khớp cấu hình. Thiếu phiên, hết hạn hoặc tài khoản bị vô hiệu trả 401; lỗi origin, CSRF hoặc ownership trả 403. Login giới hạn 5 lượt lỗi liên tiếp theo IP + username và 30 lượt theo IP mỗi 15 phút, giữ trong RAM. Đăng nhập thành công xóa bộ đếm theo IP + username. Khi vượt ngưỡng, API trả 429. Fastify mặc định lấy IP từ kết nối trực tiếp. Chỉ đặt `KIT_TRUST_PROXY=1` (hoặc `true`) nếu backend chỉ nhận kết nối từ reverse proxy hoặc Cloudflare Tunnel tin cậy và lớp đó ghi đè header IP chuyển tiếp do client gửi.
+Khi đăng ký lần đầu, web gửi thêm `setup: true` với Origin khớp qua HTTPS hoặc loopback. Sau khi kiểm tra mật khẩu, API trả `{enrollment,qr,manual}` (không cookie, không lưu cache). Web gửi lại mật khẩu, `setup: true`, `enrollment` và `code` trong 5 phút. Mỗi tài khoản chỉ có một QR đang chờ trên tiến trình. Khởi động lại sẽ hủy QR này. CLI `verify` và `soak` yêu cầu nhập mã trên TTY.
+
+`POST /api/auth/login` nhận `{username,password,code?}` và trả `{user:{id,username},csrf_token,expires_at}` kèm cookie HttpOnly, SameSite=Lax, Path=/. Server kiểm mật khẩu trước (mật khẩu sai không lộ trạng thái TOTP); tài khoản chưa đăng ký TOTP khi không yêu cầu thiết lập trả `403 TOTP_ENROLL_REQUIRED`; thiếu `code` trả `401 TOTP_REQUIRED` để web hiện ô nhập mã 6 chữ số; mã sai, ngoài cửa sổ ±1 chu kỳ hoặc đã dùng trả `401 UNAUTHORIZED`. `GET /api/auth/me` trả phiên hiện tại. `POST /api/auth/logout` thu hồi phiên và trả 204 kèm cookie hết hạn. API đổi trạng thái quản trị và logout yêu cầu `X-CSRF-Token`; nếu có Origin thì phải khớp cấu hình. Thiếu phiên, hết hạn hoặc tài khoản bị vô hiệu trả 401; lỗi origin, CSRF hoặc ownership trả 403. Login giới hạn 5 lượt lỗi liên tiếp theo IP + username và 30 lượt theo IP mỗi 15 phút, giữ trong RAM (mọi lần gọi đều trừ lượt, kể cả `TOTP_REQUIRED` hay mã TOTP sai). Đăng nhập thành công xóa bộ đếm theo IP + username. Khi vượt ngưỡng, API trả 429. Fastify mặc định lấy IP từ kết nối trực tiếp.
+
+Với Cloudflare Tunnel chạy cùng máy, `scripts/kit-console-tunnel.sh` mặc định bind backend vào `127.0.0.1` và bật `KIT_TRUST_PROXY=1`. Khi bật bằng `1` hoặc `true`, Fastify chỉ tin proxy trên loopback. Server đọc `X-Forwarded-For` từ phải sang trái và dùng IP đầu tiên ngoài loopback để tính giới hạn đăng nhập. [Cloudflare có thể giữ các địa chỉ đã có trong header](https://developers.cloudflare.com/fundamentals/reference/http-headers/#x-forwarded-for). Chỉ bật tùy chọn này khi tin cậy các tiến trình cùng máy. Với proxy trên máy khác, server sẽ tính theo IP của proxy.
+
+Giới hạn body mặc định là 4 KiB, kể cả dữ liệu nhị phân. Đăng nhập nhận tối đa 8 KiB. Vượt giới hạn trả HTTP 413 với mã `BODY_TOO_LARGE`. Riêng `POST /api/admin/ota/releases` dùng `otaMaxSize` và giữ mã `OTA_SIZE_INVALID`.
 
 Web dùng cookie cùng origin và poll khoảng 1,5 giây để cập nhật lệnh/sự kiện; khi tab bị ẩn thì ngừng gọi API và tải lại ngay khi tab hiện lại. Gửi lệnh và ghép nối thành công làm mới ngay. Feed sự kiện có thể xem tất cả hoặc lọc theo kit đang chọn. UI hiển thị kit đã đăng ký thuộc quyền sở hữu, giữ CSRF trong bộ nhớ và yêu cầu quan sát LCD thật sau khi nhận trạng thái `flushed`. Lệnh chờ hoặc đã gửi trước khi gỡ ownership vẫn theo vòng đời của lệnh. Thiết lập và hành vi runtime D5 cần được kiểm thử riêng trước khi đưa vào vận hành.
 

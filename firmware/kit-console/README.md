@@ -15,8 +15,8 @@ Firmware ESP32-S3 độc lập dựa trên pinout và cơ chế tham khảo từ
 ## Build và kiểm tra trên máy
 
 ```sh
-bash firmware/kit-console/test/run-host.sh
-bash scripts/kit-console.sh build
+./iot test host
+./iot build kit_console
 python3 scripts/verify-kit-console.py
 ```
 
@@ -55,7 +55,7 @@ python "$(python3 scripts/firmware.py path kit_console)/test/capture-uart.py" \
 python3 scripts/verify-kit-memory-uart.py /duong/dan/tu-script-thu/uart.jsonl
 ```
 
-Verifier nhận `uart.jsonl` hoặc log văn bản. Cửa sổ lấy từ mẫu đầu tiên cách `mfn_ready` ít nhất 30 giây đến mẫu cuối, dài ít nhất 600 giây và cách nhau tối đa 35 giây mỗi mẫu. Trong cửa sổ này, mức thấp nhất của `min_internal`, `largest_internal` và `largest_dma` phải đạt lần lượt 80, 50 và 36 KiB, `free_psram` phải từ 2,50 MiB và bằng nhau ở hai đầu cửa sổ. `oom_cnt` tích lũy từ lúc app khởi động và mọi mẫu thu được đều phải bằng 0.
+Verifier nhận `uart.jsonl` hoặc log văn bản. Cửa sổ lấy từ mẫu đầu tiên cách `mfn_ready` ít nhất 30 giây đến mẫu cuối, dài ít nhất 600 giây và cách nhau tối đa 35 giây mỗi mẫu. Trong cửa sổ này, mức thấp nhất của `min_internal`, `largest_internal` và `largest_dma` phải đạt lần lượt 80, 50 và 36 KiB, `free_psram` phải từ 2,50 MiB, đồng thời mức nền 3 đoạn (`early_peak <= middle_peak <= late_peak`) và trung vị nửa sau (`late_median >= early_median`) không giảm, cú sụt tức thời theo đỉnh chạy `≤ 2.048 B`, tối đa 2 mẫu liên tiếp giữa phiên và tối đa 1 mẫu cuối phiên thấp hơn mức nền. `oom_cnt` tích lũy từ lúc app khởi động và mọi mẫu thu được đều phải bằng 0.
 
 Dòng `kit_memory` của profile Face còn ghi `free_internal`, `min_psram`, `stack_face` (HWM task `kit_face`) và `pressure=NORMAL|WARN|CRIT` theo ngưỡng trong `core/memory_guard.hpp`. Verifier còn yêu cầu `stack_free`, `mqtt_stack_free` và `stack_face` trong cửa sổ đo đều từ 1.536 B và ghi `min_*` của chúng vào báo cáo. Khi có cấp phát lỗi, Kit ghi ngay `CẢNH BÁO OOM: oom_cnt=… last_size=… last_caps=0x…`. Ở mức `CRIT`, Kit không tự mở Portal; giữ `BOOT` để mở cứu hộ. Khi Portal đóng, Kit không dựng snapshot JSON trạng thái.
 
@@ -132,7 +132,7 @@ Lưu Wi-Fi hoặc đổi địa chỉ server giữ nguyên token. Portal không 
 - **Đăng ký lại sau khi thu hồi trên server:** thu hồi đúng kit trên web quản lý trước, rồi xác nhận nút này trong portal. Chỉ thay token khi backend trả HTTP 200 và token hợp lệ; lỗi giữ nguyên token cũ. Sau thành công nhập mã ghép nối mới.
 - `ALREADY_REGISTERED`: server vẫn giữ đăng ký; không tự ghi đè. `AUTH_REJECTED`: token bị từ chối; kiểm tra server và chọn đúng thao tác trên. Lỗi mạng/server tạm thời được hiển thị riêng.
 
-Kiểm tra portal không cần bo: `node firmware/kit-console/test/portal_test.mjs`. Toàn bộ host test firmware: `bash firmware/kit-console/test/run-host.sh`. Tích hợp backend cần MariaDB tạm: `bash scripts/test-kit-mariadb.sh`; không dùng database thật để chạy test.
+Kiểm tra portal không cần bo: `node firmware/kit-console/test/portal_test.mjs`. Toàn bộ host test firmware: `./iot test host`. Tích hợp backend cần MariaDB tạm: `bash scripts/test-kit-mariadb.sh`; không dùng database thật để chạy test.
 
 
 ## D4.2 — Sự kiện thử `device.test`

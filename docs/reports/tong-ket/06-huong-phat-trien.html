@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>06 Hướng phát triển và kinh nghiệm · Báo cáo tổng kết</title>
+<link rel="stylesheet" href="bao-cao.css">
+</head>
+<body>
+<main>
+<nav class="topnav" aria-label="Điều hướng báo cáo"><a href="index.html">← Mục lục báo cáo tổng kết</a><span>Trang 06/06</span></nav>
+<h1>06. Hướng phát triển và kinh nghiệm</h1>
+<p class="meta">Nguồn: <code>docs/plans/ke-hoach-kho-khuon-mat-trung-tam-hybrid.md</code>, <code>docs/plans/ke-hoach-bao-mat-kit-va-thong-bao-tu-choi.md</code>, sổ tiến độ <code>docs/plans/ke-hoach-ket-noi-server-rieng.md</code> (mục 9, 31, 52), <code>docs/reference/dac-ta-quan-ly-bo-nho-esp32s3.md</code>, trang <a href="03-thiet-ke-chi-tiet.html">03</a>–<a href="05-ket-qua.html">05</a> · Cập nhật 23/12/2026</p>
+<p class="lead">Việc cần làm trước tiên là nghiệm thu với khóa thật và đo lại bộ nhớ dưới tải đều, vì đây là hai chỗ đang thiếu bằng chứng cho chức năng chính. Các hướng lớn hơn (chống giả mạo, kho mẫu trung tâm, Secure Boot) đều đã có kế hoạch hoặc bản thử trên máy, nhưng chưa chạy trên bo.</p>
+
+<h2 id="s-6-1">6.1. Hướng phát triển</h2>
+<p>Sắp theo thứ tự nên làm: việc đứng trước là điều kiện để tin kết quả của việc đứng sau.</p>
+<div class="card">
+<h3>Mỗi hướng đã đi tới đâu</h3>
+<div class="chart"><table class="matrix wide" aria-label="Mức tiến triển của bảy hướng phát triển qua bốn bước">
+<colgroup><col class="head"><col><col><col><col></colgroup>
+<thead><tr><th></th><th>Kế hoạch riêng</th><th>Thử trên máy</th><th>Thử trên bo</th><th>Nghiệm thu</th></tr></thead>
+<tbody><tr><th scope="row">1. Khóa vật lý</th><td class="stage ok">Có</td><td class="stage ok">Test host</td><td class="stage warn">Bậc A, LED</td><td class="empty"></td></tr><tr><th scope="row">2. Ổn định dài hạn</th><td class="stage ok">Có</td><td class="stage ok">Phân tích log</td><td class="stage warn">10 phút, PSRAM chưa đạt</td><td class="empty"></td></tr><tr><th scope="row">3. Đo FAR, FRR</th><td class="stage warn">Kịch bản ở 6.3</td><td class="empty"></td><td class="empty"></td><td class="empty"></td></tr><tr><th scope="row">4. Chống giả mạo</th><td class="empty"></td><td class="empty"></td><td class="empty"></td><td class="empty"></td></tr><tr><th scope="row">5. Secure Boot, ký OTA</th><td class="stage ok">Có, Nấc 2</td><td class="stage ok">Bản ký thử</td><td class="empty"></td><td class="empty"></td></tr><tr><th scope="row">6. Kho mẫu nhiều kit</th><td class="stage ok">Chốt 05/12</td><td class="empty"></td><td class="empty"></td><td class="empty"></td></tr><tr><th scope="row">7. Nhiều thiết bị</th><td class="empty"></td><td class="empty"></td><td class="empty"></td><td class="empty"></td></tr></tbody></table></div>
+<div class="legend"><span><i style="background:var(--ok)"></i>Đã có</span><span><i style="background:var(--warn)"></i>Một phần</span><span><i style="background:var(--line)"></i>Chưa có</span></div>
+<p class="caption">Chưa hướng nào tới cột nghiệm thu. Hai hướng đầu đã chạm tới bo thật nên làm tiếp nhanh nhất.</p>
+</div>
+<div class="card table-wrap"><table>
+<thead><tr><th class="num">#</th><th>Hướng</th><th>Hiện trạng</th><th>Bước đầu tiên</th></tr></thead>
+<tbody>
+<tr><td class="num">1</td><td>Nghiệm thu với khóa vật lý</td><td>Mới thử Bậc A: LED ở GPIO14. Thiết kế giữ trạng thái v2 chưa đo trên bo.</td><td>Bậc B: module relay cách ly quang, 50 lần đóng mở không sụt áp. Bậc C: khóa điện từ với nguồn 12 V riêng. Đo mức GPIO lúc reset bằng máy phân tích logic.</td></tr>
+<tr><td class="num">2</td><td>Đánh giá độ ổn định dài hạn</td><td>RAM nội đạt, PSRAM dưới tải chưa đạt. Chưa chạy 2 giờ.</td><td>Đo lại 10 phút với tải đều, rồi bài G4 2 giờ. Thử rút nguồn thật trong lúc ghi kho mặt (ca T22).</td></tr>
+<tr><td class="num">3</td><td>Đo FAR, FRR</td><td>Chưa có dữ liệu.</td><td>Chạy kịch bản 200 lượt ở <a href="05-ket-qua.html#s-5-3">trang 05</a> với nhiều người, ghi tay từng lượt.</td></tr>
+<tr><td class="num">4</td><td>Chống giả mạo khuôn mặt</td><td>Không có. Camera chỉ chụp ảnh màu.</td><td>Thử bằng ảnh in và video để biết mức lọt. Sau đó cân nhắc yêu cầu quay đầu theo hướng dẫn, dựa trên luồng năm góc đã có, hoặc thêm camera hồng ngoại.</td></tr>
+<tr><td class="num">5</td><td>Ký firmware OTA và Secure Boot</td><td>Ký OTA Nấc 1 đã có phần mềm (<a href="03-thiet-ke-chi-tiet.html#ky-ota">mục 3.5</a>), chưa sinh khóa, chưa thử trên bo. Secure Boot (Nấc 2): bản ký thử trên máy vừa kích thước, chưa ghi eFuse.</td><td>Sinh khóa, ký, nạp qua UART rồi thử OTA và quay về bản cũ. Sau đó thử Nấc 2 trên bo dự phòng, diễn tập khôi phục khi mất khóa trước khi áp dụng cho bo chính.</td></tr>
+<tr><td class="num">6</td><td>Đồng bộ kho mẫu nhiều kit (PA3 Hybrid)</td><td>Đã chốt kiến trúc ngày 05/12, chưa viết mã.</td><td>Máy chủ giữ bản gốc, kit giữ bản đệm. Gửi vector qua MQTT hiện có, mã hóa AES-256-GCM ở tầng ứng dụng.</td></tr>
+<tr><td class="num">7</td><td>Quản lý nhiều thiết bị</td><td>Một kit, một máy chủ cá nhân, một kết nối MariaDB.</td><td>Tạo tài khoản MQTT cho từng kit tự động khi ghép nối. Chuyển Backend khỏi máy cá nhân để bỏ điểm lỗi đơn.</td></tr>
+</tbody></table></div>
+
+<h2 id="s-6-2">6.2. Bài học kinh nghiệm</h2>
+
+<div class="card">
+<h3>Quản lý tài nguyên trên thiết bị nhúng</h3>
+<p>Mỗi tính năng mới đều phải trả lời trước: tốn bao nhiêu RAM nội, bao nhiêu flash. Tôi đặt cổng ngân sách trong CI: IRAM ≤ 86.016 B (bản Face dùng 82.950 B), DIRAM trống ≥ 195.000 B, ô OTA trống ≥ 450.000 B. Thiếu cổng này, lỗi chỉ lộ ra khi đã nạp lên bo.</p>
+</div>
+
+<div class="card">
+<h3>Xử lý phân mảnh bộ nhớ</h3>
+<p>Tổng RAM trống không nói lên nhiều. Bo từng còn hơn 80 KiB trống nhưng khối liền lớn nhất chỉ 31 KiB, vì hàng trăm lần cấp phát nhỏ mỗi giây. Thêm một bài học: script build từng giữ file cấu hình cũ, nên cờ tối ưu ghi trong <code>sdkconfig.face.defaults</code> không có hiệu lực mà không báo lỗi. Từ đó nhóm luôn kiểm cờ trong <code>sdkconfig</code> đã build, không tin file mặc định.</p>
+</div>
+
+<div class="card">
+<h3>Thiết kế giao thức chịu được mất kết nối</h3>
+<p>Mất mạng là chuyện thường, không phải ngoại lệ. Mỗi lệnh có <code>command_id</code> để kit bỏ qua bản giao trùng. Sự kiện chưa gửi được nằm trong hàng đợi flash 32 bản ghi, gửi lại sau 5, 10, 20, 30, 60 s. Bản tin presence lưu sẵn trên broker có thể là tin cũ, nên OTA chỉ được coi là xong khi thấy heartbeat trực tiếp có <code>boot_id</code> mới.</p>
+</div>
+
+<div class="card">
+<h3>Bảo toàn dữ liệu khi cập nhật firmware</h3>
+<p>Kho mặt nằm ở phân vùng riêng, ghi hai pha, nên OTA không đụng tới. Thao tác không đảo ngược được (ghi bảng phân vùng, ghi eFuse) đều có script riêng: sao lưu hai lần, so SHA-256, kiểm điều kiện trước khi ghi. Sau khi mã hóa NVS, OTA về bản cũ có nguy cơ mất cấu hình. Ràng buộc này được ghi vào tài liệu và quy tắc cho agent.</p>
+</div>
+
+<div class="card">
+<h3>Vai trò của kiểm thử tự động và CI</h3>
+<p>CI chạy 108 lượt từ 19/11 đến 17/12, 24 lượt lỗi. Ba lượt sau merge gần nhất (PR #43, #44, #45) đều đạt. Quy ước "viết bảng tình huống và test thấy đỏ trước, rồi mới code" giúp tách logic quyết định ra <code>core/</code> để chạy trên máy với ASan và UBSan. Kiểm thử cũng cần được kiểm: bộ MariaDB từng dừng giữa chừng khi chạy song song trên macOS, nên nhóm chuyển sang chạy tuần tự và không dùng các lượt bị gián đoạn.</p>
+</div>
+
+<div class="card">
+<h3>Mô phỏng khác vận hành trên phần cứng thật</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>Trên máy thì đạt</th><th>Trên thực tế thì</th></tr></thead>
+<tbody>
+<tr><td>Logic cửa đạt mọi test host</td><td>GPIO42 vẫn giữ chức năng JTAG sau reset, không xuất mức cao. Sửa bằng <code>gpio_config()</code> và chuyển sang GPIO14 (09/12).</td></tr>
+<tr><td>Font tiếng Việt build không lỗi</td><td>LCD hiện ô vuông vì font nén nhưng bộ giải nén tắt (12/11).</td></tr>
+<tr><td>Hosting có Node.js và MariaDB</td><td>Tường lửa chặn cổng 8883, phải chuyển sang Cloudflare Tunnel (25/11).</td></tr>
+<tr><td>Backend kết nối TLS tới EMQX với cấu hình mặc định</td><td>Node 22 trên macOS không nhận chuỗi chứng chỉ của broker, phải chỉ rõ file CA hệ thống (09/12).</td></tr>
+<tr><td>Ngưỡng nhận diện đạt với mặt chính diện</td><td>Nghiêng đầu thì bị báo người lạ, dẫn tới đăng ký năm góc và xác nhận ba khung.</td></tr>
+</tbody></table></div>
+<p class="caption">Vì vậy báo cáo luôn ghi mức bằng chứng (U, S, B, H) và không coi build hay test host là phần cứng đã hoạt động.</p>
+</div>
+
+<nav class="pager" aria-label="Chuyển trang"><a href="05-ket-qua.html">← 05 Kết quả</a><a href="index.html">Mục lục →</a></nav>
+</main>
+<script src="bieu-do.js"></script>
+</body>
+</html>

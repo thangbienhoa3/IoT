@@ -1,7 +1,7 @@
 # Kế hoạch mở rộng Unified Project CLI (`./iot`) và Quality Gates
 
 - **Ngày lập:** 2026-12-07
-- **Trạng thái:** Đã chốt kế hoạch — chưa triển khai mã nguồn
+- **Trạng thái:** Đã triển khai một phần ngày 15/12/2026. Xem các lệnh đang hỗ trợ trong [hướng dẫn CLI](../how-to/build-va-ci.md).
 - **Phạm vi:** Chuẩn hóa điểm truy cập dòng lệnh `./iot` hiện có thành CLI điều phối thống nhất cho build, test, verify, lint, CI và (ở pha sau) thao tác phần cứng có kiểm soát, không viết lại logic nghiệp vụ của các script hiện hành.
 
 ---
@@ -17,7 +17,7 @@ Repository hiện đã có nền tảng script và CI tương đối đầy đ�
 | `scripts/verify-kit-console.py` | Kiểm tra cấu hình và ngân sách bộ nhớ tĩnh (`MEMORY_LIMITS`) | Ngưỡng tĩnh đang nằm trực tiếp trong mã nguồn Python. |
 | `scripts/verify-kit-memory-uart.py` | Kiểm tra log UART runtime (`LIMITS`, `MIN_DURATION_MS`) | Ngưỡng runtime đang nằm tách biệt với ngưỡng tĩnh. |
 | `scripts/check_repository.py`, `scripts/check_pinout.py` | Kiểm tra tham chiếu repo, hằng số bảo vệ flash và pinout LCD/loa | Đang chạy rời rạc trong job CI `lint`. |
-| `scripts/kit-console.sh test-core`, `tests/host/run.sh`, `tools/kit-console` | Kiểm thử C++17 ASan/UBSan, unit test Web Console và Portal | Đang chạy rời rạc trong job CI `test`. |
+| `tests/host/run.sh`, `tools/kit-console` | Kiểm thử C++17 ASan/UBSan, unit test Web Console và Portal | Đang chạy rời rạc trong job CI `test`. |
 | `scripts/flash-kit-app-only.sh` | Script bảo vệ nạp `ota_0` (`0x20000`), kiểm tra SHA-256 vùng `0x00000–0x1FFFF` | Giữ nguyên làm lớp bảo vệ duy nhất khi nạp firmware. |
 | `.github/workflows/ci.yml` | Job CI `lint`, `test` và job `firmware-face` trong `ci.yml` (kiểm tra bộ nhớ build Face) | Nên tái sử dụng `./iot` ở Pha 2 để local và CI dùng chung một chuẩn. |
 
@@ -80,7 +80,7 @@ IoT/
 | `./iot verify <id> [--profile <p>]` | `scripts/firmware.py verify ...` (giữ nguyên) | Không | Đã có |
 | `./iot verify uart <log>` | `scripts/verify-kit-memory-uart.py <log>` | Không | Pha 1 |
 | `./iot doctor` | Kiểm tra Python, ESP-IDF 5.4.3, `clang-format`, `cppcheck`, `shellcheck`, `ruff`, Node/npm, compiler | Không | Pha 1 |
-| `./iot test [host\|registry\|memory\|pinout\|web\|portal\|all]` | `tests/host/run.sh`, `scripts/kit-console.sh test-core`, các `unittest` trong `scripts/`, `tools/kit-console` unit test, `portal_test.mjs` | Không | Pha 1 |
+| `./iot test [host\|registry\|memory\|pinout\|web\|portal\|all]` | `tests/host/run.sh`, các `unittest` trong `scripts/`, `tools/kit-console` unit test, `portal_test.mjs` | Không | Pha 1 |
 | `./iot lint [--strict]` | `check_repository.py`, `check_pinout.py`, `ruff`, `shellcheck`, `cppcheck`, `clang-format`, kiểm tra URL ngoài trong `tools/kit-console/web/` | Không | Pha 1 |
 | `./iot ci quick` | Lint + unit test Python/Web/Portal + C++17 host ASan/UBSan (không build ESP-IDF) | Không | Pha 1 |
 | `./iot ci host [--skip-build] [--json <path>]` | Toàn bộ Host Quality Gates (bao gồm build/verify các profile firmware nếu không `--skip-build`), xuất JSON vào `.local/reports/host-ci.json` | Không | Pha 1 |

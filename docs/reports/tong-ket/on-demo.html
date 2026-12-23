@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ôn demo kiểm soát cửa với ESP32-S3</title>
+<link rel="stylesheet" href="bao-cao.css">
+</head>
+<body>
+<main>
+<nav class="topnav"><a href="index.html">Báo cáo tổng kết</a><a href="05-ket-qua.html">Bảng kết quả</a></nav>
+<h1>Ai nhận ra khuôn mặt, ai quyết định mở cửa?</h1>
+<p class="lead">“Em dùng ESP32-S3 để nhận diện ngay trên kit. Máy chủ kiểm tra người vừa được nhận diện có quyền vào cửa này hay không. Em sẽ dùng LED để minh họa tín hiệu điều khiển và mở lịch sử để đối chiếu từng bước.”</p>
+<p><strong>Trước khi trình bày</strong>, kiểm tra kit đang dùng LED, mạng ổn định, web đăng nhập được, kit trực tuyến, kho mẫu hoạt động và tài khoản thử có quyền tự mở. Đưa mặt ra ngoài khung hình, kiểm tra trạng thái khóa. Che mã QR, thông tin đăng nhập và danh tính thật khi chiếu màn hình.</p>
+<h2>Kịch bản 5 phút</h2>
+<ol>
+<li><p><b>0–1 phút · Giới thiệu bo.</b> Chỉ camera OV3660, ESP32-S3, màn hình và LED ở GPIO14 trên <a href="02-thiet-ke-phan-cung.html#kit-led">ảnh lắp thử</a>. Giải thích rằng LED chỉ cho biết ngõ ra điều khiển. Muốn biết chốt đã gài cần đo trạng thái cơ khí.</p></li>
+<li><p><b>1–2 phút · Nhận diện.</b> Đứng chính diện, giữ yên rồi quan sát LED và nghe chuông. Chỉ ra ba mốc trong lịch sử gồm sự kiện <code>face.recognized</code>, lệnh có nguồn <code>face_auto</code> và phản hồi <code>triggered</code>. Nếu thiếu một mốc, dừng ở mốc cuối đã thấy.</p></li>
+<li><p><b>2–3 phút · Khóa lại.</b> Bước hẳn ra khỏi khung hình rồi mới bấm khóa. Kiểm tra LED tắt và trạng thái trên web. Trong <a href="../../tests/nghiem-thu-kit-2026-12-16.md">lượt thử 16/12</a>, kit nhận diện lại và mở sau 4 giây vì người có quyền còn đứng trước camera.</p></li>
+<li><p><b>3–4 phút · Thử không khớp.</b> Nếu có người chưa đăng ký đồng ý tham gia, mời họ nhìn vào camera. Tìm <code>face.unknown</code> và đối chiếu xem có lệnh mở cùng thời điểm không. Nếu thiếu người thử, dùng biên bản 16/12 và nói rõ lần đó người đã đăng ký nghiêng mặt.</p></li>
+<li><p><b>4–5 phút · Kết luận.</b> Mở <a href="05-ket-qua.html">bảng F01–F12</a>. Chín kịch bản đạt trên bo qua nhiều đợt thử. F04 cần người lạ độc lập, F05 mới thử thu hồi quyền bằng phần mềm, F09 cần đo lại khi mất Wi-Fi với thiết kế giữ mở. Kiểm tra ngõ ra đã khóa trước khi kết thúc.</p></li>
+</ol>
+<h2>Nếu kit hoặc web không kết nối được</h2>
+<p>Chuyển sang ảnh bo và biên bản. Nói rõ đây là dữ liệu ngày 16/12. Lúc 14 giờ 50 phút 28 giây, máy chủ nhận sự kiện, tạo lệnh tự mở và nhận phản hồi. Bộ đếm trên kit tăng từ 0 lên 1. Lúc 14 giờ 51 phút 53 giây, lệnh khóa hoàn tất. Dùng hai mốc này để giải thích cách đối chiếu lịch sử web với nhật ký qua cổng nối tiếp.</p>
+<h2>Tự trả lời trước khi mở đáp án</h2>
+<details><summary><strong>Kit nhận diện bằng cách nào? Năm góc có tác dụng gì?</strong></summary>
+<p>Kit phát hiện mặt trong ảnh, trích xuất một dãy số mô tả đặc trưng rồi so với mẫu đã lưu. Năm góc gồm chính diện, trái, phải, trên và dưới giúp có mẫu tham chiếu khi tư thế thay đổi. Chưa đo mức cải thiện so với một góc. Xem <a href="03-thiet-ke-chi-tiet.html">thiết kế nhận diện</a>.</p></details>
+<details><summary><strong>Vì sao nhận ra đúng người mà LED vẫn tắt?</strong></summary>
+<p>Kiểm tra lần lượt quyền truy cập, cấu hình tự mở, kết nối MQTT và phản hồi của kit. Nếu có sự kiện nhưng thiếu lệnh, kiểm tra quyết định của máy chủ. Nếu đã có lệnh, tìm phản hồi và kiểm tra ngõ ra.</p></details>
+<details><summary><strong>478 ms có phải thời gian mở cửa?</strong></summary>
+<p>Đó là trung vị thời gian xử lý một khuôn mặt trên bo trong lần đo có tải. Muốn đo từ lúc người đến tới khi LED sáng còn phải tính thời gian chờ ảnh, truyền tin, xét quyền và thực thi lệnh.</p></details>
+<details><summary><strong>Mất Wi-Fi khi cửa đang mở thì sao?</strong></summary>
+<p>Theo <a href="../../plans/ke-hoach-giu-trang-thai-mo-khoa.md">thiết kế v2</a>, ngõ ra giữ trạng thái mở. Kit không nhận được lệnh khóa từ xa khi mất kết nối. Cần đo lại trên bo. Chỉ minh họa tình huống này bằng sơ đồ trong buổi demo.</p></details>
+<details><summary><strong>Ba khung không khớp có chứng minh chống giả mạo?</strong></summary>
+<p>Không. Điều kiện này hạn chế báo người lạ từ một khung hình xấu. Nhóm chưa chứng minh khả năng phân biệt người thật với ảnh, cũng chưa đo tỷ lệ nhận nhầm người lạ hoặc từ chối nhầm người có quyền.</p></details>
+<details><summary><strong>Vì sao còn phải thử bộ nhớ?</strong></summary>
+<p>Khối RAM nội liên tục lớn nhất đã tăng từ 31 lên 86 KiB sau tối ưu. Khi nhận diện, PSRAM có lúc giảm 2.328 byte, vượt ngưỡng 2.048 byte rồi hồi phục. Phép thử chưa đạt. Một lần giảm tạm thời chưa đủ để kết luận rò rỉ.</p></details>
+<details><summary><strong>Bản hôm nay khác bản đo trên bo thế nào?</strong></summary>
+<p>Bản mới có phần kiểm tra cập nhật có chữ ký. Máy chủ đối chiếu thông tin khóa, kit kiểm chữ ký khi cập nhật. Bản ngày 21/12 mới qua kiểm tra trên máy, chưa ký, chưa nạp và đang tắt kích hoạt OTA. Xem <a href="../../tests/chot-kit-2026-12-21.md">phiếu kiểm tra</a>.</p></details>
+</main>
+</body>
+</html>

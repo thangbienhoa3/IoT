@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>04 Triển khai · Báo cáo tổng kết</title>
+<link rel="stylesheet" href="bao-cao.css">
+<style>
+  .chart svg.diagram { min-width: 880px; }
+  svg text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
+  svg .t { font-size: 14px; fill: var(--ink); }
+  svg .s { font-size: 12px; fill: var(--muted); }
+  svg .b { font-size: 14px; font-weight: 600; fill: var(--ink); }
+  svg .m { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; fill: var(--ink); }
+  h3.sub-h { font-size: 17px; margin: 32px 0 8px; }
+</style>
+</head>
+<body>
+<main>
+<nav class="topnav" aria-label="Điều hướng báo cáo"><a href="index.html">← Mục lục báo cáo tổng kết</a><span>Trang 04/06</span></nav>
+<h1>04. Triển khai hệ thống</h1>
+<p class="meta">Nguồn: lịch sử commit trên nhánh <code>main</code> (13/11–16/12), sổ tiến độ <code>docs/plans/ke-hoach-ket-noi-server-rieng.md</code>, biên bản trong <code>docs/tests/</code>, <code>config/firmware.json</code>, <code>.github/workflows/ci.yml</code>, <code>docs/reference/dac-ta-quan-ly-bo-nho-esp32s3.md</code> · Cập nhật 17/12/2026</p>
+<p class="lead">Trang này kể lại tôi đã dựng hệ thống theo đúng thứ tự làm, từ lần đầu nạp code lên kit đến khi mã hóa dữ liệu trên flash. Mỗi chặng ghi ba điều: tôi định làm gì, đã làm gì và kết quả ra sao. Tôi chỉ giữ những phần còn nằm trong bản đang chạy. Các hướng đã bỏ giữa chừng không kể lại ở đây.</p>
+
+<div class="kpis">
+  <div class="kpi"><b>3,46 MiB</b><span>firmware secure trong ô OTA 3,94 MiB, dư 12 %</span></div>
+  <div class="kpi"><b>136,6 s</b><span>một lượt OTA qua Wi-Fi trên bo, 15/12</span></div>
+  <div class="kpi"><b>10/10</b><span>lệnh từ điện thoại 4G qua domain HTTPS, 1,08–1,23 s</span></div>
+  <div class="kpi"><b>82/108</b><span>lượt CI đạt từ 19/11 đến 17/12</span></div>
+</div>
+
+<div class="card">
+<h3>Mười một chặng, theo thứ tự làm</h3>
+<ol class="timeline">
+  <li><time>12/11</time><div><a href="#s-4-1">Dựng nền và nạp an toàn</a><p>Sao lưu flash, chỉ nạp ô app, sửa lỗi font tiếng Việt trên LCD.</p></div></li>
+  <li><time>12–14/11</time><div><a href="#s-4-2">Đưa kit lên Wi-Fi qua portal</a><p>Hotspot, trang cấu hình, máy trạng thái Wi-Fi tự phục hồi.</p></div></li>
+  <li><time>15/11 →</time><div><a href="#s-4-3">Build, kiểm thử và CI</a><p>Ghim phiên bản, build Ninja, CI mở rộng dần tới 12/12.</p></div></li>
+  <li><time>16–23/11</time><div><a href="#s-4-4">Kết nối MQTT/TLS tới EMQX</a><p>Chốt giao thức, thử ACL trên broker thật, rồi nối firmware.</p></div></li>
+  <li><time>23–24/11</time><div><a href="#s-4-5">Backend, MariaDB và Web Console</a><p>Lệnh và sự kiện đi hai chiều, đăng nhập theo tài khoản.</p></div></li>
+  <li><time>25/11, 30/11</time><div><a href="#s-4-6">Ra Internet qua Cloudflare Tunnel</a><p>Điều khiển kit từ điện thoại 4G qua domain HTTPS.</p></div></li>
+  <li><time>24–27/11</time><div><a href="#s-4-7">Cập nhật firmware qua Wi-Fi</a><p>OTA hai ô, tự quay về bản cũ nếu bản mới không lên mạng.</p></div></li>
+  <li><time>30/11–05/12</time><div><a href="#s-4-8">Đưa nhận diện lên bo</a><p>Cắt kernel ESP-DL, camera, FaceService, kho mẫu, nối MQTT.</p></div></li>
+  <li><time>05–16/12</time><div><a href="#s-4-9">Gỡ nút thắt bộ nhớ</a><p>RAM nội từ 18.775 B lên 182.371 B, khối liền từ 12.800 B lên 88.064 B.</p></div></li>
+  <li><time>08–14/12</time><div><a href="#s-4-10">Cửa, đăng ký năm góc, tự mở</a><p>Ngõ ra GPIO14, chuông loa, xác nhận ba khung, xét quyền ở Backend.</p></div></li>
+  <li><time>14–15/12</time><div><a href="#s-4-11">Mã hóa dữ liệu trên flash</a><p>NVS AES-XTS và kho mặt AES-256-GCM, khóa gốc trong eFuse.</p></div></li>
+</ol>
+</div>
+<p class="caption">Chặng bộ nhớ (05–16/12) chạy song song với chặng cửa (08–14/12). Hai chặng xếp theo ngày bắt đầu.</p>
+
+<h2 id="s-4-1">4.1. Dựng nền và nạp an toàn (12/11)</h2>
+<dl class="log card">
+  <dt>Ý định</dt><dd><p>Kit mua về đang chạy firmware của nhà bán. Tôi muốn thay bằng firmware của mình mà vẫn quay lại được nếu hỏng, vì trên tay chỉ có một bo.</p></dd>
+  <dt>Làm</dt><dd><p>Tôi đọc toàn bộ 16 MiB flash hai lần và so hash để chắc bản sao lưu đúng. Sau đó chỉ nạp phần app vào <code>0x20000</code>, giữ nguyên bootloader, bảng phân vùng và NVS. Quy tắc này về sau thành script <code>scripts/flash-kit-app-only.sh</code>.</p></dd>
+  <dt>Kết quả</dt><dd><p>Bo khởi động, nhận PSRAM 8 MiB. LCD hiện ô vuông thay cho chữ: font đã nén nhưng bộ giải nén đang tắt. Bật <code>CONFIG_LV_USE_FONT_COMPRESSED</code> và thêm kiểm tra lúc build thì chữ có dấu hiện đúng.</p></dd>
+</dl>
+<p>Mọi phiên bản đều được ghim để build trên máy phát triển và trên CI cho cùng kết quả. Đường dẫn firmware không gắn cứng trong script mà tra qua danh mục <a href="../../../config/firmware.json"><code>config/firmware.json</code></a>.</p>
+<div class="card table-wrap"><table>
+<thead><tr><th>Thành phần</th><th>Phiên bản</th><th>Ghim ở đâu</th></tr></thead>
+<tbody>
+<tr><td>ESP-IDF</td><td>5.4.3, target <code>esp32s3</code></td><td><code>idf_component.yml</code>, container CI <code>espressif/idf:v5.4.3</code></td></tr>
+<tr><td>Bo</td><td>ESP32-S3-N16R8: 16 MiB flash, 8 MiB PSRAM</td><td><a href="02-thiet-ke-phan-cung.html">Trang 02</a></td></tr>
+<tr><td>LVGL</td><td>9.2.2</td><td><code>idf_component.yml</code></td></tr>
+<tr><td>ESP-DL</td><td>commit <code>512ed0b</code></td><td><code>docs/benchmarks/esp-face-source.json</code></td></tr>
+<tr><td>Firmware</td><td><code>kit_console</code> (sản phẩm), <code>face_recognition</code> (harness thử B1–B4)</td><td><code>config/firmware.json</code></td></tr>
+<tr><td>Profile <code>kit_console</code></td><td><code>face</code>, <code>secure</code> và các bản thử MQTT cũ</td><td><code>./iot build kit_console --profile …</code></td></tr>
+</tbody></table></div>
+
+<h3>Bảng phân vùng flash 16 MiB</h3>
+<div class="card table-wrap"><table>
+<thead><tr><th>Phân vùng</th><th>Địa chỉ</th><th>Kích thước</th><th>Vai trò</th></tr></thead>
+<tbody>
+<tr><td>bootloader, bảng phân vùng</td><td><code>0x0000–0x8FFF</code></td><td class="num">36 KiB</td><td>Không ghi khi nạp app</td></tr>
+<tr><td><code>nvs</code></td><td><code>0x9000</code></td><td class="num">16 KiB</td><td>Wi-Fi, MQTT, mật khẩu hotspot; bản secure mã hóa</td></tr>
+<tr><td><code>otadata</code>, <code>phy_init</code></td><td><code>0xD000</code>, <code>0xF000</code></td><td class="num">8 + 4 KiB</td><td>Chọn ô khởi động, hiệu chuẩn vô tuyến</td></tr>
+<tr><td><code>ota_0</code>, <code>ota_1</code></td><td><code>0x20000</code>, <code>0x410000</code></td><td class="num">2 × 4.032 KiB</td><td>Hai ô app luân phiên khi OTA</td></tr>
+<tr><td><code>assets</code></td><td><code>0x800000</code></td><td class="num">7.936 KiB</td><td>Dữ liệu tĩnh</td></tr>
+<tr><td><code>face_store</code></td><td><code>0xFC0000</code></td><td class="num">256 KiB</td><td>Kho mẫu mặt và hàng đợi sự kiện KFEO</td></tr>
+</tbody></table></div>
+<p class="callout warn">Vùng <code>0x00000–0x1FFFF</code> được bảo vệ. Nạp qua USB chỉ dùng <code>scripts/flash-kit-app-only.sh</code>, ghi đúng <code>0x20000</code> và so SHA-256 vùng bảo vệ trước và sau khi ghi.</p>
+
+<h2 id="s-4-2">4.2. Đưa kit lên Wi-Fi qua portal (12–14/11)</h2>
+<dl class="log card">
+  <dt>Ý định</dt><dd><p>Kit không có bàn phím. Người dùng phải nhập được Wi-Fi bằng điện thoại, không cần cài ứng dụng, và kit phải tự nối lại khi router khởi động lại.</p></dd>
+  <dt>Làm</dt><dd><p>Tôi tách logic Wi-Fi thành máy trạng thái <code>WifiMachine</code> trong <code>core/state.hpp</code>, không gọi ESP-IDF nên chạy test được trên máy tính. Kit phát hotspot, mở portal và DNS trỏ mọi tên miền về <code>192.168.4.1</code>. Wi-Fi mới chỉ được ghi khi đã có IP (commit <code>12be67b</code>, 13/11).</p></dd>
+  <dt>Kết quả</dt><dd><p>Trên bo, portal quét được 11 mạng, nhận IP từ router. Tôi giả lập mất mạng: kit tự nối lại sau 62,45 giây. RAM nội trống thấp nhất lúc chạy cả hotspot lẫn Wi-Fi là 183.607 B.</p></dd>
+  <dt>Sự cố</dt><dd><p>Ngày 14/11, MacBook nối vào hotspot hay bị đẩy ra. Nguyên nhân là mật khẩu hotspot đổi ngay giữa phiên. Tôi sửa để mật khẩu chỉ đổi ở lần khởi động sau và hotspot giữ đến khi reboot (commit <code>f15fda1</code>).</p></dd>
+</dl>
+<p>Thiết kế đầy đủ của tầng Wi-Fi, gồm sơ đồ trạng thái và các tình huống mất mạng, nằm ở <a href="03-thiet-ke-chi-tiet.html#s-3-3">mục 3.3</a>. Từ 16/12 portal không chạy thường trực nữa mà chỉ bật khi cần, để trả RAM cho phần nhận diện (<a href="#s-4-9">mục 4.9</a>).</p>
+
+<h2 id="s-4-3">4.3. Build, kiểm thử và CI (từ 15/11)</h2>
+<dl class="log card">
+  <dt>Ý định</dt><dd><p>Một lần build ra kết quả khác máy CI là mất cả buổi dò lỗi. Tôi muốn mọi phiên bản được ghim và mỗi PR tự chạy test.</p></dd>
+  <dt>Làm</dt><dd><p>Ngày 15–16/11 tôi chuẩn hóa build bằng CMake và Ninja, đưa ESP-IDF 5.4.3 vào container CI. CI lớn dần theo dự án: thêm ASan và UBSan cho test C++ (03/12), cổng kiểm tra bộ nhớ firmware (05/12), job tổng <code>ci-ok</code> (07/12) và toàn bộ test Kit Console, MQTT (12/12).</p></dd>
+  <dt>Kết quả</dt><dd><p>108 lượt CI trên mọi nhánh, 82 đạt. Hai ngày đầu không có lượt đạt vì đang dựng CI.</p></dd>
+</dl>
+<div class="card table-wrap"><table>
+<thead><tr><th>Lệnh</th><th>Kiểm tra gì</th></tr></thead>
+<tbody>
+<tr><td><code>./iot build kit_console --profile face</code></td><td>Build bằng ESP-IDF, ghi log, tự kiểm artifact và ngân sách bộ nhớ.</td></tr>
+<tr><td><code>./iot verify kit_console --profile secure</code></td><td>Kiểm lại artifact đã có: kích thước, phiên bản, cấu hình bảo mật. Không cần bo.</td></tr>
+<tr><td><code>./iot test host</code></td><td>Logic C++17 với ASan và UBSan, JavaScript portal, đo MQTT giả lập.</td></tr>
+<tr><td><code>./iot test database</code></td><td>Dựng MariaDB tạm qua socket riêng, thử migration, quyền, transaction, lịch sử theo ngày Việt Nam.</td></tr>
+<tr><td><code>npm run build</code>, <code>npm run test:ui</code></td><td>TypeScript, đóng gói Vite, thử giao diện trên Chromium với API giả.</td></tr>
+<tr><td><code>scripts/verify-kit-memory-uart.py</code></td><td>Đọc log UART thật, xét ngưỡng RAM, stack và độ ổn định PSRAM trong ít nhất 600 giây.</td></tr>
+</tbody></table></div>
+
+<div class="card table-wrap"><table>
+<thead><tr><th>Job CI</th><th>Nội dung</th><th>Lượt 17/12</th></tr></thead>
+<tbody>
+<tr><td><code>lint</code></td><td>Quét secret, clang-format phần thay đổi, cppcheck, kiểm Python và Bash, pinout và danh mục firmware.</td><td class="num">44 s</td></tr>
+<tr><td><code>test</code></td><td>Kiểm URL ngoài trong web, build Kit Console, test MQTT, portal, toàn bộ test với MariaDB tạm, C++ host test, kiểm lỗ hổng dependency.</td><td class="num">1 phút 57 s</td></tr>
+<tr><td><code>firmware-face</code></td><td>Build firmware Face trong container ESP-IDF 5.4.3, kiểm ngân sách IRAM, DIRAM và flash, đính kèm báo cáo.</td><td class="num">2 phút 16 s</td></tr>
+<tr><td><code>ci-ok</code></td><td>Gộp kết quả: chỉ đạt khi cả ba job trên đạt.</td><td class="num">3 s</td></tr>
+</tbody></table></div>
+<div class="card">
+  <h3>Lượt CI theo ngày</h3>
+  <div class="chart" id="c-ci"></div>
+  <p class="caption">108 lượt trên mọi nhánh: 82 đạt, 24 lỗi, 2 hủy. Ngày 19 và 23/11 là giai đoạn dựng CI, chưa có lượt đạt. Ngày không có lượt chạy bị bỏ khỏi trục.</p>
+</div>
+
+<h2 id="s-4-4">4.4. Kết nối MQTT/TLS tới EMQX (16–23/11)</h2>
+<dl class="log card">
+  <dt>Ý định</dt><dd><p>Đưa kit ra Internet. Kit nằm sau router nên máy chủ không gọi vào được. Tôi chọn để kit chủ động giữ một kết nối MQTT/TLS tới broker, máy chủ cũng nối vào broker đó (lý do ở <a href="03-thiet-ke-chi-tiet.html#d-mqtt">mục 3.3</a>).</p></dd>
+  <dt>Làm</dt><dd><p>Ngày 16/11 tôi chọn EMQX Serverless gói miễn phí, đặt hạn mức chi tiêu bằng 0. Ngày 19/11, tôi thử tay bằng MQTTX, chốt giao thức v1 (<code>cd56e19</code>) rồi viết bộ mô phỏng (<code>cdeff5c</code>) để thử cả hai đầu trước khi đụng tới bo.</p></dd>
+  <dt>Kết quả</dt><dd><p>Bộ mô phỏng đạt 31/31 ca logic và 10/10 vòng lệnh qua MQTT 3.1.1/TLS trên broker thật. Kit-01 không gửi được vào topic của kit-02.</p></dd>
+</dl>
+<h3>Phân quyền topic trên broker</h3>
+<p>Lần chạy đầu trên EMQX dừng ngay: broker đang ở chế độ mặc định, bảng ACL trống, nghĩa là tài khoản nào cũng đọc ghi được mọi topic. Tôi thêm một rule chặn tất cả cho mọi tài khoản, rồi mở đúng nhánh <code>door/v1/devices/{id}/</code> cho từng kit. Ngày 15/12 tôi đo lại trên broker thật: 27/27 phép thử phân quyền đạt.</p>
+
+<h3>Kit nối vào broker như thế nào</h3>
+<div class="card">
+  <div class="chart" id="c-mqtt-seq"></div>
+  <p class="caption">Mã nguồn: <code>firmware/kit-console/main/mqtt_transport.cpp</code>. Bước nào lỗi hoặc quá hạn, kit đóng kết nối và chuyển <code>MQTT_RETRY_WAIT</code>, chờ 1, 2, 4, 8, 16 rồi tối đa 30 giây kèm độ lệch ngẫu nhiên. Chỉ khi broker xác nhận bản tin presence, kit mới coi mình là online.</p>
+</div>
+<div class="card table-wrap"><table>
+<thead><tr><th>Bước</th><th>Kit kiểm tra gì</th><th>Lỗi thì sao</th></tr></thead>
+<tbody>
+<tr><td>Có IP</td><td>Bắt đầu SNTP với <code>pool.ntp.org</code> và <code>time.google.com</code>. Chưa có giờ thì kit vẫn nối, nhưng từ chối lệnh có hạn (<code>clock_unsynced</code>).</td><td>Thử lại SNTP sau 5 giây.</td></tr>
+<tr><td>TLS cổng 8883</td><td>Chứng chỉ broker theo bộ CA tích hợp của ESP-IDF, đúng hostname.</td><td><code>MQTT_RETRY_WAIT</code></td></tr>
+<tr><td>CONNECT</td><td>Client ID là mã kit, kèm username, mật khẩu và Last Will “offline” giữ lại trên broker.</td><td><code>MQTT_RETRY_WAIT</code></td></tr>
+<tr><td>SUBSCRIBE</td><td>Đăng ký <code>commands</code> và <code>event-acks</code> với QoS 1, chờ SUBACK tối đa 5 giây.</td><td><code>MQTT_RETRY_WAIT</code></td></tr>
+<tr><td>Presence</td><td>Gửi “online” giữ lại trên broker, chờ PUBACK tối đa 10 giây. Sau đó gửi heartbeat 15 giây một lần.</td><td><code>MQTT_RETRY_WAIT</code></td></tr>
+</tbody></table></div>
+
+<h3>Lần đầu trên bo (20/11) và những gì phải sửa (23/11)</h3>
+<dl class="log card">
+  <dt>Ý định</dt><dd><p>Chạy MQTT trên bo thật với lệnh đơn giản nhất: hiện một dòng chữ lên LCD. Như vậy lỗi đường truyền không lẫn với lỗi camera hay mô hình.</p></dd>
+  <dt>Làm</dt><dd><p>Nạp app qua script bảo vệ, so SHA-256 vùng bảo vệ trước và sau. Nhập cấu hình MQTT trong portal.</p></dd>
+  <dt>Kết quả</dt><dd><p>Portal báo <code>LAN_READY</code>, <code>MQTT_ONLINE</code>, đồng hồ đã đồng bộ. MQTTX nhận đủ 20/20 kết quả <code>flushed</code> cho lệnh LCD. Lệnh quá hạn bị trả <code>failed/expired</code> đúng như thiết kế.</p></dd>
+  <dt>Sự cố</dt><dd><p>Log UART lần đầu có 6 lần khởi động trong 45 giây. Lần đối chứng giữ nguyên cáp, không bấm nút thì chỉ có 1 lần. Tôi chưa đo điện nên chưa kết luận nguyên nhân, chỉ ghi lại để theo dõi.</p></dd>
+</dl>
+<p>Ngày 23/11 tôi siết phần giao nhận. Presence phải có PUBACK trong 10 giây, nếu không thì nối lại. Kết quả lệnh nằm trong hàng đợi cố định 8 mục đến khi broker xác nhận, thử lại tối đa 10 lần trong 60 giây. Hàng đợi đầy thì kit tạm ngừng nhận lệnh LCD mới thay vì đánh rơi kết quả.</p>
+
+<h2 id="s-4-5">4.5. Backend, MariaDB và Web Console (23–24/11)</h2>
+<dl class="log card">
+  <dt>Ý định</dt><dd><p>Có kênh rồi thì cần đầu bên kia: một Backend nhận sự kiện, lưu vào database và cho người dùng ra lệnh qua web.</p></dd>
+  <dt>Làm</dt><dd><p>Ngày 23/11 tôi thêm adapter MQTT/TLS vào Backend (<code>4fba835</code>, <code>f276780</code>). Lệnh được ghi vào bảng chờ trong cùng transaction rồi mới gửi. Sự kiện từ kit chỉ được ACK sau khi COMMIT. Ngày 24/11 tôi thêm tài khoản, phiên đăng nhập, CSRF và quyền sở hữu kit (migration 004).</p></dd>
+  <dt>Kết quả</dt><dd><p>55/55 ca test trên MariaDB tạm và broker TLS giả lập. Trên bo thật, lệnh tiếng Việt gửi từ web đi đủ <code>pending → sent → flushed</code> và hiện đúng trên LCD. Sự kiện thử từ kit vào database và có ACK quay lại.</p></dd>
+</dl>
+<p>Backend Fastify chạy trên Node.js 22 tại máy Mac, phục vụ cả REST API, web React và worker MQTT trong một tiến trình. MariaDB chạy với <code>--skip-networking</code>, chỉ nhận kết nối qua Unix socket. Lệnh <code>./iot db</code> và <code>./iot server</code> gói các thao tác khởi động.</p>
+<div class="card table-wrap"><table>
+<thead><tr><th>Hạng mục</th><th>Cách làm</th></tr></thead>
+<tbody>
+<tr><td>Migration</td><td>Áp dụng 001–010 theo thứ tự, mỗi bước ghi phiên bản sau khi tạo xong bảng. Mặc định từ chối database đã có bảng; nâng cấp phải bật <code>KIT_MIGRATION_UPGRADE=1</code> và sao lưu trước. DDL của MariaDB tự commit, nên lỗi giữa chừng không tự hoàn tác.</td></tr>
+<tr><td>Quyền runtime</td><td>Tài khoản chạy dịch vụ chỉ có quyền cần thiết, tách khỏi tài khoản migration.</td></tr>
+<tr><td>Tệp OTA</td><td>Lưu ngoài Git tại <code>.local/ota-releases/</code>, quyền 0600, tối đa 128 bản.</td></tr>
+<tr><td>Giới hạn request</td><td>Body 4 KiB, đăng nhập 8 KiB; tải firmware tối đa 4.128.768 B.</td></tr>
+<tr><td>Web</td><td>Vite đóng gói, không tải font hay CDN ngoài, dùng được trong LAN không có Internet.</td></tr>
+</tbody></table></div>
+
+<h2 id="s-4-6">4.6. Ra Internet qua Cloudflare Tunnel (25/11, 30/11)</h2>
+<dl class="log card">
+  <dt>Ý định</dt><dd><p>Mở web từ bất kỳ đâu qua <code>https://iot.vuquangthang.xyz</code>, mà không mở cổng trên router nhà.</p></dd>
+  <dt>Làm</dt><dd><p>Backend và MariaDB chạy trên máy Mac. Tôi tạo Cloudflare Named Tunnel trỏ domain về <code>127.0.0.1:8080</code>, bật kiểm tra Origin và chỉ tin proxy trên loopback. Cấu hình tunnel nằm ngoài Git, quyền 0600.</p></dd>
+  <dt>Kết quả</dt><dd><p>Trang web trả HTTP 200, API chưa đăng nhập trả 401, Origin lạ bị chặn 403. Từ điện thoại 4G, 10/10 lệnh tới kit, mỗi lệnh 1,1–1,2 giây. Tắt rồi bật lại Backend và tunnel, kit nối lại mà không chạy lại lệnh cũ.</p></dd>
+  <dt>Sự cố</dt><dd><p>Đóng cửa sổ terminal là web báo 502, vì tiến trình chạy kèm shell bị tắt theo. Ngày 30/11 tôi gom MariaDB, Backend và tunnel vào một script <code>scripts/kit-console-tunnel.sh</code> chạy tách khỏi shell (<code>cc06dcb</code>).</p></dd>
+</dl>
+<div class="card">
+  <div class="chart" id="c-net"></div>
+  <p class="caption">Mọi kết nối đều đi từ trong ra ngoài. Máy chủ ở nhà và nơi đặt kit không mở cổng nào.</p>
+</div>
+<div class="card" id="d-tunnel">
+<h3>Vì sao Cloudflare Tunnel</h3>
+<div class="table-wrap"><table class="dec"><tbody>
+<tr><th scope="row">Bối cảnh</th><td>Backend cần nối ra broker ở cổng 8883 và nhận truy cập HTTPS từ Internet. Hosting chia sẻ tôi thử ngày 25/11 chặn kết nối ra cổng 8883.</td></tr>
+<tr><th scope="row">Phương án</th><td>Thuê VPS; mở cổng router và đăng ký IP tĩnh; chạy Backend tại máy cá nhân, đưa ra Internet qua Named Tunnel.</td></tr>
+<tr><th scope="row">Lý do chọn</th><td>Không mở cổng router, không cần IP tĩnh, có HTTPS cho domain, dùng gói miễn phí. MariaDB vẫn chỉ nghe qua Unix socket.</td></tr>
+<tr><th scope="row">Đánh đổi</th><td>Máy Mac và <code>cloudflared</code> phải luôn bật. Đây là điểm lỗi đơn của phần web, nhưng không ảnh hưởng việc kit nhận diện.</td></tr>
+</tbody></table></div>
+</div>
+
+<h2 id="s-4-7">4.7. Cập nhật firmware qua Wi-Fi (24–27/11, hoàn thiện 08/12 và 15/12)</h2>
+<dl class="log card">
+  <dt>Ý định</dt><dd><p>Kit gắn ở cửa thì không tiện cắm cáp. Tôi muốn gửi firmware mới qua web, và nếu bản mới hỏng thì kit tự quay về bản cũ.</p></dd>
+  <dt>Làm</dt><dd><p>Vùng <code>otadata</code> nằm trong vùng flash tôi cấm ghi. Trước khi viết OTA, tôi chốt một ngoại lệ hẹp: chỉ API OTA chính thức của ESP-IDF được cập nhật vùng này. Sau đó thêm kiểm tra ảnh ESP32-S3 (<code>1f8624c</code>), luồng tải HTTPS và migration 005 (<code>0125b05</code>).</p></dd>
+  <dt>Kết quả</dt><dd><p>Ngày 27/11, bo tự tải bản 0.2.1 qua domain, kiểm SHA-256, khởi động lại và online lại, vẫn giữ Wi-Fi và MQTT. Bộ kiểm tra trực tiếp qua HTTPS đạt 17/17 ca.</p></dd>
+  <dt>Sự cố</dt><dd><p>Sau khi thêm nhận diện, OTA hay báo <code>OTA_LOW_MEMORY</code>. Ngày 08/12 tôi tách cổng OTA làm hai bước để không tắt camera vô ích (<code>1ad5bea</code>, xem thẻ dưới).</p></dd>
+</dl>
+<div class="card">
+  <div class="chart" id="c-ota"></div>
+  <p class="caption">Backend chỉ ghi “hoàn tất” khi thấy heartbeat trực tiếp có <code>boot_id</code> mới, đúng phiên bản và đúng ô đích. PUBACK, trạng thái <code>verified</code> hay presence retained chưa đủ.</p>
+</div>
+<div class="card table-wrap"><table>
+<thead><tr><th>Lớp bảo vệ</th><th>Cơ chế</th></tr></thead>
+<tbody>
+<tr><td>Trước khi gửi</td><td>Server tính lại kích thước, SHA-256, kiểm header chip ESP32-S3, phiên bản và dấu tương thích MQTT. Kit phải online và báo <code>ota_state: ready</code>.</td></tr>
+<tr><td>Khi tải</td><td>URL HTTPS có token dùng một lần, hết hạn sau 90 giây, không theo redirect. Kit chỉ ghi vào ô không hoạt động và kiểm SHA-256 trước khi chọn boot.</td></tr>
+<tr><td>Sau khi khởi động</td><td>App mới ở <code>PENDING_VERIFY</code>. Chỉ đánh dấu <code>VALID</code> khi LCD chạy, Wi-Fi có IP và MQTT/TLS online. Quá 60 giây thì yêu cầu rollback về ô cũ.</td></tr>
+<tr><td>Phía Backend</td><td>Nếu boot mới hiện ở ô cũ: <code>failed/OTA_ROLLED_BACK</code>. Thiếu bằng chứng tới hạn: <code>timed_out</code>. Không phát lại token cũ.</td></tr>
+<tr><td>Khôi phục qua USB</td><td><code>flash-kit-app-only.sh --require-mqtt</code> chỉ ghi <code>ota_0</code>, sao lưu và so SHA-256 vùng <code>0x00000–0x1FFFF</code>.</td></tr>
+<tr><td>Ràng buộc bản secure</td><td>Sau khi NVS đã mã hóa, không được nạp hay OTA bản đọc NVS dạng rõ, kể cả bản Face cũ.</td></tr>
+</tbody></table></div>
+<p>Ngày 15/12, bản 0.1.1-sec15 trên <code>ota_0</code> nhận bản 0.1.2-sec15 qua Wi-Fi. Máy chủ ghi hoàn tất sau 136,6 giây kể từ lúc tạo tác vụ. Sau khởi động lại, <code>ota_1</code> hợp lệ, kho mặt mã hóa khớp từng byte trước và sau. Ngày 16/12, bo được đưa về <code>ota_0</code> bằng một lượt OTA chính thức, sau đó nạp bản secure 0.1.0 qua script bảo vệ.</p>
+<p class="callout warn">Chưa cố ý làm hỏng bản mới để thử rollback trên bo. Hash SHA-256 chỉ kiểm toàn vẹn, chưa có chữ ký phát hành hay Secure Boot.</p>
+<div class="card" id="d-ota">
+<h3>OTA hai bước</h3>
+<div class="table-wrap"><table class="dec"><tbody>
+<tr><th scope="row">Bối cảnh</th><td>Một bản firmware hỏng gửi qua Wi-Fi có thể làm kit không khởi động được, trong khi bo đặt ở cửa khó cắm cáp.</td></tr>
+<tr><th scope="row">Phương án</th><td>Nạp qua cáp mỗi lần; OTA một bước (tải xong là chạy); OTA hai bước: kiểm điều kiện, tải vào ô không hoạt động, chỉ xác nhận khi bản mới chạy được.</td></tr>
+<tr><th scope="row">Lý do chọn</th><td>Bước 1 (<code>ota_prepause_ready</code>), kit từ chối ngay nếu có OOM trong 60 s gần nhất hoặc PSRAM trống dưới 1 MiB để không tắt camera vô ích. Sau <code>pause_for_ota()</code>, bước 2 (<code>ota_postpause_ready</code>) chỉ chặn <code>CRIT</code> và yêu cầu RAM nội trống ≥ 64.000 B, khối liền ≥ 14.336 B (đủ stack <code>kit_ota</code> 12 KiB). Bản mới khởi động ở <code>PENDING_VERIFY</code>; quá 60 s chưa có LCD, IP và MQTT thì quay về ô cũ.</td></tr>
+<tr><th scope="row">Kết quả</th><td>OTA ngày 08/12 (hai chiều <code>ota_0 ↔ ota_1</code>, 75–78 s) và ngày 15/12 (136,6 s bản secure) đều hoàn tất, kho mặt giữ nguyên. Ca lỗi giả lập <code>HTTP 530</code> tự khởi động lại sau 3,01 s về ô cũ mà không bật lại camera trên heap vụn.</td></tr>
+<tr><th scope="row">Đánh đổi</th><td>Chưa cố ý gửi bản hỏng để thử rollback trên bo. SHA-256 chỉ kiểm toàn vẹn, chưa có chữ ký phát hành.</td></tr>
+</tbody></table></div>
+</div>
+
+<h2 id="s-4-8">4.8. Đưa nhận diện lên bo (30/11–05/12)</h2>
+<dl class="log card">
+  <dt>Ý định</dt><dd><p>Đưa nhận diện vào firmware chính mà không làm hỏng phần mạng đã chạy. Tôi chia thành năm bước B1–B5, mỗi bước thử trên một firmware thử riêng (<code>face_recognition</code>) trước khi ghép.</p></dd>
+  <dt>Làm</dt><dd><p>Trước hết phải làm firmware vừa ô OTA: cắt kernel ESP-DL (B0). Sau đó lần lượt chạy mô hình với ảnh mẫu, nối camera, viết FaceService, làm kho mẫu bền và cuối cùng nối MQTT.</p></dd>
+  <dt>Kết quả</dt><dd><p>Ngày 04/12 firmware chính có nhận diện, giao thức MQTT Face v1.1, MariaDB v6 và trang quản lý mẫu trên web. Ngày 05/12 LCD hiện tên người được nhận ra.</p></dd>
+</dl>
+<p>Ba mô hình 8-bit của ESP-DL nằm trong ảnh app và được đọc thẳng từ flash (<code>FLASH_RODATA</code>), nên không phải đổi bảng phân vùng. Kích thước và SHA-256 từng mô hình được ghi trong manifest.</p>
+<div class="grid2">
+  <div class="card">
+    <h3>Kích thước mô hình</h3>
+    <div class="chart small" id="c-models"></div>
+    <p class="caption">MFN trích đặc trưng; MSR và MNP là hai tầng phát hiện mặt. Cả ba bản <code>_S8_V1</code>, làm tròn theo KB = 1.000 byte.</p>
+  </div>
+  <div class="card">
+    <h3>Ngân sách ô OTA</h3>
+    <div id="g-app"></div>
+    <p class="caption">Bản secure 0.1.0 dài 3.628.016 B. Ô OTA là <code>0x3F0000</code> = 4.128.768 B.</p>
+  </div>
+</div>
+<div class="card">
+  <h3>Cắt kernel ESP-DL: từ bản gốc tới bản đã cắt</h3>
+  <div class="chart">
+    <svg class="diagram" viewBox="0 0 960 316" role="img" aria-label="Bản gốc ESP-DL biên dịch 81 phép toán và 110 kernel tie728, ảnh thử 3.321.584 byte. Trích phép toán và kernel từ ba mô hình ghim, thêm hai phép toán lõi, ghi vào compile_req.yml. Bản đã cắt còn 6 phép toán, 10 kernel, ảnh thử 2.493.072 byte, chạy đạt trên bo.">
+      <defs>
+        <marker id="arr-k" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+      <!-- Cột 1: bản gốc -->
+      <rect class="box" x="10" y="12" width="290" height="292" rx="8"/>
+      <text class="group" x="22" y="32">BẢN GỐC · DL_COMPILE_ALL</text>
+      <rect class="node" x="22" y="44" width="266" height="54" rx="6"/>
+      <text x="32" y="65">81 phép toán (op)</text>
+      <text class="sub" x="32" y="83">Biên dịch mọi op, kể cả op không dùng</text>
+      <rect class="node" x="22" y="108" width="266" height="54" rx="6"/>
+      <text x="32" y="129">110 kernel tie728</text>
+      <text class="sub" x="32" y="147">Đủ biến thể s8, s16 cho mọi dạng Conv</text>
+      <rect class="node warn" x="22" y="172" width="266" height="54" rx="6"/>
+      <text x="32" y="193">Ảnh thử 3.321.584 B</text>
+      <text class="sub" x="32" y="211">.iram1 của libesp-dl: 10.900 B</text>
+      <rect class="node warn" x="22" y="236" width="266" height="54" rx="6"/>
+      <text x="32" y="257">Bản tích hợp vượt ô OTA</text>
+      <text class="sub" x="32" y="275">Thiếu khoảng 68 KB (ước tính)</text>
+
+      <!-- Cột 2: cách cắt -->
+      <rect class="box" x="335" y="12" width="290" height="292" rx="8"/>
+      <text class="group" x="347" y="32">CÁCH CẮT (B0, 30/11)</text>
+      <rect class="node" x="347" y="44" width="266" height="54" rx="6"/>
+      <text x="357" y="65">1. Đọc đồ thị 3 mô hình ghim</text>
+      <text class="sub" x="357" y="83">MSR 41 nút · MNP 23 · MFN 103</text>
+      <rect class="node" x="347" y="108" width="266" height="54" rx="6"/>
+      <text x="357" y="129">2. Lấy op và kernel thật dùng</text>
+      <text class="sub" x="357" y="147">Add, Concat, Conv, PRelu + 10 kernel</text>
+      <rect class="node" x="347" y="172" width="266" height="54" rx="6"/>
+      <text x="357" y="193">3. Giữ 2 op lõi của runtime</text>
+      <text class="sub" x="357" y="211">LUT, RequantizeLinear</text>
+      <rect class="node info" x="347" y="236" width="266" height="54" rx="6"/>
+      <text x="357" y="257">4. Ghi compile_req.yml</text>
+      <text class="sub" x="357" y="275">Nạp vào CMake, tắt DL_COMPILE_ALL</text>
+      <path class="wire" d="M480,98 L480,106" marker-end="url(#arr-k)"/>
+      <path class="wire" d="M480,162 L480,170" marker-end="url(#arr-k)"/>
+      <path class="wire" d="M480,226 L480,234" marker-end="url(#arr-k)"/>
+
+      <!-- Cột 3: bản đã cắt -->
+      <rect class="box" x="660" y="12" width="290" height="292" rx="8"/>
+      <text class="group" x="672" y="32">BẢN ĐÃ CẮT</text>
+      <rect class="node ok" x="672" y="44" width="266" height="54" rx="6"/>
+      <text x="682" y="65">6 phép toán (op)</text>
+      <text class="sub" x="682" y="83">4 op của mô hình + 2 op lõi</text>
+      <rect class="node ok" x="672" y="108" width="266" height="54" rx="6"/>
+      <text x="682" y="129">10 kernel tie728 s8</text>
+      <text class="sub" x="682" y="147">Conv 1×1, 3×3 và depthwise</text>
+      <rect class="node ok" x="672" y="172" width="266" height="54" rx="6"/>
+      <text x="682" y="193">Ảnh thử 2.493.072 B (−24,9 %)</text>
+      <text class="sub" x="682" y="211">.iram1: 2.156 B (−80,2 %)</text>
+      <rect class="node ok" x="672" y="236" width="266" height="54" rx="6"/>
+      <text x="682" y="257">SMOKE_PASS trên bo thật</text>
+      <text class="sub" x="682" y="275">SHA-256 mô hình giữ nguyên</text>
+
+      <path class="wire" d="M300,158 L331,158" marker-end="url(#arr-k)"/>
+      <path class="wire" d="M625,158 L656,158" marker-end="url(#arr-k)"/>
+    </svg>
+  </div>
+  <div class="chart small" id="h-dl-size" style="max-width:520px"></div>
+  <p class="caption">Số op và kernel của bản gốc đếm từ <code>spec/ops.yml</code> và <code>spec/kernels.yml</code> của ESP-DL commit <code>512ed0b</code>. Danh sách cắt nằm ở <code>firmware/face-ai/main/face_models.compile_req.yml</code>. Kích thước là của ảnh thử <code>face_model_smoke.bin</code>, không phải bản Kit Console. Đổi hoặc thêm mô hình thì phải trích lại danh sách và chạy lại <code>SMOKE_PASS</code> trên bo.</p>
+</div>
+<div class="card table-wrap"><table>
+<thead><tr><th>Bước</th><th>Kết quả</th></tr></thead>
+<tbody>
+<tr><td>Cắt kernel (B0, 30/11)</td><td>Chỉ biên dịch 6 phép toán và 10 kernel <code>tie728</code> mà ba mô hình cần. Ảnh thử giảm từ 3.321.584 B xuống 2.493.072 B (−24,9 %). Trước khi cắt, bản tích hợp vượt ô OTA khoảng 68 KB.</td></tr>
+<tr><td>Chạy mô hình với ảnh mẫu (B1, 30/11)</td><td>Phát hiện và trích đặc trưng một khung mất khoảng 291 ms (trung vị).</td></tr>
+<tr><td>Camera OV3660 (B2, 01/12)</td><td>Kiểm tra cảm biến và thứ tự byte RGB565 của khung hình.</td></tr>
+<tr><td>FaceService (B3, 02/12)</td><td>Nhận đúng một người 5/5 lượt. Trả “không chắc chắn” khi hai danh tính có mẫu trùng. Giữ đúng mã mẫu sau khi xóa rồi thêm.</td></tr>
+<tr><td>Kho bền (B4, 03/12)</td><td>Tạo phân vùng <code>face_store</code> bằng migration bảng phân vùng có sao lưu toàn flash. Ca ghi gián đoạn và bản ghi hỏng chỉ thử trên flash mô phỏng.</td></tr>
+<tr><td>Nối MQTT (B5, từ 04/12)</td><td>Gửi sự kiện nhận diện, đăng ký và xóa mẫu theo lệnh Web, rồi thêm năm góc, xét quyền và tự mở cửa.</td></tr>
+</tbody></table></div>
+<p>Năm lượt thử của một người chưa đủ để kết luận độ chính xác trên nhiều người.</p>
+<div class="card" id="d-kernel">
+<h3>Cắt kernel ESP-DL</h3>
+<div class="table-wrap"><table class="dec"><tbody>
+<tr><th scope="row">Bối cảnh</th><td>ESP-DL mặc định đóng gói mọi kernel. Ước tính bản tích hợp Kit Console với nhận diện vượt ô OTA 4.128.768 B khoảng 68 KB.</td></tr>
+<tr><th scope="row">Phương án</th><td>Bỏ OTA, dùng một ô app lớn; nới ô OTA bằng cách đổi bảng phân vùng; tách mô hình sang phân vùng riêng; chỉ giữ kernel mà mô hình thật sự dùng.</td></tr>
+<tr><th scope="row">Lý do chọn</th><td>Giữ nguyên bảng phân vùng và hai ô OTA. Danh sách được trích từ mô hình: 6 phép toán, 10 kernel.</td></tr>
+<tr><th scope="row">Kết quả</th><td>Ảnh thử giảm từ 3.321.584 B xuống 2.493.072 B (−24,94 %) ngày 30/11. Bản secure hiện tại 3.628.016 B, còn dư 12 % ô OTA.</td></tr>
+<tr><th scope="row">Đánh đổi</th><td>Đổi hoặc thêm mô hình phải tạo lại file <code>compile_req.yml</code>. Lượng dư 12 % không nhiều nếu thêm tính năng lớn.</td></tr>
+</tbody></table></div>
+</div>
+
+<h2 id="s-4-9">4.9. Gỡ nút thắt bộ nhớ (05–16/12)</h2>
+<dl class="log card">
+  <dt>Ý định</dt><dd><p>Ngày 05/12, ngay sau khi ghép nhận diện, OTA liên tục báo <code>OTA_LOW_MEMORY</code> dù PSRAM còn hơn 3 MiB. Tôi cần biết RAM nội đang đi đâu trước khi sửa.</p></dd>
+  <dt>Làm</dt><dd><p>Tôi đo từng thông số trên bo bằng log UART, rồi xử lý theo bốn tầng: cấu hình build, cách chạy, bảo vệ chủ động và cổng tự động trong CI. Hai mốc lớn là B0.0 ngày 07/12 và <code>ALWAYSINTERNAL=0</code> cùng portal động ngày 16/12.</p></dd>
+  <dt>Kết quả</dt><dd><p>RAM nội trống thấp nhất từ 18.775 B lên 182.371 B. Khối liền lớn nhất từ 12.800 B lên 88.064 B, đủ cho OTA và TLS.</p></dd>
+</dl>
+<p>Điểm nghẽn của bo ESP32-S3-N16R8 không nằm ở tổng dung lượng RAM mà ở 512 KiB SRAM nội dùng chung cho Wi-Fi, TLS, DMA camera, stack và các cấp phát nhỏ. Ngày 05/12, RAM nội chạm đáy 18.775 B với khối liền lớn nhất chỉ 12.800 B dù PSRAM còn dư hơn 3 MiB, khiến OTA liên tục báo <code>OTA_LOW_MEMORY</code>. Tôi xử lý từng thông số qua bốn tầng: cấu hình build, runtime, bảo vệ chủ động và cổng kiểm soát tự động.</p>
+
+<div class="card">
+  <h3>Phân bổ ba tầng bộ nhớ sau tối ưu (bản secure 0.1.0, 16/12)</h3>
+  <div class="chart">
+    <svg class="diagram" viewBox="0 0 1000 356" role="img" aria-label="Sơ đồ phân bổ ba tầng bộ nhớ ESP32-S3-N16R8 sau tối ưu: SRAM nội 512 KiB, Octal PSRAM 8 MiB và Flash 16 MiB">
+      <defs>
+        <marker id="arr-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,1 L9,5 L0,9 z" fill="#1f5f8b"/>
+        </marker>
+        <marker id="arr-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,1 L9,5 L0,9 z" fill="#5f6368"/>
+        </marker>
+      </defs>
+
+      <!-- Cột 1: SRAM nội -->
+      <rect class="box" x="10" y="12" width="306" height="332" rx="8"/>
+      <text class="group" x="22" y="32">SRAM NỘI · 512 KiB VẬT LÝ</text>
+
+      <rect class="node" x="22" y="44" width="282" height="44" rx="6"/>
+      <text x="32" y="63">ICache + DCache + ROM</text>
+      <text class="sub" x="32" y="79">~154 KiB cố định bởi phần cứng</text>
+
+      <rect class="node" x="22" y="98" width="282" height="48" rx="6"/>
+      <text x="32" y="117">IRAM &amp; DIRAM tĩnh</text>
+      <text class="sub" x="32" y="135">IRAM 79.982 B · DIRAM trống 218.549 B</text>
+
+      <rect class="node warn" x="22" y="156" width="282" height="48" rx="6"/>
+      <text x="32" y="175">Stack bắt buộc ở SRAM</text>
+      <text class="sub" x="32" y="193">main, kit_face, kit_ota (cấm để PSRAM)</text>
+
+      <rect class="node info" x="22" y="214" width="282" height="48" rx="6"/>
+      <text x="32" y="233">Dự phòng DMA · 32 KiB</text>
+      <text class="sub" x="32" y="251">RESERVE_INTERNAL=32768 · 0 B bị chiếm</text>
+
+      <rect class="node ok" x="22" y="272" width="282" height="58" rx="6"/>
+      <text x="32" y="292" style="font-weight:600">Heap nội khả dụng (đạt cổng)</text>
+      <text class="sub" x="32" y="309">min_internal: 182.371 B (ngưỡng ≥ 81.920 B)</text>
+      <text class="sub" x="32" y="323">largest_int = largest_dma: 88.064 B (3 lỗ)</text>
+
+      <!-- Cột 2: Octal PSRAM -->
+      <rect class="box" x="352" y="12" width="316" height="332" rx="8"/>
+      <text class="group" x="364" y="32">OCTAL PSRAM 80 MHz · 8 MiB</text>
+
+      <rect class="node" x="364" y="44" width="292" height="44" rx="6"/>
+      <text x="374" y="63">XIP từ PSRAM (~3,42 MiB)</text>
+      <text class="sub" x="374" y="79">.text + .rodata chạy từ PSRAM khi ghi Flash</text>
+
+      <rect class="node" x="364" y="98" width="292" height="48" rx="6"/>
+      <text x="374" y="117">3 mô hình ESP-DL + Tensor Arena</text>
+      <text class="sub" x="374" y="135">MSR, MNP, MFN_S8_V1 (~1,5–1,6 MiB)</text>
+
+      <rect class="node" x="364" y="156" width="292" height="48" rx="6"/>
+      <text x="374" y="175">Khung hình Camera OV3660</text>
+      <text class="sub" x="374" y="193">2 × 153.600 B RGB565 (~300 KiB)</text>
+
+      <rect class="node info" x="364" y="214" width="292" height="48" rx="6"/>
+      <text x="374" y="233">Cấp phát đẩy từ SRAM sang PSRAM</text>
+      <text class="sub" x="374" y="251">Wi-Fi/lwIP, TLS, MQTT, cJSON, ALWAYSINT=0</text>
+
+      <rect class="node ok" x="364" y="272" width="292" height="58" rx="6"/>
+      <text x="374" y="292" style="font-weight:600">PSRAM trống thực đo (~3,07 MiB)</text>
+      <text class="sub" x="374" y="309">Rỗi: 3.069.004 B · sụt tối đa 260 B (đạt)</text>
+      <text class="sub" x="374" y="323">Có tải 17/12: sụt 2.328 B &gt; 2.048 B (chưa đạt)</text>
+
+      <!-- Cột 3: SPI Flash -->
+      <rect class="box" x="694" y="12" width="296" height="332" rx="8"/>
+      <text class="group" x="706" y="32">SPI FLASH DIO · 16 MiB</text>
+
+      <rect class="node warn" x="706" y="44" width="272" height="54" rx="6"/>
+      <text x="716" y="64">Vùng bảo vệ 0x00000–0x1FFFF</text>
+      <text class="sub" x="716" y="82">128 KiB: bootloader, NVS, otadata</text>
+
+      <rect class="node ok" x="706" y="110" width="272" height="72" rx="6"/>
+      <text x="716" y="130" style="font-weight:600">ota_0 &amp; ota_1 (2 × 4.032 KiB)</text>
+      <text class="sub" x="716" y="148">Ảnh secure 0.1.0: 3.628.016 B</text>
+      <text class="sub" x="716" y="166">Dư 500.752 B (ngưỡng CI ≥ 450.000 B)</text>
+
+      <rect class="node" x="706" y="194" width="272" height="48" rx="6"/>
+      <text x="716" y="213">assets (7.936 KiB)</text>
+      <text class="sub" x="716" y="231">Dữ liệu tĩnh tại 0x800000</text>
+
+      <rect class="node info" x="706" y="254" width="272" height="76" rx="6"/>
+      <text x="716" y="274">face_store (256 KiB)</text>
+      <text class="sub" x="716" y="292">0xFC0000 · ghi hai pha, giữ mẫu qua OTA</text>
+      <text class="sub" x="716" y="310">Mẫu AES-256-GCM + hàng đợi KFEO</text>
+
+      <!-- Mũi tên định tuyến giữa các tầng -->
+      <path class="wire tls" d="M304,301 L334,301 L334,238 L360,238" marker-end="url(#arr-m)"/>
+      <text class="edge" x="320" y="230" style="fill:var(--accent)">đẩy</text>
+      <path class="wire" d="M706,146 L681,146 L681,66 L660,66" marker-end="url(#arr-g)"/>
+    </svg>
+  </div>
+  <p class="caption">Số liệu tĩnh lấy từ <code>verification-secure.json</code> (16/12); số liệu runtime lấy từ log UART 601,34 s (16/12) và log có tải 635,22 s (17/12). Cắt bớt mã trên Flash đồng thời giải phóng dung lượng tương ứng trên vùng XIP của PSRAM.</p>
+</div>
+
+<h3>Xử lý chi tiết theo từng thông số bộ nhớ</h3>
+<div class="card table-wrap"><table>
+<thead><tr><th>Thông số (ngưỡng)</th><th>Thực trạng và nguyên nhân</th><th>Phương án xử lý</th><th>Kết quả thực đo</th></tr></thead>
+<tbody>
+<tr>
+  <td><b>Flash <code>ota_0</code> trống</b><br><span class="muted">Ngưỡng ≥ 450.000 B</span></td>
+  <td>Bản tích hợp ban đầu vượt ô OTA 4.128.768 B khoảng 68 KB. Bản Face sạch ngày 05/12 còn 455.904 B trống, chỉ hơn ngưỡng CI 5.904 B do mang 13 driver camera, ví dụ LVGL và toàn bộ kernel ESP-DL.</td>
+  <td>Cắt kernel ESP-DL xuống 6 phép toán và 10 kernel <code>tie728</code>; tắt 12/13 driver cảm biến (chỉ giữ OV3660); tắt <code>LV_BUILD_EXAMPLES</code> cùng 25 widget, font thừa, TLS server, MQTT WebSocket và Wi-Fi Enterprise; nén âm thanh μ-law 8 bit.</td>
+  <td>Ảnh thử giảm 24,94 % (3.321.584 → 2.493.072 B). Bản Face sau B0.0 giảm 63.344 B (còn 519.248 B trống). Bản secure 0.1.0 ngày 16/12 dài 3.628.016 B, trống <b>500.752 B</b> (dư 50.752 B trên ngưỡng).</td>
+</tr>
+<tr>
+  <td><b>Tổng IRAM trong SRAM</b><br><span class="muted">Ngưỡng ≤ 86.016 B</span></td>
+  <td>IRAM riêng chạm 16.383/16.384 B (còn 1 B). Hai cờ <code>ESP_WIFI_IRAM_OPT</code> và <code>ESP_WIFI_RX_IRAM_OPT</code> giữ khoảng 17,7 KiB mã Wi-Fi trong SRAM. Ngoài ra, <code>idf.py reconfigure</code> âm thầm bỏ qua <code>sdkconfig.face.defaults</code> khi file <code>sdkconfig-face</code> cũ còn trên đĩa.</td>
+  <td>Sửa <code>scripts/firmware.py</code> tính SHA-256 tệp defaults và Kconfig để tạo lại <code>sdkconfig</code> sạch khi đổi cấu hình; tắt cả hai cờ <code>IRAM_OPT</code> của Wi-Fi; thêm cổng CI đo <code>used_iram + diram_text</code> qua <code>esp_idf_size</code>.</td>
+  <td><code>.iram0.text</code> giảm 16.736 B so với bản đầu. Bản secure ngày 16/12 dùng <b>79.982 B</b>, dư 6.034 B dưới trần 86.016 B.</td>
+</tr>
+<tr>
+  <td><b>DIRAM tĩnh trống</b><br><span class="muted">Ngưỡng ≥ 195.000 B</span></td>
+  <td>Riêng <code>mqtt_transport.cpp.obj</code> giữ 12.802 B DRAM tĩnh cho hàng đợi và bộ lắp ghép bản tin; <code>esp32-camera</code> biên dịch 13 driver giữ thêm 11.548 B DRAM.</td>
+  <td>Cấp phát một lần các cấu trúc không thuộc ISR/DMA của <code>mqtt_transport</code> (<code>pending_results</code>, <code>commands</code>, <code>assembler</code>, <code>incoming</code>, <code>recent_ota</code>) trên PSRAM bằng <code>heap_caps_malloc</code>; chỉ giữ driver OV3660.</td>
+  <td><code>mqtt_transport.cpp.obj</code> giảm từ 12.802 B xuống 1.094 B. DIRAM trống tăng từ 205.597 B lên 217.305 B (B0.0) và <b>218.549 B</b> trên bản secure 16/12.</td>
+</tr>
+<tr>
+  <td><b>RAM nội trống thấp nhất</b><br><span class="muted">Ngưỡng ≥ 81.920 B</span></td>
+  <td>Chạm đáy 18.775 B lúc hoạt động ngày 05/12 vì <code>ALWAYSINTERNAL=16384</code> ép mọi cấp phát dưới 16 KiB vào SRAM, đồng thời Wi-Fi/lwIP chưa cấp phát trên PSRAM.</td>
+  <td>Bật <code>SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y</code>, <code>MBEDTLS_EXTERNAL_MEM_ALLOC=y</code>; giảm bộ đệm Wi-Fi tĩnh (<code>STATIC_RX=6</code>, <code>RX_BA_WIN=12</code>, <code>STATIC_TX=10</code>); hạ <code>ALWAYSINTERNAL=0</code> và chuyển <code>httpd</code>, <code>portal_dns</code> sang bật động.</td>
+  <td>Tăng từ 18.775 B (05/12) lên 88.879 B (07/12) rồi <b>182.371 B</b> khi rỗi (16/12) và <b>178.907 B</b> khi có tải (17/12), cao hơn ngưỡng 81.920 B.</td>
+</tr>
+<tr>
+  <td><b>Khối RAM nội &amp; DMA liên tục lớn nhất</b><br><span class="muted">Ngưỡng ≥ 51.200 B / ≥ 36.864 B</span></td>
+  <td>Chạm 12.800 B (05/12), dưới mức 14.336 B mà OTA cần. Sau B0.0 vẫn kẹt ở 31.744 B (07/12 và 16/12 trước tối ưu): <code>update_snapshot()</code> tạo 500–800 phép <code>malloc/free</code> cJSON mỗi giây; ở mức <code>ALWAYSINTERNAL=2048</code>, hơn 1.738 khối nhỏ của ESP-DL chia DIRAM chính thành 228 lỗ phân mảnh, còn 30.720 B DMA camera chiếm trọn vùng dự phòng 32 KiB.</td>
+  <td>Tách <code>log_memory_health()</code> (0 B heap) và chỉ chạy <code>update_snapshot()</code> khi mở Portal; đặt <code>ALWAYSINTERNAL=0</code> để chuyển cấp phát nhỏ sang PSRAM; tắt/bật động <code>httpd</code> (6.144 B stack) và <code>portal_dns</code> (3.072 B stack); giữ <code>RESERVE_INTERNAL=32768</code> cho DMA.</td>
+  <td>DIRAM chính giảm từ 228 xuống 3 lỗ phân mảnh; vùng dự phòng DMA 32 KiB còn nguyên chưa bị đụng. Cả hai chỉ số tăng từ 12.800 B → 31.744 B → <b>88.064 B</b> (+177,4 % so với trước tối ưu 16/12), giữ nguyên mức này khi có tải 17/12.</td>
+</tr>
+<tr>
+  <td><b>Stack trống các tác vụ</b><br><span class="muted">Ngưỡng ≥ 1.536 B / tác vụ</span></td>
+  <td>Biến <code>Event</code> (1.048 B) nằm trên stack của <code>post()</code> gọi trong <code>sys_evt</code> (tổng stack chỉ 2.304 B); <code>provision_handler()</code> xếp chồng <code>body[1025]</code> với <code>Event</code>; mảng quét Wi-Fi <code>aps[20]</code> (~2,2 KiB) nằm trên stack <code>main</code>; chưa đo <code>stack_face</code>.</td>
+  <td>Chuyển <code>Event</code> sang pool 4 slot trên PSRAM; cấp tạm <code>aps[20]</code> và HTTP body trên PSRAM; giữ stack <code>main</code>, <code>kit_face</code>, <code>kit_ota</code> trong SRAM (bắt buộc khi ghi Flash); đo HWM <code>stack_face</code> ở 1 Hz.</td>
+  <td>Log 16/12 đạt <b>5.740 / 3.024 / 6.352 B</b> (main / MQTT / Face). Log có tải 17/12 đạt <b>5.916 / 3.024 / 6.352 B</b>, mọi tác vụ đều gấp đôi ngưỡng trở lên.</td>
+</tr>
+<tr>
+  <td><b>PSRAM trống, độ sụt &amp; lỗi cấp phát</b><br><span class="muted">≥ 2.621.440 B · sụt ≤ 2.048 B · OOM = 0</span></td>
+  <td>Phiên 05/12 tụt 53.168 B trong 65 s đầu (chưa rõ lazy-load hay rò rỉ). Khi dùng <code>ALWAYSINTERNAL=0</code>, gói MQTT 260 B đồng pha heartbeat 15 s làm chênh lệch đầu–cuối là −228 B dù nền phẳng. Phiên có tải 17/12 sụt 2.328 B tại giây 306 lúc suy luận liên tiếp.</td>
+  <td>Đặt trần cứng O(1) cho mọi hàng đợi và cache (<code>events 12</code>, <code>outbox 32</code>, <code>templates 32</code>); đăng ký <code>heap_caps_register_failed_alloc_callback()</code> đếm <code>oom_cnt</code>; nâng cấp <code>verify-kit-memory-uart.py</code> với 5 bất biến nền/trung vị/sụt tức thời; kiểm soát tải qua <code>memory_guard.hpp</code>.</td>
+  <td><code>oom_cnt = 0</code> ở mọi phiên đo. Khi rỗi 16/12 và 17/12 <b>đạt</b> (3.069.004 B, sụt tối đa 260 B, nền phẳng). Khi có tải 17/12 <b>chưa đạt</b> do sụt 2.328 B &gt; 2.048 B, cần đo lại kèm cờ đang suy luận.</td>
+</tr>
+</tbody></table></div>
+
+<div class="card">
+  <h3>Tiến trình cải thiện RAM nội qua ba mốc đo trên bo thật</h3>
+  <div class="chart" id="c-mem-prog"></div>
+  <p class="caption">Mốc 05/12 đo 65 s có tải (<code>ALWAYSINTERNAL=16384</code>, lỗi <code>OTA_LOW_MEMORY</code>); mốc 07/12 đo 600,4 s sau B0.0 (<code>ALWAYSINTERNAL=2048</code>); mốc 16/12 đo 601,34 s sau khi đặt <code>ALWAYSINTERNAL=0</code> và Portal động. Phiên có tải 17/12 giữ mức 178.907 B và 88.064 B.</p>
+</div>
+
+<div class="card">
+  <h3>Kiến trúc phòng thủ bộ nhớ bốn tầng</h3>
+  <div class="chart" id="c-mem-layers"></div>
+  <p class="caption">Mỗi tầng chặn một lớp sự cố: tầng 1–2 giảm tiêu thụ và phân mảnh, tầng 3 ngăn cấp phát liều lĩnh lúc đang chạy, tầng 4 khóa hồi quy trước khi gộp mã và trước khi bàn giao bo.</p>
+</div>
+
+<div class="card">
+  <h3>Bộ nhớ sau tối ưu so với ngưỡng cổng UART (log 16/12, 601,34 s)</h3>
+  <div id="g-mem"></div>
+  <p class="caption">Hai thay đổi ngày 16/12 (<code>CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0</code> và Portal động) được đo chung trong cùng bản build nên chưa tách riêng phần đóng góp của từng thay đổi. Xem <a href="02-thiet-ke-phan-cung.html#ram-1612">bảng đối chiếu trước và sau (trang 02)</a>, <a href="#d-alwaysinternal">phân tích phân mảnh và đánh đổi (ngay dưới)</a> và <a href="05-ket-qua.html#s-5-5">kết quả đo có tải (trang 05)</a>.</p>
+</div>
+<div class="card" id="d-alwaysinternal">
+<h3><code>CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0</code></h3>
+<div class="table-wrap"><table class="dec"><tbody>
+<tr><th scope="row">Bối cảnh</th><td>Ngưỡng cũ 16.384 B ép mọi lần cấp phát nhỏ hơn 16 KiB vào RAM nội, dù PSRAM còn hơn 3 MiB trống.</td></tr>
+<tr><th scope="row">Phương án</th><td>Giữ ngưỡng và giảm cấp phát ở từng module; hạ ngưỡng xuống 2–4 KiB; đặt 0 để cấp phát thông thường ưu tiên PSRAM.</td></tr>
+<tr><th scope="row">Lý do chọn</th><td>Một dòng cấu hình. Bộ đệm DMA và stack vẫn xin RAM nội bằng cờ riêng nên không bị ảnh hưởng.</td></tr>
+<tr><th scope="row">Kết quả</th><td>Xem bảng đối chiếu dưới đây.</td></tr>
+<tr><th scope="row">Đánh đổi</th><td>PSRAM chậm hơn RAM nội. Đoạn mã nào cần nhanh phải chủ động xin RAM nội.</td></tr>
+</tbody></table></div>
+</div>
+
+<div class="card table-wrap"><table>
+<thead><tr><th>Chỉ số (mức thấp nhất trong 10 phút)</th><th class="num">Trước tối ưu</th><th class="num">Sau tối ưu</th></tr></thead>
+<tbody>
+<tr><td>Khối RAM nội liên tục lớn nhất</td><td class="num">31.744 B</td><td class="num">88.064 B</td></tr>
+<tr><td>Khối DMA liên tục lớn nhất</td><td class="num">31.744 B</td><td class="num">88.064 B</td></tr>
+<tr><td>Mức tăng kích thước khối liên tục</td><td class="num">—</td><td class="num">+177,4 %</td></tr>
+<tr><td>RAM nội trống thấp nhất</td><td class="num">82.091 B</td><td class="num">182.371 B</td></tr>
+<tr><td>Số lần cấp phát thất bại</td><td class="num">0</td><td class="num">0</td></tr>
+</tbody></table></div>
+
+<div class="card">
+<h3>Khối liên tục lớn nhất so với ngưỡng</h3>
+<div class="chart" id="c-frag"></div>
+<p class="caption">Hai lượt đo 601 s trên bo ngày 16/12, bản 0.1.2-sec15 và bản secure 0.1.0. Ngưỡng của cổng UART: RAM nội ≥ 51.200 B, DMA ≥ 36.864 B. Bản trước không đạt cả hai.</p>
+</div>
+
+<div class="card">
+  <h3>Cơ chế phân mảnh SRAM nội trước và sau tối ưu (đo bằng <code>heap_caps_print_heap_info</code>, 16/12)</h3>
+  <div class="chart">
+    <svg class="diagram" viewBox="0 0 920 318" role="img" aria-label="Sơ đồ so sánh phân mảnh các vùng SRAM nội trước và sau khi đặt ALWAYSINTERNAL=0 và bật Portal động">
+      <!-- Phần trên: Trước tối ưu -->
+      <rect class="box" x="14" y="10" width="892" height="140" rx="8"/>
+      <text class="group" x="26" y="30" style="fill:var(--bad)">TRƯỚC TỐI ƯU · ALWAYSINTERNAL=2048 + Portal chạy nền (FAIL cổng UART)</text>
+
+      <!-- Vùng 1: DIRAM chính bị băm -->
+      <text class="sub" x="26" y="50">DIRAM chính 0x3fca6180 · 228 lỗ phân mảnh</text>
+      <rect x="26" y="58" width="440" height="36" rx="4" fill="#f7dedb" stroke="#b3261e"/>
+      <!-- Các khối nhỏ xen kẽ minh họa phân mảnh -->
+      <rect x="34" y="64" width="18" height="24" rx="2" fill="#b3261e"/>
+      <rect x="58" y="64" width="10" height="24" rx="2" fill="#b3261e"/>
+      <rect x="76" y="64" width="26" height="24" rx="2" fill="#9a6400"/>
+      <rect x="110" y="64" width="14" height="24" rx="2" fill="#b3261e"/>
+      <rect x="132" y="64" width="20" height="24" rx="2" fill="#b3261e"/>
+      <rect x="160" y="64" width="12" height="24" rx="2" fill="#9a6400"/>
+      <rect x="182" y="64" width="28" height="24" rx="2" fill="#b3261e"/>
+      <rect x="220" y="64" width="16" height="24" rx="2" fill="#b3261e"/>
+      <rect x="246" y="64" width="12" height="24" rx="2" fill="#9a6400"/>
+      <rect x="270" y="64" width="22" height="24" rx="2" fill="#b3261e"/>
+      <rect x="304" y="64" width="14" height="24" rx="2" fill="#b3261e"/>
+      <rect x="330" y="64" width="18" height="24" rx="2" fill="#9a6400"/>
+      <rect x="364" y="64" width="94" height="24" rx="2" fill="#fff" stroke="#b3261e" stroke-dasharray="3 2"/>
+      <text x="411" y="80" text-anchor="middle" style="font-size:11px;fill:var(--bad);font-weight:600">liền 18.944 B</text>
+      <text class="sub" x="26" y="112">+1.738 khối nhỏ ESP-DL, cJSON 20 Hz, httpd + dns (14.292 B)</text>
+      <text class="sub" x="26" y="130">Tổng còn 82.091 B trống nhưng rải rác, không ghép được khối lớn</text>
+
+      <!-- Vùng 2: Dự phòng DMA bị chiếm -->
+      <text class="sub" x="486" y="50">Dự phòng DMA 0x3fcad318 (32 KiB)</text>
+      <rect x="486" y="58" width="196" height="36" rx="4" fill="#f6ead2" stroke="#9a6400"/>
+      <rect x="490" y="62" width="184" height="28" rx="3" fill="#9a6400"/>
+      <text x="582" y="80" text-anchor="middle" style="font-size:11.5px;fill:#fff;font-weight:600">DMA Camera 30.720 B</text>
+      <text class="sub" x="486" y="112">Cạn vùng dự phòng DMA</text>
+      <text class="sub" x="486" y="130">Khó phục hồi camera nếu lỗi</text>
+
+      <!-- Vùng 3: DRAM phụ -->
+      <text class="sub" x="702" y="50">DRAM phụ 0x3fcf0000</text>
+      <rect x="702" y="58" width="190" height="36" rx="4" fill="#f7dedb" stroke="#b3261e"/>
+      <text x="797" y="80" text-anchor="middle" style="font-size:12px;fill:var(--bad);font-weight:600">largest = 31.744 B (FAIL)</text>
+      <text class="sub" x="702" y="112">Dưới ngưỡng RAM 51.200 B</text>
+      <text class="sub" x="702" y="130">Dưới ngưỡng DMA 36.864 B</text>
+
+      <!-- Phần dưới: Sau tối ưu -->
+      <rect class="box" x="14" y="168" width="892" height="140" rx="8"/>
+      <text class="group" x="26" y="188" style="fill:var(--ok)">SAU TỐI ƯU · ALWAYSINTERNAL=0 + Portal bật/tắt động (PASS cổng UART)</text>
+
+      <!-- Vùng 1: DIRAM chính gọn -->
+      <text class="sub" x="26" y="208">DIRAM chính 0x3fca61e0 · còn 3 lỗ phân mảnh (187 khối)</text>
+      <rect x="26" y="216" width="440" height="36" rx="4" fill="#dcefe3" stroke="#2f7d4f"/>
+      <rect x="32" y="222" width="90" height="24" rx="2" fill="#1f5f8b"/>
+      <text x="77" y="238" text-anchor="middle" style="font-size:11px;fill:#fff">Stack &amp; lõi OS</text>
+      <rect x="130" y="222" width="328" height="24" rx="2" fill="#2f7d4f"/>
+      <text x="294" y="238" text-anchor="middle" style="font-size:12px;fill:#fff;font-weight:600">Khối trống liên tục 88.064 B (+177,4 %)</text>
+      <text class="sub" x="26" y="270">min_internal tăng lên 182.371 B (rỗi) và 178.907 B (có tải 17/12)</text>
+      <text class="sub" x="26" y="288">httpd (6.144 B) và portal_dns (3.072 B) tắt khi không cấu hình Wi-Fi</text>
+
+      <!-- Vùng 2: Dự phòng DMA nguyên vẹn -->
+      <text class="sub" x="486" y="208">Dự phòng DMA 0x3fcad318 (32 KiB)</text>
+      <rect x="486" y="216" width="196" height="36" rx="4" fill="#dcefe3" stroke="#2f7d4f"/>
+      <text x="584" y="238" text-anchor="middle" style="font-size:12px;fill:var(--ok);font-weight:600">0 B bị chiếm (nguyên 32 KiB)</text>
+      <text class="sub" x="486" y="270">Đủ biên cho re-init OV3660</text>
+      <text class="sub" x="486" y="288">và DMA SPI/LCD khi chạy dài</text>
+
+      <!-- Vùng 3: Octal PSRAM gánh cấp phát nhỏ -->
+      <text class="sub" x="702" y="208">Octal PSRAM (8 MiB)</text>
+      <rect x="702" y="216" width="190" height="36" rx="4" fill="#dbe8f2" stroke="#1f5f8b"/>
+      <text x="797" y="238" text-anchor="middle" style="font-size:12px;fill:var(--accent);font-weight:600">Dư ~3,07 MiB trống</text>
+      <text class="sub" x="702" y="270">Gánh ESP-DL, cJSON, Wi-Fi/TLS</text>
+      <text class="sub" x="702" y="288">Rỗi sụt ≤ 260 B · tải sụt 2.328 B</text>
+    </svg>
+  </div>
+  <p class="caption">Dữ liệu địa chỉ vùng nhớ và số lỗ phân mảnh lấy từ chẩn đoán 6 mốc boot cùng mốc <code>after_mfn_ready</code> ngày 16/12 (<code>docs/reference/dac-ta-quan-ly-bo-nho-esp32s3.md</code>, mục 6.4).</p>
+</div>
+
+<p><b>Vì sao phân mảnh.</b> Trước B0.0, <code>update_snapshot()</code> chạy 20 lần mỗi giây, dựng rồi xóa khoảng 25 nút cJSON mỗi lượt. Với ngưỡng 16 KiB, 500–800 phép <code>malloc/free</code> mỗi giây dồn vào SRAM nội. Sau B0.0, dù đã tắt churn cJSON và hạ ngưỡng xuống 2.048 B, hơn 1.738 đối tượng C++ nhỏ của ESP-DL vẫn chia DIRAM chính thành 228 lỗ. Khối liền lớn nhất vì thế kẹt ở 31.744 B, không đủ cho TLS, OTA và phục hồi DMA camera.</p>
+<p><b>Cách xử lý và đánh đổi theo từng thông số.</b> Tôi đặt <code>CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0</code> để chuyển cấp phát thường sang PSRAM, kết hợp bật/tắt động <code>httpd</code> và <code>portal_dns</code>. Stack của ba tác vụ có ghi SPI Flash (<code>main</code>, <code>kit_face</code>, <code>kit_ota</code>) và vùng dự phòng DMA 32 KiB vẫn giữ trong SRAM bằng cờ riêng, vì ghi Flash khóa cache PSRAM. Hai thay đổi ngày 16/12 được đo trong cùng một bản build nên chưa tách riêng phần đóng góp của từng thay đổi.</p>
+<p><b>Ảnh hưởng tới tốc độ nhận diện.</b> Chưa có phép đo trước và sau trên cùng cấu hình firmware đầy đủ. Sau tối ưu, log có tải ngày 17/12 ghi nhận trung vị 478 ms mỗi khung (phát hiện 54 ms, trích đặc trưng 419 ms; xem <a href="05-ket-qua.html#s-5-4">mục 5.4</a>). Bài B1 ngày 30/11 đo 291 ms nhưng chạy harness không có Wi-Fi, MQTT, LCD và camera nên không so trực tiếp được. Sơ đồ phân bổ bộ nhớ xem tại <a href="#s-4-9">đầu mục này</a>.</p>
+<div class="card">
+  <h3>Máy trạng thái bảo vệ bộ nhớ (<code>memory_guard.hpp</code>) và cổng OTA hai bước</h3>
+  <div class="chart">
+    <svg class="diagram" viewBox="0 0 960 274" role="img" aria-label="Sơ đồ máy trạng thái ba mức áp lực bộ nhớ NORMAL, WARN, CRIT và luồng kiểm soát cổng OTA hai bước">
+      <defs>
+        <marker id="arr-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,1 L9,5 L0,9 z" fill="#5f6368"/>
+        </marker>
+        <marker id="arr-t" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,1 L9,5 L0,9 z" fill="#1f5f8b"/>
+        </marker>
+      </defs>
+
+      <!-- Hàng trên: 3 mức áp lực bộ nhớ -->
+      <text class="group" x="18" y="22">ĐÁNH GIÁ ÁP LỰC BỘ NHỚ (MỖI 30 s + TRƯỚC KHI MỞ PORTAL / OTA)</text>
+
+      <rect class="node ok" x="18" y="34" width="274" height="84" rx="6"/>
+      <text x="30" y="56" style="font-weight:600">kNormal · Bình thường</text>
+      <text class="sub" x="30" y="74">free_int ≥ 64 KiB · largest_int ≥ 36 KiB</text>
+      <text class="sub" x="30" y="90">largest_dma ≥ 32 KiB · psram ≥ 1 MiB</text>
+      <text class="sub" x="30" y="106">Cho phép tự mở Portal và nhận OTA</text>
+
+      <rect class="node warn" x="334" y="34" width="290" height="84" rx="6"/>
+      <text x="346" y="56" style="font-weight:600">kWarning · Cảnh báo sớm</text>
+      <text class="sub" x="346" y="74">free_int &lt; 64 KiB hoặc largest_int &lt; 36 KiB</text>
+      <text class="sub" x="346" y="90">largest_dma &lt; 32 KiB hoặc psram &lt; 1 MiB</text>
+      <text class="sub" x="346" y="106">Ghi cảnh báo 30 s; vẫn cho OTA sau pause</text>
+
+      <rect x="666" y="34" width="286" height="84" rx="6" fill="#f7dedb" stroke="#b3261e"/>
+      <text x="678" y="56" style="font-weight:600;fill:var(--bad)">kCritical · Nguy hiểm</text>
+      <text class="sub" x="678" y="74">free_int &lt; 32 KiB hoặc largest_int &lt; 20 KiB</text>
+      <text class="sub" x="678" y="90">dma &lt; 16 KiB, psram &lt; 512 KiB, OOM 60 s</text>
+      <text class="sub" x="678" y="106">Chặn OTA, chặn tự mở Portal (trừ BOOT)</text>
+
+      <path class="wire" d="M292,76 L330,76" marker-end="url(#arr-b)"/>
+      <path class="wire" d="M624,76 L662,76" marker-end="url(#arr-b)"/>
+
+      <!-- Hàng dưới: Cổng OTA hai bước -->
+      <text class="sub" x="18" y="138">Mức được tính lại từ đầu ở mỗi lần đo, không giữ trạng thái: số đo hồi phục thì tự về kNormal.</text>
+      <text class="group" x="18" y="158">CỔNG OTA HAI BƯỚC (PROFILE FACE)</text>
+
+      <rect class="node info" x="18" y="168" width="206" height="86" rx="6"/>
+      <text x="30" y="190" style="font-weight:600">1. ota_prepause_ready</text>
+      <text class="sub" x="30" y="208">Chặn ngay nếu OOM 60 s</text>
+      <text class="sub" x="30" y="224">hoặc free_psram &lt; 1 MiB</text>
+      <text class="sub" x="30" y="240">(không tắt camera vô ích)</text>
+
+      <rect class="node" x="262" y="168" width="196" height="86" rx="6"/>
+      <text x="274" y="190" style="font-weight:600">2. pause_for_ota()</text>
+      <text class="sub" x="274" y="208">Dừng FaceWorker và</text>
+      <text class="sub" x="274" y="224">gọi cam::deinit()</text>
+      <text class="sub" x="274" y="240">trả 30,7 KiB DMA nội</text>
+
+      <rect class="node info" x="496" y="168" width="212" height="86" rx="6"/>
+      <text x="508" y="190" style="font-weight:600">3. ota_postpause_ready</text>
+      <text class="sub" x="508" y="208">Chặn CRIT; cho phép WARN</text>
+      <text class="sub" x="508" y="224">free_int ≥ 64.000 B</text>
+      <text class="sub" x="508" y="240">largest_int ≥ 14.336 B</text>
+
+      <rect class="node ok" x="746" y="168" width="206" height="86" rx="6"/>
+      <text x="758" y="190" style="font-weight:600">4. Tải &amp; an toàn lỗi</text>
+      <text class="sub" x="758" y="208">Stack kit_ota 12 KiB ở SRAM</text>
+      <text class="sub" x="758" y="224">read_chunk 4 KiB ở PSRAM</text>
+      <text class="sub" x="758" y="240">Lỗi sau start → reboot 3 s</text>
+
+      <path class="wire tls" d="M224,211 L258,211" marker-end="url(#arr-t)"/>
+      <path class="wire tls" d="M458,211 L492,211" marker-end="url(#arr-t)"/>
+      <path class="wire tls" d="M708,211 L742,211" marker-end="url(#arr-t)"/>
+    </svg>
+  </div>
+  <p class="caption">Ngưỡng và chuyển trạng thái triển khai trong <code>firmware/kit-console/core/memory_guard.hpp</code>, kiểm thử host bằng ASan/UBSan và nghiệm thu OTA hai chiều ngày 08/12 cùng bản secure ngày 15/12.</p>
+</div>
+
+<h2 id="s-4-10">4.10. Cửa, đăng ký năm góc và tự mở (08–14/12)</h2>
+<dl class="log card">
+  <dt>Ý định</dt><dd><p>Nối kết quả nhận diện với cánh cửa, nhưng để Backend xét quyền. Kit chỉ báo “đây là ai”.</p></dd>
+  <dt>Làm</dt><dd><p>Tôi làm theo thứ tự: lệnh mở từ xa, đăng ký năm góc, chuông và xác nhận ba khung, rồi mới tới tự mở. Mỗi bước có test trên máy trước khi thử trên bo.</p></dd>
+  <dt>Kết quả</dt><dd><p>Ngày 16/12, khuôn mặt đã đăng ký làm Backend gửi lệnh tự mở, kit trả <code>triggered</code>, LED ở GPIO14 sáng và loa kêu chuông.</p></dd>
+</dl>
+<div class="card table-wrap"><table>
+<thead><tr><th>Ngày</th><th>Việc làm</th><th>Kết quả và điều học được</th></tr></thead>
+<tbody>
+<tr><td>08/12</td><td>Lệnh <code>door.unlock</code>, cache chống lệnh trùng, migration 007 (<code>f179117</code>, <code>ea6bf7b</code>).</td><td>Test trên máy đạt. Kit khóa khi khởi động và khi có lỗi.</td></tr>
+<tr><td>09/12</td><td>Thử trên bo với LED thay khóa. Tìm chân trống trên PCB: GPIO1, 2 và 42 đã nối micro, chỉ GPIO14 còn trống.</td><td><code>gpio_set_direction()</code> không trả chân về chức năng GPIO nên chân giữ chức năng JTAG. Đổi sang <code>gpio_config()</code> (<code>87efe97</code>). Kit từ chối đúng lệnh hết hạn, sai phiên và lệnh trùng; mất Wi-Fi giữa lúc mở thì ngõ ra vẫn về khóa.</td></tr>
+<tr><td>09/12</td><td>Đăng ký năm góc có hướng dẫn trên LCD, migration 008 (<code>87b1100</code>, <code>cf2b2a1</code>).</td><td>Thử trên máy đạt. Năm vector chỉ ghi kho một lần khi đủ.</td></tr>
+<tr><td>11/12</td><td>Chuông loa I2S, cổng xác nhận ba khung, bắt buộc năm góc (<code>46f8842</code>, <code>ce02222</code>).</td><td>Hết báo “người lạ” khi người đã đăng ký đưa mặt lại gần.</td></tr>
+<tr><td>13/12</td><td>Tự mở theo quyền, lịch sử ra vào, migration 009 (<code>ec34008</code>).</td><td>Tôi viết test bảo mật trước khi sửa: 41/50 đạt. Sửa chín lỗi như lệnh vẫn đi khi quyền vừa hết, sự kiện đã ACK mà chưa xét quyền. Sau sửa 50/50.</td></tr>
+<tr><td>14/12</td><td>Giao thức cửa v2: giữ mở đến khi có lệnh khóa, migration 010 (<code>1302139</code>).</td><td>Đây là cách hoạt động hiện tại. Bo không tự khóa theo hẹn giờ.</td></tr>
+</tbody></table></div>
+
+<h2 id="s-4-11">4.11. Mã hóa dữ liệu trên flash (14–15/12)</h2>
+<dl class="log card">
+  <dt>Ý định</dt><dd><p>Ai cắm được cáp USB vào kit là đọc được mật khẩu Wi-Fi, MQTT và vector khuôn mặt. Tôi muốn các thứ đó chỉ còn là bản mã, theo nguyên tắc ở <a href="03-thiet-ke-chi-tiet.html#s-3-5">mục 3.5</a>.</p></dd>
+  <dt>Làm</dt><dd><p>Ngày 14/12 tôi thêm profile build <code>secure</code> (<code>efe2ea1</code>), ghi khóa HMAC vào eFuse KEY0 một lần bằng script có kiểm tra, rồi để firmware chuyển NVS cũ sang bản mã ngay trên bo.</p></dd>
+  <dt>Kết quả</dt><dd><p>Qua 5/5 lần reset, kit mở lại NVS và kho mặt mà không chuyển đổi lại. Ngày 15/12, OTA bản secure qua Wi-Fi mất 136,6 giây, kho mặt mã hóa khớp từng byte trước và sau.</p></dd>
+</dl>
+<p>Phạm vi bảo vệ và đường đi của khóa đã nêu ở <a href="03-thiet-ke-chi-tiet.html#s-3-5">mục 3.5</a>. Phần này đi vào chi tiết: dữ liệu nào thành bản mã, mã hóa ra sao, firmware kiểm tra gì khi khởi động và bo cũ được chuyển sang thế nào. Mã nguồn chính: <code>firmware/kit-console/main/secure_nvs.cpp</code>, <code>main/face_sec_nvs.cpp</code>, <code>core/face_cipher.cpp</code> và <code>scripts/provision-kit-hmac.py</code>. Cấu hình bật trong <code>sdkconfig.secure.defaults</code>: <code>CONFIG_NVS_ENCRYPTION</code>, <code>CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC</code>, <code>CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID=0</code>.</p>
+<h3 class="sub-h">Flash sau Nấc 1: vùng nào là bản mã</h3>
+<div class="card"><h3>Bản đồ flash 16 MiB (không theo tỉ lệ)</h3>
+<div class="chart">
+<svg viewBox="0 0 900 170" role="img" aria-label="Bản đồ phân vùng flash và trạng thái mã hóa">
+  <g>
+    <rect x="10"  y="30" width="90"  height="70" fill="#f0f0ec" stroke="#9aa0a6"/><text x="55" y="60" text-anchor="middle" class="b">boot</text><text x="55" y="80" text-anchor="middle" class="m">0x0</text>
+    <rect x="100" y="30" width="80"  height="70" fill="#f0f0ec" stroke="#9aa0a6"/><text x="140" y="60" text-anchor="middle" class="b">PT</text><text x="140" y="80" text-anchor="middle" class="m">0x8000</text>
+    <rect x="180" y="30" width="100" height="70" fill="#dcefe3" stroke="#2f7d4f" stroke-width="2"/><text x="230" y="60" text-anchor="middle" class="b">nvs</text><text x="230" y="80" text-anchor="middle" class="m">0x9000</text>
+    <rect x="280" y="30" width="90"  height="70" fill="#f0f0ec" stroke="#9aa0a6"/><text x="325" y="56" text-anchor="middle" class="b">otadata</text><text x="325" y="74" text-anchor="middle" class="b">phy</text><text x="325" y="92" text-anchor="middle" class="m">0xD000</text>
+    <rect x="370" y="30" width="150" height="70" fill="#f6ead2" stroke="#9a6400"/><text x="445" y="60" text-anchor="middle" class="b">ota_0 / ota_1</text><text x="445" y="80" text-anchor="middle" class="m">0x20000</text>
+    <rect x="520" y="30" width="230" height="70" fill="#f6ead2" stroke="#9a6400"/><text x="635" y="60" text-anchor="middle" class="b">assets (SPIFFS)</text><text x="635" y="80" text-anchor="middle" class="m">0x800000</text>
+    <rect x="750" y="30" width="140" height="70" fill="#dcefe3" stroke="#2f7d4f" stroke-width="2"/><text x="820" y="60" text-anchor="middle" class="b">face_store</text><text x="820" y="80" text-anchor="middle" class="m">0xFC0000</text>
+  </g>
+  <text x="230" y="146" text-anchor="middle" class="s">AES-XTS từng entry</text>
+  <text x="890" y="124" text-anchor="end" class="s">AES-256-GCM từng mẫu</text>
+  <text x="445" y="124" text-anchor="middle" class="s">firmware rõ, đọc được</text>
+  <text x="140" y="124" text-anchor="middle" class="s">không đổi</text>
+  <text x="10" y="18" class="s">Thấp</text><text x="890" y="18" text-anchor="end" class="s">Cao</text>
+</svg></div>
+<div class="legend"><span><i style="background:#2f7d4f"></i>bản mã</span><span><i style="background:#9a6400"></i>bản rõ, Nấc 2 mới che</span><span><i style="background:#9aa0a6"></i>vùng bảo vệ, Nấc 1 không ghi</span></div>
+<p class="caption">Kiểu HMAC của NVS không cần phân vùng <code>nvs_keys</code>, nên <code>partitions.csv</code> và bootloader giữ nguyên.</p>
+</div>
+
+<h3 class="sub-h">NVS mã hóa bằng AES-XTS</h3>
+<p>NVS chia thành trang 4 KiB. Đầu trang (32 B) và bảng trạng thái (32 B) vẫn để rõ để driver biết trang nào đang dùng. Mỗi entry 32 B phía sau được mã hóa riêng bằng AES-XTS. Tweak chính là địa chỉ tương đối của entry, nên hai entry giống hệt nhau ở hai chỗ khác nhau vẫn cho bản mã khác nhau.</p>
+<div class="card"><h3>Một trang NVS 4 KiB</h3>
+<div class="chart">
+<svg viewBox="0 0 900 250" role="img" aria-label="Cấu trúc trang NVS: header rõ, bitmap rõ, 126 entry mã hóa AES-XTS">
+  <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5f6368"/></marker></defs>
+  <rect x="10" y="20" width="110" height="60" fill="#f0f0ec" stroke="#9aa0a6"/><text x="65" y="46" text-anchor="middle" class="b">Header</text><text x="65" y="66" text-anchor="middle" class="s">32 B, rõ</text>
+  <rect x="120" y="20" width="110" height="60" fill="#f0f0ec" stroke="#9aa0a6"/><text x="175" y="46" text-anchor="middle" class="b">Bitmap</text><text x="175" y="66" text-anchor="middle" class="s">2 bit/entry, rõ</text>
+  <rect x="230" y="20" width="110" height="60" fill="#dcefe3" stroke="#2f7d4f"/><text x="285" y="46" text-anchor="middle" class="b">entry 0</text><text x="285" y="66" text-anchor="middle" class="s">32 B mã</text>
+  <rect x="340" y="20" width="110" height="60" fill="#dcefe3" stroke="#2f7d4f"/><text x="395" y="46" text-anchor="middle" class="b">entry 1</text><text x="395" y="66" text-anchor="middle" class="s">32 B mã</text>
+  <rect x="450" y="20" width="330" height="60" fill="#dcefe3" stroke="#2f7d4f" stroke-dasharray="4 3"/><text x="615" y="54" text-anchor="middle" class="t">...</text>
+  <rect x="780" y="20" width="110" height="60" fill="#dcefe3" stroke="#2f7d4f"/><text x="835" y="46" text-anchor="middle" class="b">entry 125</text><text x="835" y="66" text-anchor="middle" class="s">32 B mã</text>
+  <path d="M395,82 L395,120" fill="none" stroke="#5f6368" stroke-width="1.6" marker-end="url(#ar2)"/>
+  <rect x="80" y="125" width="200" height="56" rx="8" fill="#fff" stroke="#e3e3df"/><text x="180" y="150" text-anchor="middle" class="b">32 B bản rõ</text><text x="180" y="168" text-anchor="middle" class="s">ns, type, span, CRC, key, data</text>
+  <rect x="350" y="125" width="200" height="56" rx="8" fill="#dbe8f2" stroke="#1f5f8b"/><text x="450" y="150" text-anchor="middle" class="b">AES-XTS 512</text><text x="450" y="168" text-anchor="middle" class="s">khóa eky + tky</text>
+  <rect x="620" y="125" width="200" height="56" rx="8" fill="#dcefe3" stroke="#2f7d4f"/><text x="720" y="150" text-anchor="middle" class="b">32 B bản mã</text><text x="720" y="168" text-anchor="middle" class="s">ghi xuống flash</text>
+  <path d="M282,153 L348,153" fill="none" stroke="#5f6368" stroke-width="1.6" marker-end="url(#ar2)"/>
+  <path d="M552,153 L618,153" fill="none" stroke="#5f6368" stroke-width="1.6" marker-end="url(#ar2)"/>
+  <rect x="350" y="200" width="200" height="40" rx="8" fill="#fff" stroke="#e3e3df"/><text x="450" y="225" text-anchor="middle" class="m">tweak = offset entry</text>
+  <path d="M450,200 L450,183" fill="none" stroke="#5f6368" stroke-width="1.6" marker-end="url(#ar2)"/>
+</svg></div>
+<p class="caption">Lớp này do ESP-IDF 5.4 cung cấp qua <code>nvs_flash_secure_init()</code>. Mã dự án chỉ dựng lại phép mã hóa trong <code>crypt()</code> của <code>secure_nvs.cpp</code> để kiểm tra và chuyển đổi trước khi giao cho driver.</p>
+</div>
+
+<h3 class="sub-h">Khuôn mặt: AES-256-GCM từng mẫu</h3>
+<p>NVS quá nhỏ cho embedding, nên <code>face_store</code> mã hóa ở tầng ứng dụng. GCM vừa giấu nội dung, vừa có tag 16 B để phát hiện sửa đổi. 144 B đầu header được đưa vào làm AAD: header không bị mã hóa nhưng nếu ai sửa nó, việc giải mã mẫu sẽ thất bại.</p>
+<div class="card"><h3>Bố cục một mẫu sau khi niêm phong (<code>SealedFace</code>, 2.160 B)</h3>
+<div class="chart">
+<svg viewBox="0 0 900 190" role="img" aria-label="Bố cục SealedFace: 2128 byte bản mã, 12 byte nonce, 16 byte tag, 4 byte đệm">
+  <defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5f6368"/></marker></defs>
+  <rect x="10" y="20" width="600" height="60" fill="#dcefe3" stroke="#2f7d4f"/><text x="310" y="46" text-anchor="middle" class="b">data: bản mã embedding + nhãn</text><text x="310" y="66" text-anchor="middle" class="m">2.128 B</text>
+  <rect x="610" y="20" width="110" height="60" fill="#f0f0ec" stroke="#9aa0a6"/><text x="665" y="46" text-anchor="middle" class="b">nonce</text><text x="665" y="66" text-anchor="middle" class="m">12 B</text>
+  <rect x="720" y="20" width="110" height="60" fill="#f6ead2" stroke="#9a6400"/><text x="775" y="46" text-anchor="middle" class="b">tag</text><text x="775" y="66" text-anchor="middle" class="m">16 B</text>
+  <rect x="830" y="20" width="60" height="60" fill="#fff" stroke="#e3e3df"/><text x="860" y="46" text-anchor="middle" class="b">pad</text><text x="860" y="66" text-anchor="middle" class="m">4 B</text>
+  <rect x="10" y="120" width="260" height="50" rx="8" fill="#fff" stroke="#e3e3df"/><text x="140" y="142" text-anchor="middle" class="b">Header kho 144 B đầu</text><text x="140" y="160" text-anchor="middle" class="s">dùng làm AAD, không mã hóa</text>
+  <path d="M272,145 L716,80" fill="none" stroke="#5f6368" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#ar3)"/>
+  <text x="470" y="132" class="s">sửa header làm tag sai</text>
+</svg></div>
+<div class="table-wrap"><table>
+<tr><th>Bước</th><th>Hàm</th><th>Việc làm</th></tr>
+<tr><td>Niêm phong</td><td><code>seal_face()</code></td><td>Sinh nonce 12 B bằng <code>esp_fill_random</code>, mã hóa AES-256-GCM với AAD là header, xuất tag.</td></tr>
+<tr><td>Mở</td><td><code>open_face()</code></td><td>Giải mã và so tag. Sai tag thì xóa bộ đệm về 0 và báo lỗi, không tự xóa kho.</td></tr>
+<tr><td>Tự kiểm</td><td><code>face_cipher_self_test()</code></td><td>Chạy vector chuẩn AES-GCM (khóa, IV, dữ liệu đều 0) trước khi tin vào mbedTLS trên bo.</td></tr>
+</table></div>
+<p class="caption">Một ô kho chứa tối đa 32 mẫu: 208 + 32 × 2.160 + 64 = 69.392 B, nằm trong ô 122.880 B.</p>
+</div>
+
+<h3 class="sub-h">Thứ tự khởi động</h3>
+<p>Gọi <code>init_secure_nvs()</code> từ <code>app.cpp</code> trước mọi lần mở NVS. Bất kỳ kiểm tra nào sai đều dừng bằng <code>ESP_ERROR_CHECK</code>. Firmware chọn dừng chứ không xóa NVS, vì xóa sẽ mất cấu hình mà không phục hồi được.</p>
+<div class="card"><h3>Luồng <code>init_secure_nvs()</code> và <code>open_after_wifi()</code></h3>
+<div class="chart">
+<svg viewBox="0 0 900 430" role="img" aria-label="Lưu đồ khởi động NVS mã hóa với các điểm dừng">
+  <defs><marker id="ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5f6368"/></marker></defs>
+  <g>
+  <rect x="20" y="16" width="380" height="54" rx="8" fill="#fff" stroke="#1f5f8b"/><text x="36" y="40" class="b">1. Kiểm eFuse KEY0</text><text x="36" y="58" class="s">purpose HMAC_UP, khóa đọc, khóa ghi, khóa purpose</text>
+  <rect x="20" y="90" width="380" height="54" rx="8" fill="#fff" stroke="#1f5f8b"/><text x="36" y="114" class="b">2. Tự kiểm AES-GCM</text><text x="36" y="132" class="s">vector chuẩn phải khớp từng byte</text>
+  <rect x="20" y="164" width="380" height="54" rx="8" fill="#fff" stroke="#1f5f8b"/><text x="36" y="188" class="b">3. Kiểm phân vùng nvs</text><text x="36" y="206" class="s">đúng 0x9000, đúng 16 KiB, không cờ encrypted</text>
+  <rect x="20" y="238" width="380" height="54" rx="8" fill="#dbe8f2" stroke="#1f5f8b"/><text x="36" y="262" class="b">4. HMAC phần cứng ra eky, tky</text><text x="36" y="280" class="s">nvs_flash_read_security_cfg_v2()</text>
+  <rect x="20" y="312" width="380" height="54" rx="8" fill="#fff" stroke="#1f5f8b"/><text x="36" y="336" class="b">5. prepare(): đọc 16 KiB vào RAM</text><text x="36" y="354" class="s">giải mã thử mọi entry, kiểm CRC, đủ 2 namespace</text>
+  <rect x="20" y="386" width="380" height="36" rx="8" fill="#dcefe3" stroke="#2f7d4f"/><text x="36" y="409" class="b">6. nvs_flash_secure_init(), xóa cfg khỏi RAM</text>
+  </g>
+  <path d="M210,70 L210,88" stroke="#5f6368" stroke-width="1.6" marker-end="url(#ar4)"/>
+  <path d="M210,144 L210,162" stroke="#5f6368" stroke-width="1.6" marker-end="url(#ar4)"/>
+  <path d="M210,218 L210,236" stroke="#5f6368" stroke-width="1.6" marker-end="url(#ar4)"/>
+  <path d="M210,292 L210,310" stroke="#5f6368" stroke-width="1.6" marker-end="url(#ar4)"/>
+  <path d="M210,366 L210,384" stroke="#5f6368" stroke-width="1.6" marker-end="url(#ar4)"/>
+  <!-- abort column -->
+  <rect x="470" y="150" width="190" height="80" rx="8" fill="#f7dedb" stroke="#b3261e"/><text x="565" y="180" text-anchor="middle" class="b">Dừng (abort)</text><text x="565" y="200" text-anchor="middle" class="s">không xóa NVS,</text><text x="565" y="216" text-anchor="middle" class="s">không tự ghi eFuse</text>
+  <path d="M400,43 L560,148" fill="none" stroke="#b3261e" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#ar4)"/>
+  <path d="M400,117 L468,170" fill="none" stroke="#b3261e" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#ar4)"/>
+  <path d="M400,191 L468,191" fill="none" stroke="#b3261e" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#ar4)"/>
+  <path d="M400,339 L560,232" fill="none" stroke="#b3261e" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#ar4)"/>
+  <text x="430" y="70" class="s">sai</text>
+  <!-- after wifi -->
+  <rect x="470" y="290" width="410" height="80" rx="8" fill="#dbe8f2" stroke="#1f5f8b"/><text x="486" y="314" class="b">7. Sau Wi-Fi: open_after_wifi()</text><text x="486" y="334" class="s">HMAC(KEY0, "kit-console/face_store/v2/AES-256-GCM")</text><text x="486" y="352" class="s">ra cipher_key_, đọc hmac_k1 từ NVS đã mã hóa</text>
+  <path d="M400,404 L675,404 L675,372" fill="none" stroke="#5f6368" stroke-width="1.6" marker-end="url(#ar4)"/>
+  <text x="680" y="256" class="s">lỗi HMAC hoặc GCM: kho mặt</text>
+  <text x="680" y="272" class="s">không mở, kit vẫn chạy</text>
+</svg></div>
+<p class="caption">Bước 7 hỏng thì chỉ nhận diện bị tắt, còn Wi-Fi, MQTT và điều khiển cửa vẫn hoạt động.</p>
+</div>
+<div class="callout warn"><b>Chống hạ phiên bản.</b> Bản build không có profile <code>secure</code> sẽ kiểm tra KEY0. Nếu KEY0 đã là <code>HMAC_UP</code>, nó dừng ngay thay vì gọi <code>nvs_flash_init()</code> bản rõ. Driver bản rõ gặp NVS mã hóa sẽ coi là hỏng và có thể làm mất cấu hình.</div>
+
+<h3 class="sub-h">Chuyển NVS cũ (bản rõ) sang bản mã</h3>
+<p>Bo đã có Wi-Fi và MQTT trong NVS bản rõ. Không thể bắt người dùng cấu hình lại, nên firmware chuyển đổi tại chỗ đúng một lần. Để tránh mã hóa nhầm dữ liệu lạ, bản build chuyển đổi gắn cứng SHA-256 của chính 16 KiB NVS trên bo đó.</p>
+<div class="card"><h3>Ba bên tham gia, theo thứ tự</h3>
+<div class="chart">
+<svg viewBox="0 0 900 400" role="img" aria-label="Sơ đồ tuần tự chuyển NVS bản rõ sang bản mã">
+  <defs><marker id="ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5f6368"/></marker></defs>
+  <rect x="40" y="10" width="200" height="40" rx="8" fill="#f0f0ec" stroke="#9aa0a6"/><text x="140" y="35" text-anchor="middle" class="b">Máy tính (script)</text>
+  <rect x="350" y="10" width="200" height="40" rx="8" fill="#f0f0ec" stroke="#9aa0a6"/><text x="450" y="35" text-anchor="middle" class="b">eFuse</text>
+  <rect x="660" y="10" width="200" height="40" rx="8" fill="#f0f0ec" stroke="#9aa0a6"/><text x="760" y="35" text-anchor="middle" class="b">Firmware trên bo</text>
+  <line x1="140" y1="50" x2="140" y2="390" stroke="#e3e3df" stroke-width="2"/>
+  <line x1="450" y1="50" x2="450" y2="390" stroke="#e3e3df" stroke-width="2"/>
+  <line x1="760" y1="50" x2="760" y2="390" stroke="#e3e3df" stroke-width="2"/>
+  <text x="150" y="80" class="t">--dry-run: kiểm MAC, KEY0 trống,</text>
+  <text x="150" y="98" class="t">sao lưu 0x0–0x1FFFF hai lần, in SHA-256 NVS</text>
+  <text x="150" y="128" class="t">build secure với KIT_NVS_MIGRATION_SHA256</text>
+  <path d="M140,172 L448,172" stroke="#5f6368" stroke-width="1.6" marker-end="url(#ar5)"/>
+  <text x="150" y="164" class="s">--confirm-key0: burn_key BLOCK_KEY0 32 B ngẫu nhiên HMAC_UP</text>
+  <text x="460" y="196" class="s">khóa đọc, khóa ghi, khóa purpose</text>
+  <path d="M140,232 L758,232" stroke="#5f6368" stroke-width="1.6" marker-end="url(#ar5)"/>
+  <text x="150" y="224" class="s">flash-kit-app-only.sh, chỉ ghi ota_0 0x20000</text>
+  <path d="M758,264 L452,264" stroke="#5f6368" stroke-width="1.6" marker-end="url(#ar5)"/>
+  <text x="560" y="256" class="s">xin eky, tky qua HMAC</text>
+  <text x="560" y="294" class="t">SHA-256(NVS) khớp digest?</text>
+  <text x="560" y="314" class="s">có: mã hóa từng entry trong RAM,</text>
+  <text x="560" y="330" class="s">giải mã ngược so lại, xóa entry cũ về 0xFF</text>
+  <text x="560" y="350" class="s">ghi từng sector, đọc lại so khớp</text>
+  <text x="560" y="372" class="b">UART: NVS migration verified</text>
+</svg></div>
+<p class="caption">Lần boot sau, NVS đã là bản mã nên digest không còn khớp. Firmware chỉ đi nhánh kiểm tra, không chuyển đổi lần hai. Các bản build tiếp theo bỏ biến digest.</p>
+</div>
+
+<div class="grid2">
+<div class="card"><h3>Script cấp khóa tự từ chối khi</h3>
+<ul class="plain">
+<li>MAC không đúng bo đã khai báo.</li>
+<li>Secure Boot hoặc Flash Encryption đã bật.</li>
+<li>KEY0 không trống hoặc purpose khác <code>USER</code>.</li>
+<li>Hai bản sao lưu khác SHA-256, sai layout B4.0, <code>otadata</code> không trỏ <code>ota_0</code>.</li>
+<li>Ảnh build không chứa đúng digest NVS hiện tại.</li>
+</ul></div>
+<div class="card"><h3>Chạy không đối số</h3>
+<p>Script tự tạo eFuse ảo trong <code>.local/</code>, ghi thử khóa, rồi xác nhận lần ghi thứ hai bị chặn. Không cần bo để chạy.</p>
+<p>Khóa 32 B sinh bằng <code>secrets.token_bytes</code>, nằm trong tệp tạm 0600 và bị xóa ngay sau <code>burn_key</code>. Không ai, kể cả chủ bo, giữ bản sao của khóa.</p>
+</div>
+</div>
+
+<p class="callout warn"><b>Chưa kiểm chứng trên bo.</b> Chưa đăng ký và nhận diện mẫu mặt thật trên kho v2. Chưa đọc lại vùng NVS và <code>face_store</code> để xác nhận không còn chuỗi rõ. Chưa thử mất điện giữa lúc ghi các sector NVS khi chuyển đổi; trường hợp đó phải khôi phục từ bản sao lưu.</p>
+<h3>Lộ thông tin qua log và mã nguồn</h3>
+<div class="card table-wrap"><table>
+<thead><tr><th>Kiểm tra</th><th>Kết quả</th></tr></thead>
+<tbody>
+<tr><td>Quét lịch sử Git và API với chuỗi canh thay cho mật khẩu thật (MQTT-08)</td><td><span class="tag ok">Đạt · U</span> không thấy chuỗi canh trong Git hay trong phản hồi API</td></tr>
+<tr><td>Log Backend không chứa mật khẩu (MQTT-29)</td><td><span class="tag ok">Đạt · U</span></td></tr>
+<tr><td>Log UART của kit (MQTT-30)</td><td><span class="tag warn">Một phần</span> 66 s UART không thấy mật khẩu; chưa thử nhập sai mật khẩu</td></tr>
+<tr><td>Sự kiện chỉ chứa ID, nhãn, điểm, không chứa ảnh (MQTT-31)</td><td><span class="tag ok">Đạt · U</span></td></tr>
+<tr><td>Quét secret trong CI</td><td><span class="tag ok">Chạy ở mỗi PR</span> job <code>lint</code></td></tr>
+</tbody></table></div>
+
+<nav class="pager" aria-label="Chuyển trang"><a href="03-thiet-ke-chi-tiet.html">← 03 Thiết kế chi tiết</a><a href="05-ket-qua.html">05 Kết quả →</a></nav>
+</main>
+<script src="bieu-do.js"></script>
+<script>
+hbars("c-models", [
+  ["MFN", 1295, C.accent],
+  ["MNP", 130, C.accent],
+  ["MSR", 61, C.accent]
+], { unit: " KB" });
+
+hbars("h-dl-size", [
+  ["Trước khi cắt", 3322, C.gray],
+  ["Sau khi cắt", 2493, C.accent]
+], { unit: " KB" });
+
+gauges("g-app", [
+  { name: "Ảnh app secure 0.1.0", value: 3628016, limit: 4128768, kind: "max", scale: 4128768, unit: "B" }
+]);
+
+flow("c-net", [
+  [{ id: "phone", title: "Trình duyệt", sub: ["điện thoại, PC"] }],
+  [{ id: "cf", title: "Cloudflare", sub: ["HTTPS, Named Tunnel"], tone: "info" }],
+  [{ id: "be", title: "Backend + MariaDB", sub: ["máy Mac, cổng 8080"] }],
+  [{ id: "emqx", title: "EMQX Serverless", sub: ["MQTT/TLS 8883"], tone: "info" }],
+  [{ id: "kit", title: "Kit ESP32-S3", sub: ["Wi-Fi qua portal"], tone: "ok" }]
+], [["phone", "cf"], ["cf", "be"], ["be", "emqx"], ["kit", "emqx"]]);
+
+bars("c-ci", {
+  labels: ["19/11", "23/11", "03/12", "04/12", "05/12", "07/12", "08/12", "09/12", "11/12", "12/12", "13/12", "14/12", "15/12", "16/12", "17/12"],
+  series: [
+    { name: "Đạt", color: C.ok, values: [0, 0, 8, 3, 13, 8, 2, 2, 2, 13, 6, 15, 6, 2, 2] },
+    { name: "Lỗi", color: C.bad, values: [5, 3, 4, 0, 0, 0, 0, 1, 1, 3, 0, 5, 1, 1, 0] },
+    { name: "Hủy", color: C.gray, values: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0] }
+  ],
+  stacked: true, unit: " lượt"
+});
+
+seq("c-ota",
+  [{ id: "web", title: "Web Console" }, { id: "be", title: "Backend" }, { id: "kit", title: "Kit" }],
+  [
+    { from: "web", to: "be", text: "Tải .bin, nhập phiên bản và SHA-256" },
+    { from: "be", text: "Kiểm kích thước, hash, header chip" },
+    { from: "be", to: "kit", text: "commands: ota.update, token 90 giây" },
+    { from: "kit", to: "be", text: "HTTPS: tải ảnh vào ô không hoạt động", dashed: true },
+    { from: "kit", text: "Kiểm SHA-256, chọn ô mới, khởi động lại" },
+    { from: "kit", text: "PENDING_VERIFY: chờ LCD, IP, MQTT trong 60 giây" },
+    { from: "kit", to: "be", text: "presence: boot_id mới, app_version mới" },
+    { from: "be", to: "web", text: "completed, hoặc failed/OTA_ROLLED_BACK" }
+  ]);
+
+bars("c-mem-prog", {
+  labels: ["05/12 · Gốc", "07/12 · Sau B0.0", "16/12 · Tối ưu cuối"],
+  series: [
+    { name: "RAM nội trống thấp nhất", color: C.accent, values: [18775, 88879, 182371] },
+    { name: "Khối RAM nội liên tục lớn nhất", color: C.ok, values: [12800, 31744, 88064] }
+  ],
+  unit: " B"
+});
+
+flow("c-mem-layers", [
+  [{ id: "l1", title: "1. Build & Kconfig", sub: ["Đồng bộ sdkconfig theo hash", "Đẩy Wi-Fi/TLS, cắt driver"], tone: "info" }],
+  [{ id: "l2", title: "2. Kiến trúc Runtime", sub: ["Tắt cJSON 20 Hz, Portal động", "Đưa MQTT & Event lên PSRAM"], tone: "info" }],
+  [{ id: "l3", title: "3. Bảo vệ chủ động", sub: ["memory_guard 3 mức + OOM", "Cổng OTA hai bước, chặn AP"], tone: "warn" }],
+  [{ id: "l4", title: "4. Cổng tự động", sub: ["CI khóa IRAM/DIRAM/Flash", "UART ≥ 600 s & 5 bất biến"], tone: "ok" }]
+], [["l1", "l2"], ["l2", "l3"], ["l3", "l4"]]);
+
+gauges("g-mem", [
+  { name: "RAM nội trống thấp nhất", value: 182371, limit: 81920, kind: "min", scale: 200000, unit: "B" },
+  { name: "Khối RAM nội liên tục lớn nhất", value: 88064, limit: 51200, kind: "min", scale: 100000, unit: "B" },
+  { name: "Khối DMA liên tục lớn nhất", value: 88064, limit: 36864, kind: "min", scale: 100000, unit: "B" },
+  { name: "PSRAM trống thấp nhất", value: 3069004, limit: 2621440, kind: "min", scale: 3500000, unit: "B" },
+  { name: "Stack MQTT trống thấp nhất", value: 3024, limit: 1536, kind: "min", scale: 4000, unit: "B" }
+]);
+bars("c-frag", {
+  labels: ["Khối RAM nội lớn nhất", "Khối DMA lớn nhất"],
+  series: [
+    { name: "Trước tối ưu", color: C.bad, values: [31744, 31744] },
+    { name: "Sau tối ưu", color: C.ok, values: [88064, 88064] }
+  ],
+  unit: " B"
+});
+
+seq("c-mqtt-seq",
+  [{ id: "kit", title: "Kit" }, { id: "emqx", title: "EMQX" }, { id: "be", title: "Backend" }],
+  [
+    { from: "kit", text: "Có IP, bắt đầu SNTP" },
+    { from: "kit", to: "emqx", text: "TLS 8883, kiểm chứng chỉ và hostname" },
+    { from: "kit", to: "emqx", text: "CONNECT: mã kit, mật khẩu, Last Will offline" },
+    { from: "kit", to: "emqx", text: "SUBSCRIBE commands, event-acks (QoS 1)" },
+    { from: "emqx", to: "kit", text: "SUBACK trong 5 s", dashed: true },
+    { from: "kit", to: "emqx", text: "presence: online, giữ lại trên broker" },
+    { from: "emqx", to: "kit", text: "PUBACK trong 10 s", dashed: true },
+    { from: "emqx", to: "be", text: "presence chuyển tới Backend" },
+    { from: "kit", text: "MQTT_ONLINE, heartbeat mỗi 15 s" },
+    { from: "be", to: "kit", text: "commands: lệnh có hạn 10 s, qua broker" }
+  ]);
+</script>
+</body>
+</html>

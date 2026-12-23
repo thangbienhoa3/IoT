@@ -19,14 +19,29 @@ Face AI còn cần ESP-DL tại `.local/face-smoke-session/esp-dl`, commit `512e
 
 Launcher `./iot` ở gốc repository là điểm vào chuẩn cho build và kiểm tra firmware trên file, chuyển nguyên đối số và mã thoát sang `scripts/firmware.py` (`0` thành công, `2` lỗi cú pháp hoặc `--profile` không hợp lệ, khác `0` cho lỗi tra cứu/build/kiểm tra). Xem cú pháp và ví dụ bằng `./iot --help` hoặc `./iot <lệnh> --help`.
 
+| Lệnh | Tác dụng |
+|---|---|
+| `./iot test` | Chạy bộ local với MariaDB tạm. Thêm `--skip-mariadb` để bỏ qua database. |
+| `./iot test host` | Chạy C++ với ASan/UBSan, portal và đo MQTT giả lập. Dùng `bash tests/host/run.sh` nếu chỉ cần C++. |
+| `./iot test mqtt-cloud` | Chạy riêng P1–P14 trên EMQX Serverless thật qua `scripts/test-mqtt-cloud.sh`. Không chạy trong CI hay bộ local. |
+| `./iot test database` hoặc `./iot test face-security` | Chạy toàn bộ test MariaDB tạm hoặc riêng nhóm xác thực khuôn mặt. |
+| `./iot test access-notice` | Kiểm tra thông báo L1–L4. Cần ShellCheck trong PATH, Chromium, MariaDB và ESP-IDF. |
+| `./iot test secure-boot` | Build và kiểm tra kích thước, chữ ký bootloader bằng khóa thử. |
+| `./iot test live` hoặc `./iot test d7-full` | **Gửi lệnh đến hệ thống thật.** Truyền tham số verify như `--url` và `--device`. D7-full chạy 100 lượt cách nhau 72 giây. |
+| `./iot server start`, `stop`, `restart`, `status`, `logs` | Gọi `kit-console-tunnel.sh` để quản lý backend và tunnel. `stop --all` dừng cả MariaDB local. |
+| `./iot db start`, `status`, `admin` | Khởi động MariaDB local, kiểm tra kết nối hoặc mở phpMyAdmin trên loopback. |
+
+**Kiểm tra ACL Cloud.** Dùng Node.js ≥ 22.13 và các gói trong `tools/mqtt-d22`. Kiểm tra `kit-test-a` và `kit-test-b` là ID thử, không gắn chốt thật. Host lấy từ `MQTT_TEST_HOST` hoặc trường `KIT_MQTT_HOST` trong `.local/kit-console/mqtt-backend.env`. Script chỉ dùng ba tài khoản thử, không dùng mật khẩu backend vận hành. Cấp `MQTT_TEST_A_PASSWORD`, `MQTT_TEST_B_PASSWORD` và `MQTT_TEST_BACKEND_PASSWORD` qua môi trường bảo mật. Nếu dùng chung mật khẩu thử, nhập ở lời nhắc ẩn hoặc cấp `MQTT_TEST_PASSWORD`.
+
+Lệnh chỉ gửi JSON chứa nonce ngẫu nhiên, không retained. P12 đăng ký nhận ba loại bản tin của mọi kit, không ghi nội dung vào log. Xem `.local/mqtt-cloud.*/acl.log`. Mã thoát 0 khi đạt toàn bộ, 1 khi có lỗi và 2 khi thiếu điều kiện hoặc bằng chứng. Xem ma trận MQTT (lưu cục bộ).
+
 | Logical ID | Giá trị `--profile` hợp lệ | Thư mục đầu ra mặc định |
 |---|---|---|
-| `kit_console` | `mqtt`, `face` | `.local/kit-console` |
+| `kit_console` | `mqtt`, `face`, `secure` | `.local/kit-console` |
 | `face_recognition` | `b2`, `b3`, `b4` | `.local/face-smoke-session` |
 
 ```sh
-bash scripts/kit-console.sh test-core
-node "$(./iot path kit_console)/test/portal_test.mjs"
+./iot test host
 ./iot build kit_console
 ./iot build kit_console --profile face
 ./iot build face_recognition
@@ -75,7 +90,7 @@ Runner MariaDB mặc định dùng Homebrew MariaDB 10.6. Trên Linux đã cài 
 [Workflow CI](../../.github/workflows/ci.yml) chạy trên mọi PR, khi push lên `main` (kiểm lại sau merge và tạo cache cho PR dùng chung) và khi được kích hoạt thủ công. Nhánh chưa có PR sẽ không tự chạy CI; nên mở Draft PR sớm.
 
 - `lint` quét secret trong cây mã nguồn hiện tại bằng Gitleaks, chạy Cppcheck trên mã firmware `main/`, Ruff, ShellCheck (mức cảnh báo trở lên cho `./iot`, `scripts/*.sh`, `tests/host/run.sh`), kiểm tra repository (`check_repository.py`), pinout và registry/CLI `./iot`. ClangFormat 18 chỉ kiểm tra toàn bộ nội dung các file C/C++ được thêm hoặc thay đổi trong PR, bỏ qua font sinh tự động và thư mục build/dependency. File cũ được sửa trong PR có thể cần định dạng lại.
-- `test` kiểm tra URL bên ngoài trong mã web, cài theo lockfile, build Kit Console và chạy toàn bộ `test/*.test.ts` với MariaDB tạm qua Unix socket. Job cũng chạy `tools/mqtt-d22/*.test.mjs`, `portal_test.mjs`, `scripts/kit-console.sh test-core` và `tests/host/run.sh` (gồm `mqtt_test.cpp` với ASan/UBSan). Test lỗi hoặc `npm audit --omit=dev --audit-level=high` phát hiện lỗ hổng production mức cao trở lên trong Kit Console đều làm job thất bại.
+- `test` kiểm tra URL bên ngoài trong mã web, cài theo lockfile, build Kit Console và chạy toàn bộ `test/*.test.ts` với MariaDB tạm qua Unix socket. Job cũng chạy `tools/mqtt-d22/*.test.mjs`, `portal_test.mjs`, `tests/host/run.sh` (gồm `mqtt_test.cpp` với ASan/UBSan). Test lỗi hoặc `npm audit --omit=dev --audit-level=high` phát hiện lỗ hổng production mức cao trở lên trong Kit Console đều làm job thất bại.
 - `firmware-face` luôn chạy trong `ci.yml`, build profile `face` trong `espressif/idf:v5.4.3` với cache `managed_components` và `ccache`. Verifier kiểm tra Kconfig đã sinh khi build rồi đọc linker map và kích thước ảnh app. Step Summary và artifact `verification-face` giữ số liệu IRAM, DIRAM và khoảng trống `ota_0`, kể cả khi vượt ngưỡng. Lỗi Kconfig, lỗi chuẩn bị dependency hoặc lỗi link có thể xảy ra trước khi có số liệu. Việc nghiệm thu runtime dùng [cổng UART cục bộ](../../firmware/kit-console/README.md#kiểm-tra-bộ-nhớ-trên-bo-thật).
 
 Giới hạn thời gian là 15 phút cho `lint`, 20 phút cho `test`, 45 phút cho `firmware-face` và 5 phút cho `ci-ok`. [Dependabot](../../.github/dependabot.yml) kiểm tra hằng tuần và mở PR khi có bản cập nhật GitHub Actions hoặc npm trong `tools/kit-console` và `tools/mqtt-d22`.

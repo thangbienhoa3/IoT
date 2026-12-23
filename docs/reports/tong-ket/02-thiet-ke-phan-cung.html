@@ -1,0 +1,842 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>02 Thiết kế phần cứng · Báo cáo tổng kết</title>
+<link rel="stylesheet" href="bao-cao.css">
+<style>
+  .photos { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .photo { margin: 0; }
+  .photo img, .photo svg { display: block; width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--line); background: #fff; }
+  .photo figcaption { font-size: 13px; color: var(--muted); margin-top: 8px; }
+  .mk circle { fill: var(--warn); stroke: #fff; stroke-width: 3; }
+  .mk text { fill: #fff; font: 700 24px -apple-system, "Segoe UI", Arial, sans-serif; text-anchor: middle; }
+  .mk rect.hl { fill: none; stroke: var(--warn); stroke-width: 3; stroke-dasharray: 8 5; }
+  .vi rect { fill: #101418; }
+  .vi text { fill: #fff; font: 600 20px -apple-system, "Segoe UI", Arial, sans-serif; text-anchor: middle; }
+  .ann line, .ann polyline { fill: none; stroke: #101418; stroke-width: 2.2; }
+  .ann circle.pt { fill: var(--warn); stroke: #fff; stroke-width: 2; }
+  .ann rect.lbl { fill: rgba(16, 20, 24, 0.88); rx: 5; }
+  .ann text.lbl { fill: #fff; font: 600 18px -apple-system, "Segoe UI", Arial, sans-serif; }
+  .ann rect.lbl-sm { fill: rgba(16, 20, 24, 0.88); rx: 4; }
+  .ann text.lbl-sm { fill: #fff; font: 600 14px -apple-system, "Segoe UI", Arial, sans-serif; }
+  .ann rect.badge { fill: var(--accent); rx: 5; }
+  .ann rect.badge-ok { fill: var(--ok); rx: 5; }
+  .ann text.badge { fill: #fff; font: 700 18px -apple-system, "Segoe UI", Arial, sans-serif; text-anchor: middle; }
+  .comp-grid { display: grid; grid-template-columns: minmax(260px, 380px) 1fr; gap: 18px; align-items: start; }
+  .subhead { font-size: 18px; margin: 32px 0 8px; color: var(--ink); }
+  .subhead-sm { font-size: 15px; margin: 20px 0 8px; color: var(--ink); }
+  ol.legend-list { margin: 12px 0 0; padding-left: 22px; font-size: 14px; columns: 2; column-gap: 24px; }
+  ol.legend-list li { break-inside: avoid; margin-bottom: 4px; }
+  .pins { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .pin { min-width: 48px; text-align: center; padding: 4px 8px; border-radius: 6px; font-size: 13px;
+    font-variant-numeric: tabular-nums; border: 1px solid var(--line); }
+  .pin small { display: block; font-size: 11px; color: var(--muted); }
+  .pin.lcd { background: var(--accent-soft); border-color: var(--accent); }
+  .pin.spk { background: var(--ok-soft); border-color: var(--ok); }
+  .pin.cam { background: var(--soft); border-color: var(--gray); }
+  .pin.lock { background: var(--warn-soft); border-color: var(--warn); font-weight: 700; }
+  .pin.mic { background: #fff; border-style: dashed; border-color: var(--gray); }
+  .pin.sys { background: #fff; }
+  .chart svg.diagram { min-width: 880px; }
+  .pinout { max-width: 560px; }
+  .pinout img, .pinout svg { display: block; width: 100%; height: auto; }
+  @media (max-width: 760px) {
+    .photos, .comp-grid { grid-template-columns: 1fr; }
+    ol.legend-list { columns: 1; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <nav class="topnav" aria-label="Điều hướng báo cáo">
+    <a href="index.html">← Mục lục báo cáo tổng kết</a>
+    <span class="muted">Trang 02/06</span>
+  </nav>
+
+  <h1>02. Thiết kế phần cứng</h1>
+  <p class="meta">Nguồn: <code>datasheet/</code>, ảnh chụp bo ngày 13/11/2026, <code>firmware/kit-console/main/board.hpp</code>, <code>door_output.cpp</code>, <code>partitions.csv</code>, <code>docs/benchmarks/vendor-kit.md</code>, sổ tiến độ <code>docs/plans/ke-hoach-ket-noi-server-rieng.md</code> và biên bản ngày 16/12 · Cập nhật 16/12/2026</p>
+  <p class="lead">Kit gồm bo chính ESP32-S3-N16R8 cắm trên bo đế tích hợp màn hình LCD, ampli loa, micro và mạch nguồn. Chip chỉ có vài trăm KiB RAM nội, phân vùng <code>ota_0</code> còn dư 50.752 B trên ngưỡng tối thiểu với bản secure, còn phần lớn chân GPIO đã nối cố định cho camera, màn hình và loa. Vì thế, firmware phải cắt kernel AI, nén âm thanh, tách thêm phân vùng lưu mẫu mặt và dùng đúng một chân trống còn lại (GPIO14) để kích khóa cửa. Trang này ghi lại cấu tạo kit, từng linh kiện ngoại vi, sơ đồ ghép nối và các điều chỉnh phần mềm đi kèm.</p>
+
+  <div class="kpis">
+    <div class="kpi"><b>16 MiB</b><span>flash, đã đọc lại trên bo (ESP32-S3 rev 0.2)</span></div>
+    <div class="kpi"><b>8 MiB</b><span>PSRAM, boot thật nhận đủ</span></div>
+    <div class="kpi"><b>50.752 B</b><span>phần dư trên ngưỡng 450.000 B của bản secure ngày 16/12</span></div>
+    <div class="kpi"><b>1</b><span>chân GPIO trống lộ ra ngoài (GPIO14), dùng cho khóa cửa</span></div>
+  </div>
+
+  <h2 id="muc-1">1. Toàn cảnh kit</h2>
+  <p>Hai ảnh dưới chụp bo thật ngày 13/11/2026. Số trong vòng tròn khớp với bảng chú giải ngay bên dưới. Nhãn đầu cắm LCD, cổng pin và cổng loa được phủ nhãn tiếng Việt; riêng chữ <code>电源开关</code> in dọc nên ghi trong bảng đối chiếu.</p>
+  <div class="card">
+    <div class="photos">
+      <figure class="photo">
+        <svg viewBox="0 0 645 1115" role="img" aria-label="Ảnh mặt trước bo chính ESP32-S3 cắm trên bo đế, đánh số các linh kiện từ 1 đến 8">
+          <image href="hinh/bo-chinh-mat-truoc.jpg" width="645" height="1115"/>
+          <g class="mk">
+            <rect class="hl" x="200" y="410" width="232" height="256" rx="6"/>
+            <rect class="hl" x="250" y="548" width="126" height="130" rx="6"/>
+            <rect class="hl" x="180" y="748" width="250" height="90" rx="6"/>
+            <circle cx="206" cy="425" r="20"/><text x="206" y="433">1</text>
+            <circle cx="312" cy="612" r="20"/><text x="312" y="620">2</text>
+            <circle cx="215" cy="792" r="20"/><text x="215" y="800">3</text>
+            <circle cx="218" cy="1075" r="20"/><text x="218" y="1083">4</text>
+            <circle cx="378" cy="1075" r="20"/><text x="378" y="1083">4</text>
+            <circle cx="183" cy="905" r="20"/><text x="183" y="913">5</text>
+            <circle cx="418" cy="900" r="20"/><text x="418" y="908">6</text>
+            <circle cx="290" cy="905" r="20"/><text x="290" y="913">7</text>
+            <circle cx="330" cy="50" r="20"/><text x="330" y="58">8</text>
+          </g>
+          <g class="vi"><rect x="258" y="146" width="150" height="30" rx="4"/><text x="333" y="168">Màn hình LCD</text></g>
+        </svg>
+        <figcaption>Bo chính cắm trên bo đế, nhìn từ phía camera. Ảnh chụp bo thật ngày 13/11/2026, đã cắt gọn và xóa metadata.</figcaption>
+      </figure>
+      <figure class="photo">
+        <svg viewBox="0 0 645 1185" role="img" aria-label="Ảnh bo đế khi chưa cắm bo chính, đánh số mạch nguồn, công tắc, ampli loa, micro và hai cổng XH2.54">
+          <image href="hinh/bo-de.jpg" width="645" height="1185"/>
+          <g class="mk">
+            <rect class="hl" x="20" y="180" width="250" height="160" rx="6"/>
+            <rect class="hl" x="188" y="425" width="262" height="272" rx="6"/>
+            <rect class="hl" x="225" y="740" width="170" height="195" rx="6"/>
+            <circle cx="110" cy="360" r="20"/><text x="110" y="368">9</text>
+            <circle cx="545" cy="290" r="20"/><text x="545" y="298">10</text>
+            <circle cx="320" cy="400" r="20"/><text x="320" y="408">11</text>
+            <circle cx="410" cy="835" r="20"/><text x="410" y="843">12</text>
+            <circle cx="255" cy="1100" r="20"/><text x="255" y="1108">13</text>
+            <circle cx="410" cy="1100" r="20"/><text x="410" y="1108">14</text>
+            <circle cx="290" cy="30" r="20"/><text x="290" y="38">8</text>
+          </g>
+          <g class="vi">
+            <rect x="215" y="136" width="150" height="30" rx="4"/><text x="290" y="158">Màn hình LCD</text>
+            <rect x="196" y="1008" width="118" height="26" rx="4"/><text x="255" y="1028" style="font-size:17px">Cổng pin</text>
+            <rect x="352" y="1008" width="118" height="26" rx="4"/><text x="411" y="1028" style="font-size:17px">Cổng loa</text>
+          </g>
+        </svg>
+        <figcaption>Bo đế khi tháo bo chính: lộ rõ mạch sạc, ampli loa MAX98357A và micro INMP441. Ảnh chụp bo thật ngày 13/11/2026.</figcaption>
+      </figure>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th class="num">Số</th><th>Linh kiện</th><th>Ghi chú</th></tr></thead>
+        <tbody>
+          <tr><td class="num">1</td><td>Module ESP32-S3-N16R8 (WROOM)</td><td>Flash 16 MiB, PSRAM 8 MiB</td></tr>
+          <tr><td class="num">2</td><td>Camera OV3660</td><td>Cảm biến 3 MP, nối cáp FPC 24 chân</td></tr>
+          <tr><td class="num">3</td><td>Đầu nối FPC của camera</td><td>Cắm cáp dẹt màu cam từ camera</td></tr>
+          <tr><td class="num">4</td><td>Hai cổng USB-C trên bo chính</td><td>Dự án nạp và đọc log qua cổng USB–UART, không dùng USB native</td></tr>
+          <tr><td class="num">5</td><td>Nút EN/RST</td><td>Khởi động lại chip</td></tr>
+          <tr><td class="num">6</td><td>Nút BOOT (GPIO0)</td><td>Vào chế độ nạp</td></tr>
+          <tr><td class="num">7</td><td>Hàng đèn LED</td><td>ON, TX, RX, IO2, 48; báo nguồn và trạng thái</td></tr>
+          <tr><td class="num">8</td><td>Đầu cắm LCD 8 chân</td><td>GND, VCC, SCL, SDA, RST, DC, CS, BLK</td></tr>
+          <tr><td class="num">9</td><td>Mạch sạc và nguồn USB-C</td><td>Hai pad B− và B+ để nối pin</td></tr>
+          <tr><td class="num">10</td><td>Công tắc nguồn</td><td>Đóng cắt nguồn cấp cho bo đế</td></tr>
+          <tr><td class="num">11</td><td>Ampli loa MAX98357A</td><td>Giao tiếp I2S</td></tr>
+          <tr><td class="num">12</td><td>Micro INMP441</td><td>Có sẵn trên bo, dự án chưa dùng</td></tr>
+          <tr><td class="num">13</td><td>Cổng pin XH2.54</td><td>Mặt dưới bo đế</td></tr>
+          <tr><td class="num">14</td><td>Cổng loa XH2.54</td><td>Mặt dưới bo đế</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3 class="subhead-sm">Đối chiếu chữ Trung – Việt trên mạch</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Tiếng Trung</th><th>Tiếng Việt</th><th>Vị trí</th></tr></thead>
+        <tbody>
+          <tr><td><code>引脚布局</code></td><td>Bố trí chân</td><td>Tiêu đề sơ đồ chân ở <a href="#muc-3-1">mục 3.1</a></td></tr>
+          <tr><td><code>LCD显示屏</code></td><td>Màn hình LCD</td><td>Đầu cắm LCD, cạnh trên bo đế</td></tr>
+          <tr><td><code>电源开关</code></td><td>Công tắc nguồn</td><td>Cạnh phải, cạnh số 10</td></tr>
+          <tr><td><code>底部电池接口</code></td><td>Cổng pin (mặt dưới)</td><td>Số 13</td></tr>
+          <tr><td><code>底部喇叭接口</code></td><td>Cổng loa (mặt dưới)</td><td>Số 14</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h3 class="subhead" id="kit-led">Kit đang hoạt động với LED thử</h3>
+  <div class="card">
+    <div class="photos">
+      <figure class="photo">
+        <img src="hinh/kit-led-sang.jpg" width="1536" height="2048" alt="Bo ESP32-S3 nối với bảng cắm thử, LED đỏ đang sáng">
+        <figcaption>Hình 2a. LED đỏ trên bảng cắm thử đang sáng.</figcaption>
+      </figure>
+      <figure class="photo">
+        <img src="hinh/kit-led-tat.jpg" width="1536" height="2048" alt="Màn hình kit hiển thị Sẵn sàng, LED đỏ trên bảng cắm thử tắt">
+        <figcaption>Hình 2b. LED đỏ đã tắt, đèn nguồn trên kit vẫn sáng.</figcaption>
+      </figure>
+    </div>
+    <p class="caption">Ảnh do chủ kit cung cấp ngày 16/12/2026. LED minh họa hai trạng thái điện. Tôi đối chiếu lệnh mở và khóa bằng nhật ký thiết bị và máy chủ, chưa thử với chốt thật.</p>
+  </div>
+
+  <h2>2. Thông số</h2>
+  <p>Cột trạng thái tách rõ phần đã kiểm chứng trên bo thật với phần chỉ tham chiếu từ trang nhà bán.</p>
+  <div class="card table-wrap">
+    <table>
+      <thead><tr><th>Hạng mục</th><th>Thông số</th><th>Nguồn</th><th>Trạng thái</th></tr></thead>
+      <tbody>
+        <tr><td>Vi điều khiển</td><td>ESP32-S3 rev 0.2, module N16R8 (WROOM)</td><td>Đọc chip khi sao lưu flash (mục 9); nhãn trên module</td><td><span class="tag ok">Đã kiểm chứng trên bo</span></td></tr>
+        <tr><td>Flash</td><td>16 MiB</td><td>Đọc lại và sao lưu toàn flash hai lần, hash trùng (mục 9 sổ tiến độ, 12/11/2026)</td><td><span class="tag ok">Đã kiểm chứng trên bo</span></td></tr>
+        <tr><td>PSRAM</td><td>8 MiB</td><td>Boot thật nhận đủ 8 MiB, memory test đạt</td><td><span class="tag ok">Đã kiểm chứng trên bo</span></td></tr>
+        <tr><td>Camera</td><td>OV3660, <code>PID = 0x3660</code>, I2C <code>0x3c</code>. Cảm biến 3 MP, dự án dùng 320×240 RGB565</td><td>Log UART khi chạy; datasheet <code>datasheet/ov3660.pdf</code></td><td><span class="tag ok">Đã kiểm chứng trên bo</span></td></tr>
+        <tr><td>Màn hình</td><td>LCD ST7789 qua SPI; độ phân giải mặc định build 240×240</td><td>Trang nhà bán, source board <code>bread-compact-wifi-s3cam</code>. Chữ tiếng Việt đã hiện đúng trên bo</td><td><span class="tag warn">Theo nhà bán</span> <span class="tag info">Hiển thị đã chạy</span></td></tr>
+        <tr><td>Ampli loa</td><td>MAX98357A, I2S, phát 16 kHz</td><td>Ảnh bo, <code>datasheet/max98357a-max98357b.pdf</code></td><td><span class="tag ok">Đã nghe chuông mở thành công</span></td></tr>
+        <tr><td>Micro</td><td>INMP441, I2S (GPIO1, 2, 42)</td><td>Ảnh bo, trang nhà bán. Firmware không khởi tạo</td><td><span class="tag warn">Theo nhà bán</span></td></tr>
+        <tr><td>Nguồn</td><td>USB-C 5 V, mạch sạc pin có B+/B−, công tắc nguồn</td><td>Ảnh bo. Chưa đo dòng tiêu thụ</td><td><span class="tag warn">Chưa đo</span></td></tr>
+        <tr><td>Bảo mật chip</td><td>Secure Boot và Flash Encryption tắt</td><td>Đọc lại khi sao lưu (mục 9)</td><td><span class="tag ok">Đã kiểm chứng trên bo</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>3. Các linh kiện</h2>
+  <p>Phần này trình bày chi tiết sơ đồ chân của bo chính cùng từng nhóm linh kiện ngoại vi: màn hình, loa, cụm rơ-le khóa cửa, mạch hạ áp và cách thức ghép nối toàn hệ thống. Phần nào mới ở mức kế hoạch đều ghi rõ trạng thái để phân biệt với phần đã chạy trên bo.</p>
+
+  <!-- 3.1 Sơ đồ chân -->
+  <h3 class="subhead" id="muc-3-1">3.1. Sơ đồ chân</h3>
+  <p>Bo đế đã nối cố định camera, màn hình LCD, ampli loa và micro vào các chân GPIO xác định. Sau khi trừ chân strapping, UART và bus bộ nhớ, chân trống lộ ra ngoài cho khóa cửa là GPIO14.</p>
+  <div class="grid2">
+    <div class="card">
+      <div class="pinout">
+        <svg viewBox="0 0 800 800" role="img" aria-label="Sơ đồ chân của nhà bán, tiêu đề đã dịch sang tiếng Việt">
+          <image href="hinh/so-do-chan-nha-ban.jpg" width="800" height="800"/>
+          <g class="vi"><rect x="30" y="24" width="440" height="60" rx="4"/><text x="250" y="66" style="font-size:34px">Bố trí chân ESP32-S3</text></g>
+        </svg>
+      </div>
+      <p class="caption">Sơ đồ chân từ trang nhà bán (tiêu đề đã Việt hóa, giữ nguyên chú thích màu gốc). Chân LCD, camera và GPIO14 đã chạy đúng trên bo; loa đã phát chuông khi mở thành công.</p>
+    </div>
+    <div class="card">
+      <h3>Chân dự án đang dùng (<code>board.hpp</code>)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Nhóm</th><th>Tín hiệu</th><th>GPIO</th></tr></thead>
+          <tbody>
+            <tr><td>LCD</td><td>BL, MOSI, CLK, DC, RST, CS</td><td>38, 20, 19, 47, 21, 45</td></tr>
+            <tr><td>Loa I2S</td><td>DOUT, BCLK, LRCK</td><td>39, 40, 41</td></tr>
+            <tr><td>Nút BOOT</td><td>BOOT</td><td>0</td></tr>
+            <tr><td>Khóa cửa</td><td>Ngõ ra điều khiển, chọn được mức kích</td><td>14</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="pins" id="pins" aria-label="Các chân GPIO theo nhóm"></div>
+      <div class="legend">
+        <span><i style="background:var(--accent-soft);border:1px solid var(--accent)"></i>LCD</span>
+        <span><i style="background:var(--ok-soft);border:1px solid var(--ok)"></i>Loa</span>
+        <span><i style="background:var(--soft);border:1px solid var(--gray)"></i>Camera</span>
+        <span><i style="background:var(--warn-soft);border:1px solid var(--warn)"></i>Khóa cửa</span>
+        <span><i style="background:#fff;border:1px dashed var(--gray)"></i>Micro, chưa dùng</span>
+      </div>
+      <p class="caption">Chân camera theo cấu hình bo của nhà bán: D0–D7 là 11, 9, 8, 10, 12, 18, 17, 16; XCLK 15; PCLK 13; VSYNC 6; HREF 7; SIOC 5; SIOD 4.</p>
+    </div>
+  </div>
+
+  <h4 class="subhead-sm">Chân cấm dùng làm ngõ ra khóa</h4>
+  <p>Tệp <code>door_output.cpp</code> kiểm tra bằng <code>static_assert</code> ngay lúc biên dịch, nên cấu hình nhầm vào các chân sau sẽ báo lỗi build:</p>
+  <div class="card table-wrap">
+    <table>
+      <thead><tr><th>GPIO</th><th>Lý do loại trừ</th></tr></thead>
+      <tbody>
+        <tr><td><code>0, 3, 45, 46</code></td><td>Chân strapping (BOOT, JTAG, VDD_SPI, log boot): sai mức lúc khởi động sẽ làm chip vào sai chế độ. GPIO45 còn nối LCD CS</td></tr>
+        <tr><td><code>2</code></td><td>Micro INMP441 (SCK) và đèn IO2 trên bo chính</td></tr>
+        <tr><td><code>19, 20, 21, 38, 47</code> (và 45)</td><td>LCD: CLK, MOSI, RST, BL, CS, DC. GPIO19/20 trùng USB native nên dự án không dùng USB native</td></tr>
+        <tr><td><code>39, 40, 41</code></td><td>Loa I2S: DOUT, BCLK, LRCK</td></tr>
+        <tr><td><code>43, 44</code></td><td>UART0 (TX, RX) dùng nạp firmware và đọc log</td></tr>
+        <tr><td><code>4–13, 15–18</code></td><td>Camera (chặn bằng điều kiện dải số)</td></tr>
+        <tr><td><code>26–37</code></td><td>Bus Flash và PSRAM octal (chặn bằng điều kiện dải số)</td></tr>
+        <tr><td>Chân LED trạng thái Face</td><td>Chặn khi bật cấu hình build Face AI</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="caption">Danh sách tường minh trong <code>door_output.cpp</code> gồm 0, 2, 3, 19, 20, 21, 38–41, 43–47; đối chiếu với sơ đồ chân nhà bán và <code>datasheet/esp32-s3.pdf</code>.</p>
+
+  <!-- 3.2 Màn hình -->
+  <h3 class="subhead" id="muc-3-2">3.2. Màn hình</h3>
+  <p>Kit sử dụng màn hình IPS TFT giao tiếp SPI 4 dây dùng chip điều khiển ST7789, độ phân giải 240×240 (phổ biến với mã module 1,3 inch hoặc 1,54 inch 8 chân như dòng Waveshare 1.3" LCD / GMT130 / GMT154). Màn hình cắm thẳng vào đầu cắm 8 chân ở cạnh trên bo đế (vị trí số 8 ở <a href="#muc-1">mục 1</a>) và đã hiển thị đúng chữ tiếng Việt cùng tiến độ đăng ký khuôn mặt trên bo thật.</p>
+  <div class="card">
+    <div class="comp-grid">
+      <figure class="photo">
+        <svg viewBox="0 0 800 800" role="img" aria-label="Ảnh minh họa module màn hình IPS TFT ST7789 240x240 SPI 8 chân có chú thích tiếng Việt">
+          <image href="hinh/man-hinh-st7789.jpg" width="800" height="800"/>
+          <g class="ann">
+            <!-- Hàng 8 chân SPI -->
+            <circle class="pt" cx="145" cy="400" r="8"/>
+            <polyline points="145,400 145,120 40,120"/>
+            <rect class="lbl" x="28" y="80" width="295" height="36"/>
+            <text class="lbl" x="42" y="104">Hàng 8 chân SPI (GND..BLK)</text>
+            <!-- Tấm nền IPS -->
+            <circle class="pt" cx="465" cy="360" r="8"/>
+            <polyline points="465,360 465,120 420,120"/>
+            <rect class="lbl" x="380" y="80" width="388" height="36"/>
+            <text class="lbl" x="394" y="104">Tấm nền IPS 240×240 (ST7789)</text>
+            <!-- Cáp FPC -->
+            <circle class="pt" cx="245" cy="540" r="8"/>
+            <polyline points="245,540 245,695 290,695"/>
+            <rect class="lbl" x="42" y="676" width="265" height="36"/>
+            <text class="lbl" x="56" y="700">Cáp FPC nối chip ST7789</text>
+            <!-- Dây bus -->
+            <circle class="pt" cx="725" cy="445" r="8"/>
+            <polyline points="725,445 725,695 660,695"/>
+            <rect class="lbl" x="420" y="676" width="348" height="36"/>
+            <text class="lbl" x="434" y="700">Cáp 8 dây cắm vào đầu nối số 8</text>
+          </g>
+        </svg>
+        <figcaption>Ảnh minh họa module màn hình 1,3 inch ST7789 240×240 SPI 8 chân (nguồn: Waveshare). Thứ tự 8 chân trên bo đế thật là <code>GND, VCC, SCL, SDA, RST, DC, CS, BLK</code>.</figcaption>
+      </figure>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Thông số</th><th>Giá trị</th><th>Nguồn</th></tr></thead>
+          <tbody>
+            <tr><td>Chip điều khiển</td><td>ST7789 (datasheet ST7789V: tối đa 240×320, 262 nghìn màu)</td><td><code>st7789v.pdf</code>; hậu tố chip thật chưa xác định</td></tr>
+            <tr><td>Độ phân giải build</td><td>240×240, offset 0/0, không xoay, không lật</td><td><code>Kconfig.projbuild</code>. Kích thước vật lý panel <span class="tag warn">chưa đo</span></td></tr>
+            <tr><td>Hệ màu</td><td>RGB565 (65 nghìn màu), bật đảo màu</td><td><code>KIT_LCD_INVERT=y</code></td></tr>
+            <tr><td>Giao tiếp</td><td>SPI 4 dây (có chân DC), xung 40 MHz, host SPI3</td><td><code>display.cpp</code></td></tr>
+            <tr><td>Điện áp</td><td>Logic VDDI 1,65–3,3 V; nguồn analog 2,4–3,3 V, nối trực tiếp GPIO 3,3 V</td><td>Datasheet ST7789V</td></tr>
+            <tr><td>Ánh xạ chân</td><td>BL 38, MOSI 20, CLK 19, DC 47, RST 21, CS 45</td><td><code>board.hpp</code></td></tr>
+            <tr><td>Đồ họa</td><td>LVGL kèm font Noto Sans tiếng Việt đã rút gọn ký tự</td><td>Sổ tiến độ, mục 3</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3.3 Loa -->
+  <h3 class="subhead" id="muc-3-3">3.3. Loa</h3>
+  <p>Khối âm thanh gồm mạch khuếch đại số class D <b>MAX98357A</b> hàn sẵn trên bo đế và một loa mono nối vào cổng XH2.54 mặt dưới (vị trí số 14). Ampli nhận thẳng tín hiệu I2S từ ESP32-S3, bỏ qua bộ giải mã DAC rời. Ngày 16/12, chủ kit nghe rõ chuông khi mở thành công. Chưa thử chuông đăng ký thất bại.</p>
+  <div class="card">
+    <div class="photos">
+      <figure class="photo">
+        <svg viewBox="0 0 323 343" role="img" aria-label="Ảnh cận cảnh module ampli MAX98357A trên bo đế thật kèm chú thích các chân I2S và ngõ ra loa">
+          <image href="hinh/ampli-max98357a.jpg" width="323" height="343"/>
+          <g class="ann">
+            <circle class="pt" cx="160" cy="84" r="5"/>
+            <line x1="160" y1="84" x2="160" y2="34"/>
+            <rect class="lbl-sm" x="64" y="8" width="194" height="24"/>
+            <text class="lbl-sm" x="74" y="25">Ngõ ra loa (− / +) tới XH2.54</text>
+
+            <circle class="pt" cx="164" cy="202" r="5"/>
+            <line x1="164" y1="202" x2="215" y2="202"/>
+            <rect class="lbl-sm" x="190" y="186" width="124" height="24"/>
+            <text class="lbl-sm" x="198" y="203">IC MAX98357A</text>
+
+            <circle class="pt" cx="105" cy="285" r="5"/>
+            <line x1="105" y1="285" x2="105" y2="314"/>
+            <rect class="lbl-sm" x="12" y="314" width="174" height="24"/>
+            <text class="lbl-sm" x="20" y="331">I2S: LRC, BCLK, DIN</text>
+
+            <circle class="pt" cx="255" cy="285" r="5"/>
+            <line x1="255" y1="285" x2="255" y2="314"/>
+            <rect class="lbl-sm" x="196" y="314" width="118" height="24"/>
+            <text class="lbl-sm" x="205" y="331">Nguồn Vin, GND</text>
+          </g>
+        </svg>
+        <figcaption>Ảnh cận cảnh module ampli MAX98357A cắt trực tiếp từ ảnh bo đế thật (13/11/2026).</figcaption>
+      </figure>
+      <figure class="photo">
+        <svg viewBox="0 0 970 728" role="img" aria-label="Ảnh minh họa loa hộp mono 4 ôm 3 oát có dây 2 lõi và đầu cắm 2 chân">
+          <image href="hinh/loa-mini.jpg" width="970" height="728"/>
+          <g class="ann">
+            <circle class="pt" cx="690" cy="240" r="9"/>
+            <polyline points="690,240 690,110 560,110"/>
+            <rect class="lbl" x="420" y="72" width="490" height="38"/>
+            <text class="lbl" x="436" y="97">Hộp loa cộng hưởng 4 Ω – 3 W (khớp tải MAX98357A)</text>
+
+            <circle class="pt" cx="310" cy="370" r="9"/>
+            <polyline points="310,370 310,165 240,165"/>
+            <rect class="lbl" x="34" y="130" width="286" height="38"/>
+            <text class="lbl" x="48" y="155">Dây loa 2 lõi (đỏ +, đen −)</text>
+
+            <circle class="pt" cx="84" cy="532" r="9"/>
+            <polyline points="84,532 84,655 150,655"/>
+            <rect class="lbl" x="148" y="636" width="468" height="38"/>
+            <text class="lbl" x="164" y="661">Giắc 2 chân (bo đế thật dùng chuẩn XH2.54)</text>
+          </g>
+        </svg>
+        <figcaption>Ảnh minh họa loa hộp mono 4 Ω 3 W (Adafruit PID 3351). Loa đi kèm kit là loa tròn có lưới cắm cổng XH2.54; trở kháng và công suất thực tế <span class="tag warn">chưa đo</span>.</figcaption>
+      </figure>
+    </div>
+    <div class="table-wrap" style="margin-top:16px">
+      <table>
+        <thead><tr><th>Thông số</th><th>Giá trị</th><th>Nguồn</th></tr></thead>
+        <tbody>
+          <tr><td>Ampli</td><td>MAX98357A, nhận I2S, class D, mono</td><td>Ảnh bo; <code>datasheet/max98357a-max98357b.pdf</code></td></tr>
+          <tr><td>Công suất tối đa</td><td>3,2 W trên tải 4 Ω ở nguồn 5 V; dải nguồn 2,5–5,5 V</td><td>Datasheet. Công suất thực trên bo <span class="tag warn">chưa đo</span></td></tr>
+          <tr><td>Độ lợi (GAIN)</td><td>Chọn 3, 6, 9, 12 hoặc 15 dB qua chân GAIN</td><td>Datasheet. Cách nối chân GAIN trên bo <span class="tag warn">chưa kiểm tra</span></td></tr>
+          <tr><td>Định dạng phát</td><td>I2S chuẩn Philips, 32 bit, mono kênh trái, 16 kHz; âm lượng phần mềm 50 %</td><td><code>speaker.cpp</code></td></tr>
+          <tr><td>Âm thanh lưu</td><td>Nén μ-law 8 bit: <code>success</code> 10.000 B (0,63 s), <code>fail</code> 11.985 B (0,75 s)</td><td>Mục 54; thời lượng tính từ kích thước mẫu ở 16 kHz</td></tr>
+          <tr><td>Ánh xạ chân</td><td>DOUT 39, BCLK 40, LRCK 41</td><td><code>board.hpp</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- 3.4 Các linh kiện rơ-le và khóa điện -->
+  <h3 class="subhead" id="muc-3-4">3.4. Các linh kiện rơ-le và khóa điện</h3>
+  <p><b>Trạng thái:</b> mới dừng ở mức thiết kế và chọn linh kiện. Trên bo thật mới nghiệm thu Bậc A bằng LED nối GPIO14; chưa đấu rơ-le hay khóa thật. Thông số khóa bên dưới lấy từ tài liệu hãng và nhà phân phối, chưa đo thực tế.</p>
+  <p>Yêu cầu của đồ án là <b>mất điện thì cửa tự mở</b> (lối thoát hiểm). Hai kiểu khóa điện phổ biến hoạt động ngược nhau: loại <em>fail-safe</em> cần cấp điện liên tục để giữ khóa và tự nhả khi mất điện; loại <em>fail-secure</em> chỉ cấp điện lúc mở và giữ khóa khi mất điện. Vì vậy chỉ các mẫu <em>fail-safe</em> mới đạt yêu cầu.</p>
+
+  <div class="card">
+    <div class="photos">
+      <figure class="photo">
+        <svg viewBox="0 0 960 640" role="img" aria-label="Ảnh module rơ-le 1 kênh 5 V Songle SRD-05VDC-SL-C kèm chú thích tiếng Việt">
+          <image href="hinh/role-5v.jpg" width="960" height="640"/>
+          <g class="ann">
+            <circle class="pt" cx="288" cy="295" r="9"/>
+            <polyline points="288,295 160,295 160,115"/>
+            <rect class="lbl" x="24" y="76" width="320" height="38"/>
+            <text class="lbl" x="38" y="101">3 cọc vít: NO / COM / NC</text>
+
+            <circle class="pt" cx="490" cy="215" r="9"/>
+            <polyline points="490,215 490,115 530,115"/>
+            <rect class="lbl" x="392" y="76" width="398" height="38"/>
+            <text class="lbl" x="406" y="101">Rơ-le 5 V (SRD-05VDC-SL-C, 10 A)</text>
+
+            <circle class="pt" cx="705" cy="275" r="9"/>
+            <polyline points="705,275 815,275 815,525"/>
+            <rect class="lbl" x="598" y="524" width="336" height="38"/>
+            <text class="lbl" x="612" y="549">3 chân điều khiển: S, +, −</text>
+
+            <circle class="pt" cx="400" cy="445" r="9"/>
+            <polyline points="400,445 400,545 360,545"/>
+            <rect class="lbl" x="28" y="524" width="404" height="38"/>
+            <text class="lbl" x="42" y="549">Diode D1 dập xung + transistor kích</text>
+          </g>
+        </svg>
+        <figcaption>Module rơ-le 1 kênh 5 V dùng linh kiện Songle SRD-05VDC-SL-C (nguồn ảnh: Wikimedia Commons). Tiếp điểm chịu 10 A / 30 V DC, dư sức đóng cắt dòng khóa ~0,5 A.</figcaption>
+      </figure>
+      <figure class="photo">
+        <svg viewBox="0 0 800 800" role="img" aria-label="Ảnh khóa từ 12 V lực giữ 280 kg YLI YM-280 kèm tấm thép hút và chú thích tiếng Việt">
+          <image href="hinh/khoa-tu-ym280.png" width="800" height="800"/>
+          <g class="ann">
+            <circle class="pt" cx="370" cy="360" r="9"/>
+            <polyline points="370,360 280,145 250,145"/>
+            <rect class="lbl" x="26" y="108" width="420" height="38"/>
+            <text class="lbl" x="42" y="133">Thân khóa nam châm điện (lắp khung cửa)</text>
+
+            <circle class="pt" cx="725" cy="185" r="9"/>
+            <polyline points="725,185 725,95 690,95"/>
+            <rect class="lbl" x="488" y="58" width="286" height="38"/>
+            <text class="lbl" x="502" y="83">Đèn LED báo trạng thái</text>
+
+            <circle class="pt" cx="555" cy="610" r="9"/>
+            <polyline points="555,610 555,725 490,725"/>
+            <rect class="lbl" x="220" y="706" width="450" height="38"/>
+            <text class="lbl" x="236" y="731">Tấm thép hút (lắp cánh cửa, không dùng điện)</text>
+          </g>
+        </svg>
+        <figcaption>Khóa từ 12 V lực giữ 280 kg mã YLI YM-280 (nguồn ảnh: YLI Electronic / Lefkios). Khi lắp cửa kính hoặc cửa mở vào trong cần mua thêm bộ giá đỡ L/Z.</figcaption>
+      </figure>
+    </div>
+
+    <div class="table-wrap" style="margin-top:16px">
+      <table>
+        <thead><tr><th>Loại khóa</th><th>Khi mất điện</th><th>Điện năng tiêu thụ</th><th>Phạm vi phù hợp</th><th>Giá tham chiếu</th></tr></thead>
+        <tbody>
+          <tr><td><b>Khóa từ 12 V (maglock)</b>, mã phổ thông YM-280 (lực giữ ~280 kg)</td><td>Nhả, cửa mở</td><td>Cấp điện liên tục khi khóa: 300–510 mA ở 12 V (3,6–6,1 W; khoảng 2,6–4,4 kWh/30 ngày). Mở không tốn điện</td><td>Cửa khung kim loại hoặc cửa kính khung nhôm (cần bracket L/Z). Không có chốt cơ nên lắp đặt đơn giản</td><td>Chưa có báo giá bán lẻ trong nước. Tham chiếu YM-280LED tại châu Âu: 43,81 EUR</td></tr>
+          <tr><td><b>Chốt điện từ fail-safe</b> (electric strike) 12 V</td><td>Nhả, cửa mở</td><td>Cấp điện liên tục khi khóa: khoảng 280 mA ở 12 V</td><td>Cửa gỗ hoặc cửa sẵn ruột khóa chốt lưỡi gà. Phải chọn khớp kích thước lưỡi chốt</td><td>RS Online VN: loại 33 mm khoảng 2.240.853 đ (hàng nhập)</td></tr>
+          <tr><td>Chốt điện từ fail-secure</td><td>Vẫn khóa</td><td>Chỉ ăn dòng lúc mở, khoảng 270 mA</td><td>Không đạt yêu cầu "mất điện thì mở"</td><td>RS Online VN: khoảng 834.828 đ</td></tr>
+          <tr><td>Khóa chốt xung hoặc khóa motor</td><td>Giữ nguyên trạng thái cuối</td><td>Chỉ tốn điện lúc chuyển trạng thái</td><td>Không tự nhả khi mất điện nếu thiếu cơ cấu dự phòng</td><td>Chưa khảo giá</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="caption">Nguồn: <a href="https://hacom.vn/khoa-dien-tu-ym-280">HACOM YM-280</a> (12 V, ghi 300 mA; nguồn khác ghi 500 mA và lực giữ 250–280 kg, cần xác nhận khi mua), <a href="https://www.dahuasecurity.com/vi/products/All-Products/Access-Control--Time-Attendance/Accessories/Magnetic-Locks/ASF280B">Dahua ASF280B</a>, <a href="https://aio.lv/en/product--dahua-asf280a-v1--11647470.md">Dahua ASF280A (12 V, 510 mA)</a>, <a href="https://www.rs-online.vn/c/safety-security-facilities-equipment/security/access-control-door-strikes/">RS Online VN</a>, <a href="https://uk.rs-online.com/web/p/electric-strikes/7418243">RS PRO fail-secure 0,27 A</a>.</p>
+  </div>
+  <div class="callout">
+    <b>Khuyến nghị: chọn khóa từ 12 V lực giữ 280 kg (YM-280 hoặc tương đương) kèm giá đỡ L/Z</b> nếu cửa có khung kim loại. Loại này tự nhả khi mất điện, dễ tìm mua và không phải đục chốt cơ. Đánh đổi là khóa tốn điện liên tục lúc đóng và chỉ giữ cửa bằng lực từ. Nếu cửa gỗ không gắn được giá đỡ L/Z, chuyển sang chốt điện từ fail-safe 12 V.
+  </div>
+
+  <!-- 3.5 Mạch hạ áp -->
+  <h3 class="subhead" id="muc-3-5">3.5. Mạch hạ áp</h3>
+  <p>Hệ thống dùng chung một adapter 12 V (tối thiểu 2 A) cho cả khóa cửa và kit ESP32-S3, nên cần hạ áp từ 12 V xuống 5 V để nuôi kit, ampli loa và cuộn rơ-le. Mạch ổn áp tuyến tính (như 7805) bị loại ngay vì độ sụt áp 7 V ở dòng 0,5–0,8 A sẽ biến thành 3,5–5,6 W nhiệt, rất nóng trong hộp kín. Giải pháp đúng là dùng <b>mạch hạ áp xung (DC-DC Buck)</b> đạt hiệu suất 80–90 %.</p>
+
+  <div class="card">
+    <figure class="photo">
+      <svg viewBox="0 0 1383 508" role="img" aria-label="Ảnh chụp so sánh tỉ lệ thật giữa hai mạch hạ áp buck LM2596S và MP1584EN có chú thích tiếng Việt">
+        <image href="hinh/mach-ha-ap-buck.jpg" width="1383" height="508"/>
+        <g class="ann">
+          <!-- Tiêu đề 2 mạch -->
+          <rect class="badge" x="40" y="14" width="280" height="34"/>
+          <text class="badge" x="180" y="37">LM2596S (43 × 21 mm)</text>
+
+          <rect class="badge-ok" x="920" y="14" width="320" height="34"/>
+          <text class="badge" x="1080" y="37">MP1584EN (22 × 17 mm)</text>
+
+          <!-- Chú thích LM2596S -->
+          <circle class="pt" cx="110" cy="390" r="8"/>
+          <line x1="110" y1="390" x2="110" y2="452"/>
+          <rect class="lbl" x="28" y="452" width="185" height="34"/>
+          <text class="lbl" x="40" y="475">IN+ / IN− (12 V)</text>
+
+          <circle class="pt" cx="505" cy="95" r="8"/>
+          <line x1="505" y1="95" x2="620" y2="95"/>
+          <rect class="lbl" x="595" y="64" width="265" height="34"/>
+          <text class="lbl" x="608" y="87">Biến trở chỉnh 5,0 V</text>
+
+          <circle class="pt" cx="485" cy="275" r="8"/>
+          <line x1="485" y1="275" x2="485" y2="452"/>
+          <rect class="lbl" x="340" y="452" width="225" height="34"/>
+          <text class="lbl" x="352" y="475">Cuộn cảm 47 μH</text>
+
+          <circle class="pt" cx="730" cy="390" r="8"/>
+          <line x1="730" y1="390" x2="730" y2="452"/>
+          <rect class="lbl" x="605" y="452" width="220" height="34"/>
+          <text class="lbl" x="618" y="475">OUT+ / OUT− (5 V)</text>
+
+          <!-- Chú thích MP1584EN -->
+          <circle class="pt" cx="1018" cy="145" r="8"/>
+          <line x1="1018" y1="145" x2="1018" y2="85"/>
+          <rect class="lbl" x="920" y="54" width="236" height="34"/>
+          <text class="lbl" x="932" y="77">Biến trở tinh chỉnh</text>
+
+          <circle class="pt" cx="1158" cy="240" r="8"/>
+          <line x1="1158" y1="240" x2="1158" y2="452"/>
+          <rect class="lbl" x="1030" y="452" width="260" height="34"/>
+          <text class="lbl" x="1044" y="475">IC MP1584EN (1,5 MHz)</text>
+        </g>
+      </svg>
+      <figcaption>Ảnh chụp cùng tỉ lệ giữa mạch hạ áp <b>LM2596S</b> (trái) và <b>MP1584EN</b> (phải), nguồn: Wikimedia Commons. Cả hai đều là mạch buck dùng diode Schottky SS34; MP1584EN nhỏ bằng khoảng một phần ba nhờ tần số chuyển mạch cao.</figcaption>
+    </figure>
+
+    <div class="table-wrap" style="margin-top:16px">
+      <table>
+        <thead><tr><th>Mạch hạ áp</th><th>Điện áp vào / ra</th><th>Dòng liên tục</th><th>Hiệu suất (12→5 V)</th><th>Đánh giá cho kit ESP32-S3</th></tr></thead>
+        <tbody>
+          <tr><td><b>MP1584EN</b> (bản cố định 5 V hoặc Mini360)</td><td>4,5–28 V / 5 V cố định hoặc 0,8–20 V</td><td>1,5–2 A (đỉnh 3 A)</td><td>~85–90 %</td><td><span class="tag ok">Khuyến nghị</span> Rất gọn (22×17 mm), ít tỏa nhiệt. Nên ưu tiên bản <b>cố định 5 V</b> (hoặc hàn cầu 5 V) để tránh trôi biến trở; ghép thêm tụ 100–220 μF gần kit</td></tr>
+          <tr><td><b>LM2596S</b></td><td>4,5–40 V / 1,23–37 V</td><td>2 A (đỉnh 3 A)</td><td>~75–82 %</td><td><span class="tag info">Phù hợp thử nghiệm</span> Phổ biến, biến trở đa vòng dễ chỉnh chuẩn 5,0 V. Nhược điểm: bo lớn (43×21 mm), nóng hơn MP1584EN và thị trường nhiều IC nhái tần số thấp</td></tr>
+          <tr><td><b>XL4015</b></td><td>8–36 V / 1,25–32 V</td><td>3,5–4 A (đỉnh 5 A)</td><td>~82–87 %</td><td><span class="tag warn">Dư công suất</span> Quá cồng kềnh (52×26 mm) cho tải 5 V dưới 1 A của kit, chỉ cần khi nuôi thêm nhiều tải 5 V nặng</td></tr>
+          <tr><td><b>LM7805</b> (tuyến tính)</td><td>7–35 V / 5 V cố định</td><td>1 A (cần tản nhiệt)</td><td>~41 %</td><td><span class="tag bad">Không dùng</span> Tổn hao 7 V sinh nhiệt lớn ở dòng Wi-Fi + loa, dễ ngắt nhiệt gây treo kit</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="caption">Thông số tham chiếu từ datasheet TI LM2596, MPS MP1584EN và XLSEMI XL4015. Dòng tiêu thụ thật của kit khi bật đồng thời camera, Wi-Fi và loa <span class="tag warn">chưa đo</span>; mức dự phòng 2 A bảo đảm đủ biên độ cho xung phát Wi-Fi (~300–400 mA) và cuộn rơ-le (~70–90 mA).</p>
+  </div>
+  <div class="callout">
+    <b>Lưu ý an toàn trước khi cấp nguồn:</b> nếu dùng bản chỉnh áp (LM2596S hoặc MP1584EN), luôn cấp 12 V trước khi nối kit, dùng đồng hồ vặn đúng <b>5,00 V</b> rồi mới cắm dây 5 V vào bo đế. Biến trở nhỏ trên MP1584EN rất nhạy, chỉ cần xoay lệch nhẹ là áp vọt quá 5,5 V và làm hỏng mạch sạc hoặc ESP32-S3.
+  </div>
+
+  <!-- 3.6 Cách thức ghép nối -->
+  <h3 class="subhead" id="muc-3-6">3.6. Cách thức ghép nối</h3>
+  <p>Toàn hệ thống chia thành hai miền rõ ràng: các ngoại vi sẵn trên bo đế (camera, LCD, loa) giao tiếp trực tiếp với ESP32-S3 ở mức 3,3 V, còn mạch khóa cửa chạy trên nguồn 12 V riêng qua tiếp điểm cách ly của rơ-le. Cách tách này ngăn dòng khóa và xung cảm ứng đi ngược vào vi điều khiển.</p>
+
+  <h4 class="subhead-sm">Sơ đồ khối ghép nối tổng thể</h4>
+  <div class="card">
+    <div class="chart">
+      <svg class="diagram" viewBox="0 0 960 320" role="img" aria-label="Sơ đồ khối ghép nối tổng thể giữa nguồn 12 V, mạch hạ áp 5 V, ESP32-S3, camera, LCD, loa, rơ-le và khóa từ">
+        <!-- Nhánh nguồn bên trái -->
+        <text class="group" x="20" y="24">Khối nguồn</text>
+        <rect class="node warn" x="20" y="42" width="145" height="68" rx="6"/>
+        <text x="32" y="70">Adapter 12 V</text><text class="sub" x="32" y="90">tối thiểu 2 A</text>
+
+        <rect class="node" x="20" y="150" width="145" height="68" rx="6"/>
+        <text x="32" y="178">Buck 12 → 5 V</text><text class="sub" x="32" y="198">MP1584 / LM2596</text>
+
+        <path class="wire" style="stroke:var(--warn);stroke-width:2" d="M92,110 L92,150"/>
+        <text class="edge" x="100" y="135">12 V</text>
+
+        <!-- Khối trung tâm ESP32-S3 -->
+        <text class="group" x="250" y="24">Bo kit ESP32-S3-N16R8</text>
+        <rect class="node ok" x="250" y="110" width="210" height="145" rx="6"/>
+        <text x="266" y="142" style="font-weight:600">ESP32-S3-N16R8</text>
+        <text class="sub" x="266" y="164">Flash 16 MiB · PSRAM 8 MiB</text>
+        <text class="sub" x="266" y="186">Wi-Fi / MQTT TLS</text>
+        <text class="sub" x="266" y="208">Nhận diện mặt cục bộ</text>
+        <text class="sub" x="266" y="230">GPIO14 → kích mở khóa</text>
+
+        <!-- Đường 5V tới kit -->
+        <path class="wire tls" d="M165,184 L250,184"/>
+        <text class="edge" x="182" y="176" style="fill:var(--accent)">+5 V</text>
+
+        <!-- Ngoại vi trên bo đế -->
+        <text class="group" x="530" y="24">Ngoại vi gắn trên bo đế</text>
+        <rect class="node" x="530" y="42" width="180" height="52" rx="6" style="fill:var(--soft);stroke:var(--gray)"/>
+        <text x="544" y="65">Camera OV3660</text><text class="sub" x="544" y="83">DVP 8 bit + I2C (14 chân)</text>
+
+        <rect class="node info" x="530" y="108" width="180" height="52" rx="6"/>
+        <text x="544" y="131">LCD ST7789 240×240</text><text class="sub" x="544" y="149">SPI3 40 MHz (6 chân)</text>
+
+        <rect class="node ok" x="530" y="174" width="180" height="52" rx="6"/>
+        <text x="544" y="197">MAX98357A + Loa</text><text class="sub" x="544" y="215">I2S 16 kHz (GPIO39–41)</text>
+
+        <path class="wire" d="M460,136 L500,136 L500,68 L530,68"/>
+        <path class="wire" style="stroke:var(--accent)" d="M460,152 L530,134"/>
+        <path class="wire" style="stroke:var(--ok)" d="M460,192 L530,200"/>
+
+        <!-- Nhánh khóa cửa phía dưới / phải -->
+        <text class="group" x="755" y="24">Khối chấp hành cửa</text>
+        <rect class="node warn" x="530" y="246" width="180" height="54" rx="6"/>
+        <text x="544" y="269">MOSFET + Rơ-le 5 V</text><text class="sub" x="544" y="287">Tiếp điểm COM–NC</text>
+
+        <rect class="node warn" x="755" y="130" width="185" height="72" rx="6"/>
+        <text x="769" y="158">Nút thoát NC</text><text class="sub" x="769" y="178">Nối tiếp dây +12 V</text><text class="sub" x="769" y="194">Cắt trực tiếp, không qua kit</text>
+
+        <rect class="node warn" x="755" y="236" width="185" height="64" rx="6"/>
+        <text x="769" y="263">Khóa từ 12 V (YM-280)</text><text class="sub" x="769" y="283">Fail-safe · Diode D2 1N4007</text>
+
+        <!-- Dây nối GPIO14 -> MOSFET -> Rơ-le -> Nút thoát -> Khóa -->
+        <path class="wire" style="stroke:var(--ink);stroke-width:1.8" d="M460,226 L495,226 L495,273 L530,273"/>
+        <text class="edge" x="490" y="274" text-anchor="end">GPIO14</text>
+        <path class="wire" style="stroke:var(--warn);stroke-width:2" d="M165,58 L215,58 L215,288 L530,288"/>
+        <text class="edge" x="225" y="282" style="fill:var(--warn)">+12 V qua cầu chì F1 2 A</text>
+        <path class="wire" style="stroke:var(--warn);stroke-width:2" d="M710,273 L732,273 L732,166 L755,166"/>
+        <path class="wire" style="stroke:var(--warn);stroke-width:2" d="M847,202 L847,236"/>
+      </svg>
+    </div>
+    <p class="caption">Sơ đồ khối thể hiện toàn bộ kết nối giữa khối nguồn, bo kit, ngoại vi sẵn có và khối chấp hành khóa cửa.</p>
+  </div>
+
+  <h4 class="subhead-sm">Phác mạch chi tiết khối nguồn và khóa cửa</h4>
+  <p>GPIO14 chỉ kích một tầng MOSFET mức logic nhỏ để đóng cắt cuộn rơ-le 5 V. Dòng của khóa 12 V đi hoàn toàn qua tiếp điểm <code>COM–NC</code> của rơ-le và nút thoát nối tiếp. Khi mất điện lưới, cả 12 V và 5 V cùng tắt nên khóa tự nhả.</p>
+  <div class="card">
+    <div class="chart">
+      <svg class="diagram" viewBox="0 0 960 395" role="img" aria-label="Phác mạch: nguồn 12 V qua cầu chì tới tiếp điểm COM của rơ-le, tiếp điểm NC qua nút thoát tới khóa từ; mạch hạ áp 5 V cấp cho kit và cuộn rơ-le; GPIO14 qua điện trở 1 kilo-ôm điều khiển MOSFET đóng cắt cuộn rơ-le">
+        <defs>
+          <marker id="dot" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6"><circle cx="5" cy="5" r="4" style="fill:var(--ink)"/></marker>
+        </defs>
+        <text class="group" x="20" y="24">Mạch công suất 12 V</text>
+        <g transform="translate(0,-85)">
+
+        <rect class="node" x="20" y="150" width="120" height="110" rx="6"/>
+        <text x="32" y="178">Nguồn 12 V</text><text class="sub" x="32" y="198">adapter 2 A</text><text class="sub" x="32" y="218">+12 V ở trên</text><text class="sub" x="32" y="238">GND ở dưới</text>
+        <rect class="node" x="165" y="155" width="60" height="30" rx="4"/><text class="sub" x="195" y="175" style="text-anchor:middle">F1 2 A</text>
+        <path class="wire" style="stroke:var(--warn);stroke-width:2" d="M140,170 L165,170 M225,170 L480,170" marker-start="url(#dot)"/>
+        <circle cx="270" cy="170" r="4" style="fill:var(--warn)"/>
+        <text class="edge" x="352" y="162">+12 V</text>
+
+        <rect class="node warn" x="480" y="130" width="160" height="170" rx="6"/>
+        <text x="492" y="152">Rơ-le 5 V</text><text class="sub" x="492" y="268">NO: bỏ trống</text>
+        <text class="sub" x="492" y="174">COM</text><text class="sub" x="590" y="214">NC</text>
+        <text class="sub" x="500" y="292">cuộn +</text><text class="sub" x="590" y="292">cuộn −</text>
+        <path class="wire" style="stroke:var(--warn);stroke-width:2" d="M640,210 L690,210"/>
+        <rect class="node" x="690" y="195" width="90" height="30" rx="4"/><text class="sub" x="735" y="215" style="text-anchor:middle">Nút thoát NC</text>
+        <path class="wire" style="stroke:var(--warn);stroke-width:2" d="M780,210 L806,210"/>
+        <rect class="node warn" x="806" y="170" width="144" height="80" rx="6"/>
+        <text x="818" y="196">Khóa từ 12 V</text><text class="sub" x="818" y="216">+ ở trên, − ở dưới</text><text class="sub" x="818" y="236">D2 song song khóa</text>
+        <path class="wire" style="stroke:var(--warn);stroke-width:2" d="M880,250 L880,450"/>
+        <text class="edge" x="650" y="196">12 V qua NC</text>
+
+        <path class="wire" style="stroke:var(--warn);stroke-width:2" d="M270,170 L270,290"/>
+        <rect class="node" x="220" y="290" width="130" height="70" rx="6"/>
+        <text x="232" y="316">Hạ áp 12→5 V</text><text class="sub" x="232" y="336">buck ≥ 2 A</text>
+        <path class="wire tls" d="M350,325 L560,325"/>
+        <text class="edge" x="430" y="318">+5 V</text>
+        <circle cx="400" cy="325" r="4" style="fill:var(--accent)"/><circle cx="560" cy="325" r="4" style="fill:var(--accent)"/>
+        <path class="wire tls" d="M560,300 L560,325"/>
+        <path class="wire tls" d="M400,325 L400,350"/>
+
+        <rect class="node ok" x="370" y="350" width="150" height="80" rx="6"/>
+        <text x="382" y="376">Kit ESP32-S3</text><text class="sub" x="382" y="396">chân 5 V (ở trên)</text><text class="sub" x="382" y="416">GPIO14, GND</text>
+        <path class="wire" style="stroke:var(--ink)" d="M520,385 L535,385"/>
+        <rect class="node" x="535" y="372" width="42" height="26" rx="4"/><text class="sub" x="556" y="390" style="text-anchor:middle">R1 1k</text>
+        <path class="wire" style="stroke:var(--ink)" d="M577,385 L590,385"/>
+        <rect class="node" x="590" y="350" width="132" height="70" rx="6"/>
+        <text x="602" y="376">Q1 MOSFET</text><text class="sub" x="602" y="396">N, mức logic</text><text class="sub" x="602" y="412">R2 100k gate–GND</text>
+        <path class="wire" d="M620,300 L620,350"/>
+        <text class="edge" x="626" y="338">D1 1N4148 song song cuộn</text>
+        <path class="wire" d="M640,420 L640,450"/>
+        <path class="wire" d="M445,430 L445,450"/>
+        <path class="wire" d="M285,360 L285,450"/>
+        <path class="wire" d="M140,240 L140,450"/>
+        <path class="wire" d="M140,450 L950,450" style="stroke-width:2"/>
+        <text class="group" x="150" y="470">GND chung (nguồn 12 V, buck, kit, MOSFET, khóa)</text>
+        </g>
+      </svg>
+    </div>
+    <div class="legend">
+      <span><i style="background:var(--warn)"></i>Mạch 12 V đi qua khóa</span>
+      <span><i style="background:var(--accent)"></i>Mạch 5 V</span>
+      <span><i style="background:var(--ink)"></i>Tín hiệu từ GPIO14</span>
+    </div>
+    <p class="caption">Bản phác mạch, chưa lắp và chưa đo thực tế. Trên màn hình nhỏ, kéo ngang để xem đủ sơ đồ.</p>
+  </div>
+
+  <div class="table-wrap card">
+    <table>
+      <thead><tr><th>Linh kiện ghép nối</th><th>Vai trò</th><th>Lưu ý đấu dây</th></tr></thead>
+      <tbody>
+        <tr><td>Nguồn 12 V, tối thiểu 2 A</td><td>Cấp cho khóa và mạch hạ áp</td><td>Khóa từ ăn 0,3–0,5 A, nhánh 5 V ăn thêm vài trăm mA; nguồn 2 A giữ điện áp ổn định khi loa hoặc khóa đóng cắt</td></tr>
+        <tr><td>Cầu chì F1 2 A</td><td>Ngắt mạch khi chập dây</td><td>Lắp sát cực +12 V sau adapter</td></tr>
+        <tr><td>Mạch hạ áp 12→5 V (<a href="#muc-3-5">mục 3.5</a>)</td><td>Cấp 5 V cho kit, ampli loa và cuộn rơ-le</td><td>Đo đúng 5,0 V trước khi nối kit; nên thêm tụ lọc 100–220 μF gần chân 5 V</td></tr>
+        <tr><td>Rơ-le 5 V (tiếp điểm ≥ 3 A, 30 V DC)</td><td>Đóng cắt nhánh 12 V của khóa</td><td>Module 10 A / 30 V DC đạt yêu cầu. Nối vào cặp <code>COM</code> và <code>NC</code></td></tr>
+        <tr><td>Q1 MOSFET kênh N, mức logic 3,3 V</td><td>Để GPIO14 kéo cuộn rơ-le 5 V</td><td>R1 1 kΩ hạn dòng cực gate; R2 100 kΩ kéo gate xuống GND giữ rơ-le nhả lúc chip reset</td></tr>
+        <tr><td>D1 1N4148 mắc song song cuộn rơ-le</td><td>Dập xung điện áp ngược khi cuộn nhả</td><td>Catot hướng về +5 V (module rơ-le mua sẵn thường đã hàn sẵn)</td></tr>
+        <tr><td>D2 1N4007 mắc song song hai đầu khóa</td><td>Dập xung cảm ứng của cuộn khóa từ, tránh cháy tiếp điểm</td><td>Catot hướng về cực +12 V. Diode cần chịu dòng tối thiểu bằng dòng khóa và áp ngược gấp khoảng 4 lần áp khóa</td></tr>
+        <tr><td>Nút thoát loại thường đóng (NC)</td><td>Cắt điện khóa từ phía trong phòng</td><td>Nối tiếp trên dây +12 V cấp khóa, độc lập hoàn toàn với kit</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="caption">Tham khảo đấu dây: <a href="https://answers.alarm.com/Partner/Installation_and_Troubleshooting/Access_Control/Access_Control_Entry_Exit_Devices/Access_Control_Locking_Hardware/Access_Control_locking_hardware_wiring_guide">Alarm.com Locking Hardware Wiring Guide</a> (diode/MOV qua khóa, nguyên tắc COM/NC) và <a href="https://kc.allegion.com/kb/article/explain-fail-safe-and-fail-secure-in-terms-of-wiring-with-relays">Allegion: fail-safe và fail-secure với rơ-le</a>.</p>
+
+  <h4 class="subhead-sm">Chính sách khi mất điện hoặc mất kết nối</h4>
+  <p>Giao thức cửa v2 giữ nguyên trạng thái ngõ ra khi mất mạng. Các tình huống liên quan rơ-le và khóa từ trong bảng dưới là dự kiến của mạch đề xuất, chưa đo trên khóa thật.</p>
+  <div class="card table-wrap">
+    <table>
+      <thead><tr><th>Tình huống</th><th>Cửa</th><th>Cách thực hiện</th><th>Trạng thái</th></tr></thead>
+      <tbody>
+        <tr><td>Mất điện lưới (cả 12 V và kit)</td><td>Mở</td><td>Khóa từ fail-safe mất nguồn tự nhả, không phụ thuộc phần mềm</td><td><span class="tag info">Do phần cứng</span></td></tr>
+        <tr><td>Kit mất nguồn hoặc treo, còn 12 V</td><td>Khóa</td><td>Tiếp điểm NC giữ điện cho khóa khi rơ-le nhả, tránh lỗi vặt của kit làm tự mở cửa</td><td><span class="tag info">Do mạch</span></td></tr>
+        <tr><td>Mất Wi-Fi hoặc MQTT</td><td>Giữ nguyên</td><td>Đang khóa thì giữ khóa. Đang mở thì giữ mở ngay cả khi kết nối lại.</td><td>Giao thức v2</td></tr>
+        <tr><td>Người bên trong cần ra</td><td>Mở</td><td>Bấm nút thoát NC cắt thẳng dây nguồn khóa, không qua kit</td><td><span class="tag info">Do mạch</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout warn">Khi đang mất mạng, máy chủ không gửi được lệnh khóa. Cần kiểm tra trạng thái ngõ ra khi kết nối lại.</div>
+
+  <h4 class="subhead-sm">Cấu hình firmware và lộ trình nghiệm thu</h4>
+  <p>Bản secure ngày 16/12 dùng GPIO14 ở mức thấp để mở (<code>KIT_DOOR_LOCK_ACTIVE_HIGH=n</code>). Mạch rơ-le COM–NC trong sơ đồ dự kiến dùng mức cao để mở. Hai cấu hình khác cực tính, nên chưa thể áp dụng sơ đồ này cho bản đang thử bằng LED.</p>
+  <div class="card table-wrap">
+    <table>
+      <thead><tr><th>Bậc</th><th>Phạm vi đấu nối</th><th>Tiêu chí đạt</th><th>Trạng thái</th></tr></thead>
+      <tbody>
+        <tr><td>A</td><td>GPIO14 nối LED qua điện trở hạn dòng</td><td>Bản cũ mở và tự khóa theo thời hạn. Bản v2 ngày 16/12 dùng lệnh khóa riêng</td><td><span class="tag ok">Đã thử 09/12 và 16/12</span></td></tr>
+        <tr><td>B</td><td>GPIO14 → R1 → Q1 → cuộn rơ-le (chưa lắp khóa)</td><td>Rơ-le không hút lúc cấp nguồn hoặc nhấn RST; 50 chu kỳ mở không làm kit sụt áp reset (brownout)</td><td><span class="tag warn">Chưa làm</span></td></tr>
+        <tr><td>C</td><td>Thêm nguồn 12 V, buck, khóa từ, nút thoát, D2</td><td>Khóa giữ chặt khi có điện; rút 12 V hoặc bấm nút thoát thì nhả; đo dòng thực tế của khóa và nhánh 5 V</td><td><span class="tag warn">Chưa làm</span></td></tr>
+        <tr><td>D</td><td>Mất kết nối khi đang mở</td><td>Kiểm tra giữ trạng thái qua mất mạng và kết nối lại</td><td>Chưa đo đủ trên v2</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h4 class="subhead-sm">Điểm cần xác nhận trước khi mua linh kiện</h4>
+  <ol class="steps">
+    <li><b>Loại cửa dùng khi demo:</b> cửa khung kim loại, cửa kính khung nhôm hay cửa gỗ? Thông tin này chốt việc mua khóa từ kèm giá đỡ L/Z hay chốt điện từ fail-safe.</li>
+    <li>Đối chiếu cực tính ngõ ra với mạch thực tế trước khi chuyển từ LED sang rơ-le.</li>
+    <li><b>Báo giá trong nước:</b> cập nhật giá bán lẻ thực tế cho khóa từ, rơ-le và mạch buck vào bảng sau khi chọn nhà cung cấp.</li>
+  </ol>
+
+  <h2>4. Bản đồ flash</h2>
+  <p>Firmware gốc của nhà bán nạp ảnh gộp, ghi đè NVS và không dành chỗ lưu mẫu khuôn mặt. Dự án giữ nguyên vùng bảo vệ (bootloader, NVS), chỉ nạp app vào <code>ota_0</code>, đồng thời cắt 256 KiB cuối của <code>assets</code> làm phân vùng <code>face_store</code>.</p>
+  <div class="card">
+    <div class="chart">
+      <svg class="diagram" viewBox="0 0 960 330" role="img" aria-label="Bản đồ flash 16 MiB: bảng phân vùng của nhà bán và của dự án, đánh dấu vùng bảo vệ từ 0x00000 đến 0x1FFFF">
+        <text class="group" x="30" y="30">Nhà bán (Xiaozhi)</text>
+        <text class="group" x="30" y="170">Dự án (B4.0)</text>
+        <!-- thang: 16 MiB = 880 px, 1 px = 19,07 KiB; bắt đầu x = 40 -->
+        <rect class="node" x="40" y="44" width="7" height="42"/>
+        <rect class="node" x="47" y="44" width="2" height="42" style="fill:var(--accent)"/>
+        <rect class="node info" x="49" y="44" width="215" height="42"/>
+        <text x="156" y="70" style="text-anchor:middle">ota_0</text>
+        <rect class="node info" x="264" y="44" width="215" height="42"/>
+        <text x="372" y="70" style="text-anchor:middle">ota_1</text>
+        <rect class="node" x="480" y="44" width="440" height="42" style="fill:var(--soft)"/>
+        <text x="700" y="70" style="text-anchor:middle">assets (8 MiB, SPIFFS)</text>
+
+        <rect class="node" x="40" y="184" width="7" height="42"/>
+        <rect class="node info" x="49" y="184" width="215" height="42"/>
+        <text x="156" y="210" style="text-anchor:middle">ota_0</text>
+        <rect class="node info" x="264" y="184" width="215" height="42"/>
+        <text x="372" y="210" style="text-anchor:middle">ota_1</text>
+        <rect class="node" x="480" y="184" width="420" height="42" style="fill:var(--soft)"/>
+        <text x="690" y="210" style="text-anchor:middle">assets (7,75 MiB)</text>
+        <rect class="node warn" x="900" y="184" width="20" height="42"/>
+
+        <rect x="40" y="94" width="9" height="6" style="fill:var(--bad)"/>
+        <rect x="40" y="234" width="9" height="6" style="fill:var(--bad)"/>
+        <path class="wire" d="M44,100 L44,128 L120,128" style="stroke:var(--bad)"/>
+        <text class="edge" x="124" y="132" style="fill:var(--bad)">Vùng bảo vệ 0x00000–0x1FFFF: bootloader, bảng phân vùng, NVS, otadata, phy_init</text>
+        <path class="wire" d="M44,240 L44,268 L120,268" style="stroke:var(--bad)"/>
+        <text class="edge" x="124" y="272" style="fill:var(--bad)">Cùng vùng bảo vệ. Chỉ ghi bảng phân vùng 0x8000 một lần khi chuyển layout (có sao lưu 16 MiB)</text>
+        <path class="wire" d="M910,226 L910,300 L720,300" style="stroke:var(--warn)"/>
+        <text class="edge" x="560" y="292" style="fill:var(--warn)">face_store 0xFC0000, 256 KiB: mẫu khuôn mặt</text>
+
+        <text class="sub" x="40" y="320">0x0</text>
+        <text class="sub" x="886" y="320">0xFFFFFF</text>
+      </svg>
+    </div>
+    <div class="table-wrap" style="margin-top:12px">
+      <table>
+        <thead><tr><th>Phân vùng</th><th class="num">Offset</th><th class="num">Nhà bán</th><th class="num">Dự án</th></tr></thead>
+        <tbody>
+          <tr><td><code>nvs</code></td><td class="num">0x9000</td><td class="num">16 KiB</td><td class="num">16 KiB</td></tr>
+          <tr><td><code>otadata</code></td><td class="num">0xD000</td><td class="num">8 KiB</td><td class="num">8 KiB</td></tr>
+          <tr><td><code>phy_init</code></td><td class="num">0xF000</td><td class="num">4 KiB</td><td class="num">4 KiB</td></tr>
+          <tr><td><code>ota_0</code></td><td class="num">0x20000</td><td class="num">4.032 KiB</td><td class="num">4.032 KiB</td></tr>
+          <tr><td><code>ota_1</code></td><td class="num">0x410000</td><td class="num">4.032 KiB</td><td class="num">4.032 KiB</td></tr>
+          <tr><td><code>assets</code></td><td class="num">0x800000</td><td class="num">8.192 KiB</td><td class="num">7.936 KiB</td></tr>
+          <tr><td><code>face_store</code></td><td class="num">0xFC0000</td><td class="num">không có</td><td class="num">256 KiB</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="caption">Số liệu lấy từ <code>docs/benchmarks/vendor-kit.md</code> và <code>firmware/kit-console/partitions.csv</code>. Vùng bảo vệ (128 KiB) được vẽ dày hơn tỉ lệ thực để dễ nhận diện. Bản secure 3.628.016 B ngày 16/12 nằm trong ô 4.128.768 B. Phần dư tương ứng với <code>app_free_bytes</code> ở <a href="#muc-5">mục 5</a>.</p>
+  </div>
+
+  <h2 id="muc-5">5. Ngân sách bộ nhớ</h2>
+  <p>CI kiểm tra kích thước ứng dụng và cách phân bổ RAM khi liên kết. Bản secure ngày 16/12 chiếm 3.628.016 B trong ô 4.128.768 B. Dung lượng trống là 500.752 B, cao hơn ngưỡng tối thiểu 50.752 B. Các số liệu dưới đây lấy từ <code>verification-secure.json</code> và các bản Face trước đó.</p>
+  <div class="grid2">
+    <div class="card">
+      <h3>Bản secure ngày 16/12</h3>
+      <div id="g-mem"></div>
+      <p class="caption">Cả ba chỉ số tĩnh đạt ngưỡng. Phép đo trên bo bên dưới kiểm tra khả năng cấp phát khi mô hình đã hoạt động.</p>
+    </div>
+    <div class="card">
+      <h3><code>app_free_bytes</code> qua các mục</h3>
+      <div class="chart small" id="h-app"></div>
+      <p class="caption">Ngưỡng tối thiểu 450.000 B. Mục 52 giữ nguyên mức 510.768 B của mục 51.</p>
+    </div>
+  </div>
+
+  <h3 class="subhead" id="ram-1612">RAM trong lúc chạy trên bo</h3>
+  <p>Tôi đặt <code>CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0</code> và chỉ chạy HTTP, DNS của portal khi cần. Sau hai thay đổi, khối trống liên tục lớn nhất của RAM nội và DMA tăng từ 31 lên 86 KiB. Mỗi lượt gồm 21 mẫu, bắt đầu sau khi mô hình trích đặc trưng lần đầu và qua 30 giây khởi động.</p>
+  <div class="card table-wrap"><table>
+    <thead><tr><th>Chỉ số</th><th>Trước · 601,41 s</th><th>Sau · 601,34 s</th><th>Yêu cầu</th></tr></thead>
+    <tbody>
+      <tr><td>RAM nội trống thấp nhất</td><td>82.091 B</td><td>182.371 B</td><td>≥ 81.920 B</td></tr>
+      <tr><td>Khối RAM nội liên tục</td><td>31.744 B</td><td>88.064 B</td><td>≥ 51.200 B</td></tr>
+      <tr><td>Khối DMA liên tục</td><td>31.744 B</td><td>88.064 B</td><td>≥ 36.864 B</td></tr>
+      <tr><td>PSRAM trống thấp nhất</td><td>3.128.092 B</td><td>3.069.004 B</td><td>≥ 2.621.440 B</td></tr>
+      <tr><td>Chênh lệch PSRAM cuối so với đầu</td><td>+40 B</td><td>−228 B</td><td>0 B</td></tr>
+      <tr><td>Lỗi cấp phát</td><td>0</td><td>0</td><td>0</td></tr>
+    </tbody>
+  </table></div>
+  <p><span class="tag warn">UART chưa đạt</span> Chỉ còn chênh lệch PSRAM vượt tiêu chí. Hai mốc đầu và cuối chưa đủ để kết luận có rò rỉ. Xem <a href="../../tests/nghiem-thu-kit-2026-12-16.md">biên bản đo ngày 16/12</a>, <a href="04-trien-khai.html#s-4-9">cách xử lý theo từng thông số (mục 4.9)</a> và <a href="04-trien-khai.html#d-alwaysinternal">phân tích phân mảnh (mục 4.9)</a>.</p>
+
+  <h2>6. Phần mềm điều chỉnh theo phần cứng</h2>
+  <div class="card table-wrap">
+    <table>
+      <thead><tr><th>Ràng buộc phần cứng</th><th>Quyết định phần mềm</th><th>Bằng chứng</th></tr></thead>
+      <tbody>
+        <tr><td><code>ota_0</code> chỉ còn dư khoảng 8 KB trên ngưỡng</td><td>Cắt kernel ESP-DL; nén âm thanh μ-law 8 bit 16 kHz (10.000 B + 11.985 B); lọc bộ ký tự tiếng Việt trong font</td><td>Mục 54, 55; <code>ulaw_test</code> khớp ffmpeg 16.320/16.320 mẫu</td></tr>
+        <tr><td>Bảng phân vùng gốc thiếu chỗ lưu mẫu mặt</td><td>Tạo <code>face_store</code> 256 KiB; chỉ ghi <code>0x8000</code> đúng một lần, có sao lưu 16 MiB và kiểm SHA-256</td><td>Layout B4.0, <code>partitions.csv</code>; <code>migrate-partition-table-face-store.sh</code></td></tr>
+        <tr><td>RAM nội hạn chế, PSRAM dư dả</td><td>Tối ưu RAM nội ở B0.0; đẩy buffer sang PSRAM; đặt cổng CI; hạn chế <code>IRAM_ATTR</code></td><td>Mục 50; <code>sram_iram_used_bytes</code> 83.750 B, trần 86.016 B</td></tr>
+        <tr><td>GPIO19/20 đã nối cho LCD</td><td>Bỏ USB native; nạp và debug qua cổng USB–UART</td><td><code>board.hpp</code></td></tr>
+        <tr><td>Cảm biến 3 MP nhưng RAM và tốc độ MFN có hạn</td><td>Dùng 320×240 RGB565; giữ hướng gốc <code>hmirror = 0</code>, <code>vflip = 0</code> đo trên bo</td><td>13/13 khung bắt mặt ở góc 0°, score 0,97–1,00</td></tr>
+        <tr><td>Nạp nhầm có thể ghi đè NVS hoặc bootloader</td><td>Nạp app-only vào <code>ota_0</code> qua script có sao lưu và đối chiếu SHA-256 vùng bảo vệ trước và sau</td><td><code>scripts/flash-kit-app-only.sh</code></td></tr>
+        <tr><td>Khóa cửa cần chân GPIO an toàn khi khởi động</td><td>Chọn GPIO14 ngoài danh sách cấm; cấu hình mức kích qua <code>KIT_DOOR_LOCK_ACTIVE_HIGH</code>; khi khởi động, ngõ ra về mức khóa (xem <a href="#muc-3-6">mục 3.6</a>)</td><td>Mục 52: nghiệm thu Bậc A bằng LED trên bo thật</td></tr>
+        <tr><td>Micro INMP441 chưa có nhu cầu dùng</td><td>Không khởi tạo để giữ RAM nội</td><td>Mục 54</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>7. Giới hạn phần cứng</h2>
+  <ul class="plain">
+    <li><b>Camera RGB đơn không chống được giả mạo</b> bằng ảnh in hoặc màn hình điện thoại; nhận diện khuôn mặt không phải lớp chống giả.</li>
+    <li><b>Secure Boot và Flash Encryption đang tắt.</b> Người có quyền tiếp cận vật lý cổng USB đọc được firmware và toàn bộ flash (chi tiết ở <a href="03-thiet-ke-chi-tiet.html#s-3-5">mục 3.5</a>).</li>
+    <li><b>Chưa đo dòng tiêu thụ thực tế</b> của cả kit khi tải đầy và thời lượng chạy pin.</li>
+    <li><b>Khóa cửa thật chưa lắp thử.</b> Mới nghiệm thu Bậc A bằng LED trên GPIO14; phần rơ-le, buck và khóa từ đang ở mức thiết kế (<a href="#muc-3-4">mục 3.4</a>–<a href="#muc-3-6">3.6</a>).</li>
+    <li>Đã xác nhận hai ID đủ năm góc và chuông mở thành công. Phép thử ba khung dùng người đã đăng ký nghiêng mặt. Chưa thử với người chưa đăng ký.</li>
+  </ul>
+
+  <nav class="pager" aria-label="Chuyển trang">
+    <a href="01-kien-truc-tong-quan.html">← 01 Kiến trúc tổng quan</a>
+    <a href="03-thiet-ke-chi-tiet.html">03 Thiết kế chi tiết →</a>
+  </nav>
+</main>
+<script src="bieu-do.js"></script>
+<script>
+gauges("g-mem", [
+  { name: "app_free_bytes", value: 500752, limit: 450000, kind: "min", scale: 600000, unit: "B" },
+  { name: "diram_free_bytes", value: 218549, limit: 195000, kind: "min", scale: 260000, unit: "B" },
+  { name: "sram_iram_used_bytes", value: 79982, limit: 86016, kind: "max", scale: 100000, unit: "B" }
+]);
+hbars("h-app", [
+  ["Mục 50", 519248, C.ok], ["Mục 51", 510768, C.ok], ["Mục 53", 498384, C.ok],
+  ["Mục 54", 458672, C.warn], ["Mục 55", 458064, C.warn]
+], { unit: " B" });
+
+// Chân GPIO theo nhóm: [số, nhóm, ghi chú]
+const P = [
+  [38,"lcd","BL"],[20,"lcd","MOSI"],[19,"lcd","CLK"],[47,"lcd","DC"],[21,"lcd","RST"],[45,"lcd","CS"],
+  [39,"spk","DOUT"],[40,"spk","BCLK"],[41,"spk","LRCK"],
+  [4,"cam","SIOD"],[5,"cam","SIOC"],[6,"cam","VSYNC"],[7,"cam","HREF"],[15,"cam","XCLK"],[13,"cam","PCLK"],
+  [11,"cam","D0"],[9,"cam","D1"],[8,"cam","D2"],[10,"cam","D3"],[12,"cam","D4"],[18,"cam","D5"],[17,"cam","D6"],[16,"cam","D7"],
+  [1,"mic","WS"],[2,"mic","SCK"],[42,"mic","DIN"],
+  [14,"lock","Khóa"]
+];
+document.getElementById("pins").innerHTML = P.sort((a,b)=>a[0]-b[0])
+  .map(([n,g,t]) => `<span class="pin ${g}" title="GPIO${n}: ${t}">${n}<small>${t}</small></span>`).join("");
+</script>
+</body>
+</html>
