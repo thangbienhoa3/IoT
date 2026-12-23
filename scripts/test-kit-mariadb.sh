@@ -2,8 +2,21 @@
 set -euo pipefail
 umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+(( $# <= 1 )) || { echo "Chỉ nhận một lựa chọn kiểm thử." >&2; exit 2; }
+unset KIT_DATABASE_URL KIT_MIGRATION_DATABASE_URL KIT_TEST_DB_SOCKET KIT_MQTT_ENABLED
+cd "$ROOT/tools/kit-console"
 case "${1:-}" in
-  "") runner=(npm test) ;;
+  "")
+    if ! command -v espsecure.py >/dev/null; then
+      # shellcheck source=/dev/null
+      source "$ROOT/scripts/idf-env.sh" >/dev/null
+    fi
+    runner=(npm test)
+    # MariaDB Homebrew 10.6 và 10.11 từng dừng với signal 11 khi chạy nhiều tệp cùng lúc.
+    if [[ "$OSTYPE" == darwin* ]]; then
+      runner=(node --import tsx --test --test-concurrency=1 test/*.test.ts)
+    fi
+    ;;
   --access-notice) runner=(node --import tsx --test --test-reporter=tap --test-name-pattern="TB-|MH-|FS06" test/face-security.test.ts test/mqtt.test.ts) ;;
   --face-security)
     runner=(node --import tsx --test --test-reporter=tap
@@ -33,6 +46,9 @@ for _attempt in {1..100}; do
   sleep 0.1
 done
 "$MDBIN/mariadb" --no-defaults --socket="$SESSION/server.sock" -u root -e "CREATE USER 'kit_test_app'@'localhost'; CREATE USER 'kit_test_reader'@'localhost';"
-cd "$ROOT/tools/kit-console"
 KIT_TEST_DB_SOCKET="$SESSION/server.sock" KIT_TEST_MARIADB_INSTALL_DB="$INSTALL_DB" \
   KIT_TEST_MARIADBD="$MARIADBD" "${runner[@]}" 2>&1 | tee "$SESSION/test.log"
+if grep -Eq 'SENTINEL-MQTT-PW-7f3a|mqtts://[^/@[:space:]]+:[^/@[:space:]]+@' "$SESSION/test.log"; then
+  echo "MQTT-29 phát hiện thông tin xác thực trong log" >&2
+  exit 1
+fi

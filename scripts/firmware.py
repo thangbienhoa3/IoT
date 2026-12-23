@@ -150,6 +150,24 @@ python "$@"
     )
 
 
+DATABASE = {
+    "start": ("kit-console-local.sh", "database"),
+    "status": ("kit-console-local.sh", "status"),
+    "admin": ("kit-console-db-admin.sh", "start"),
+}
+TESTS = {
+    "local": ("auto-test.sh",),
+    "host": ("auto-test.sh", "--mode", "host"),
+    "mqtt-cloud": ("test-mqtt-cloud.sh",),
+    "database": ("test-kit-mariadb.sh",),
+    "face-security": ("test-kit-mariadb.sh", "--face-security"),
+    "access-notice": ("auto-test.sh", "--mode", "access-notice"),
+    "secure-boot": ("test-secure-boot-size.sh",),
+    "live": ("auto-test.sh", "--mode", "live"),
+    "d7-full": ("auto-test.sh", "--mode", "d7-full"),
+}
+
+
 def build_parser():
     prog = os.environ.pop("IOT_CLI_PROG", None)
     cli = prog or "python3 scripts/firmware.py"
@@ -159,7 +177,7 @@ def build_parser():
     )
     parser = argparse.ArgumentParser(
         prog=prog,
-        description=__doc__,
+        description="Build firmware, kiểm thử và vận hành Kit Console." if prog else __doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Ví dụ:\n"
@@ -173,7 +191,7 @@ def build_parser():
     commands = parser.add_subparsers(
         dest="command",
         required=True,
-        metavar="{" + ",".join(PUBLIC_COMMANDS) + "}",
+        metavar="{" + ",".join(PUBLIC_COMMANDS + (("test", "server", "db") if prog else ())) + "}",
     )
     command_specs = {
         "build": (
@@ -223,6 +241,19 @@ def build_parser():
                 "--profile",
                 help="Cấu hình build/verify (kit_console: mqtt, face, secure; face_recognition: b2, b3, b4)",
             )
+    if prog:
+        server = commands.add_parser("server", help="Quản lý Kit Console và Cloudflare Tunnel")
+        server.add_argument("action", choices=("start", "stop", "restart", "status", "logs"))
+        server.add_argument("--all", action="store_true", help="Dùng với stop để dừng cả MariaDB local")
+        db = commands.add_parser("db", help="Quản lý MariaDB local và phpMyAdmin")
+        db.add_argument("action", choices=DATABASE)
+        test = commands.add_parser("test", help="Chạy kiểm thử", description=(
+            "Mặc định chạy local với MariaDB tạm. mqtt-cloud kiểm tra ACL trên broker thật. "
+            "live và d7-full gửi lệnh đến hệ thống thật."
+        ))
+        test.add_argument("suite", choices=TESTS, nargs="?", default="local")
+        test.add_argument("--skip-mariadb", action="store_true", help="Bỏ qua MariaDB khi chạy local")
+        test.add_argument("options", nargs=argparse.REMAINDER, help="Tham số verify cho live và d7-full")
     commands.add_parser("sdk-env", description="Xuất thiết lập cho idf-env.sh")
     return parser
 
@@ -230,6 +261,29 @@ def build_parser():
 def main():
     parser = build_parser()
     args = parser.parse_args()
+    if args.command == "server":
+        if args.all and args.action != "stop":
+            parser.error("--all chỉ dùng với server stop")
+        script = ("kit-console-tunnel.sh", args.action) + (("--all",) if args.all else ())
+    elif args.command == "db":
+        script = DATABASE[args.action]
+    elif args.command == "test":
+        script = TESTS[args.suite]
+        if args.suite == "local" and args.options == ["--skip-mariadb"]:
+            args.skip_mariadb = True
+            args.options = []
+        if args.skip_mariadb and args.suite != "local":
+            parser.error("--skip-mariadb chỉ dùng với test local")
+        if args.skip_mariadb:
+            script += ("--skip-mariadb",)
+        if args.options:
+            if args.suite not in ("live", "d7-full") or "--mode" in args.options:
+                parser.error("Tham số kiểm thử không hợp lệ")
+            script += tuple(args.options)
+    else:
+        script = None
+    if script:
+        os.execvp("bash", ["bash", str(ROOT / "scripts" / script[0]), *script[1:]])
     registry = FirmwareRegistry()
     if args.command == "sdk-env":
         print(registry.sdk_root, registry.idf_path, registry.idf_tools_path,

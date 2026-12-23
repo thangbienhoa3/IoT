@@ -16,6 +16,9 @@
 
 ## Quy trình dùng lại
 
+- Xem `./iot --help` và [hướng dẫn CLI](docs/how-to/build-va-ci.md). `./iot test host` chạy C++, portal và đo MQTT giả lập. `./iot server` gọi trực tiếp script tunnel bên dưới. Giữ các thao tác ghi flash trong script bảo vệ riêng.
+- Hook `PostToolUse` trong `.claude/settings.json` chạy `scripts/check_report_html.py` mỗi khi ghi `.html` trong `docs/` hoặc `.local/`. `[LỖI]` (gộp `card` với `timeline`, gradient tím, emoji, chữ phát sáng, tải CDN, tên giả) chặn và phải sửa; `[NÊN SỬA]` (văn phong máy, đoạn quá 90 từ) chỉ là gợi ý. Chạy tay: `python3 scripts/check_report_html.py <file.html>`.
+
 Khi làm phần Wi-Fi, portal cấu hình, kết nối server riêng hoặc web quản lý kit, đọc [kế hoạch kết nối server riêng](docs/plans/ke-hoach-ket-noi-server-rieng.md) trước. Đối chiếu tiến độ cuối tài liệu, trạng thái repository và bằng chứng kiểm thử trước khi tiếp tục; phân biệt phần mềm đã build/test với phần cứng chưa kiểm chứng. Sau mỗi phiên triển khai, cập nhật tiến độ, quyết định mới và bước tiếp theo trong tài liệu này. Giữ nguyên pinout màn hình và loa đã ghi trong kế hoạch.
 
 Các skill của dự án được đặt tại `.agents/skills/`: `code-review`, `debug`, `testing`, `git-workflow` và `esp32-s3-camera-ai`. Khi tạo hoặc đặt tên nhánh, chuẩn bị commit hoặc pull request theo yêu cầu, đọc [git-workflow](.agents/skills/git-workflow/SKILL.md). Khi làm việc với firmware AI/camera ESP32-S3 (`face_recognition`, cắt kernel ESP-DL, camera OV3660, kiểm tra `otadata`/nạp `ota_0`/đọc UART), đọc [esp32-s3-camera-ai](.agents/skills/esp32-s3-camera-ai/SKILL.md). Codex có thể phát hiện và chọn skill phù hợp với công việc.
@@ -61,6 +64,7 @@ Các skill của dự án được đặt tại `.agents/skills/`: `code-review`
 - Trong phiên kiểm thử phần cứng, không tự ý sửa `firmware/kit-console/partitions.csv`, `firmware/kit-console/main/board.hpp`, pinout màn hình/loa hay mã nguồn firmware nếu người dùng chỉ yêu cầu nạp và đo kiểm.
 - Không đọc hoặc in nội dung phân vùng NVS hay credential Wi-Fi/MQTT ra terminal, báo cáo hoặc Git; mọi bản sao lưu/log UART phải lưu dưới `.local/` với quyền `umask 077`.
 - Mọi ngoại lệ mới liên quan đến ghi vùng flash bảo vệ (`0x00000–0x1FFFF`) phải được thống nhất và cập nhật vào `AGENTS.md` cùng skill liên quan trong **cùng một PR** với script thực thi, tránh lệch chính sách.
+- **Khóa ký firmware OTA Nấc 1** ([hướng dẫn](docs/how-to/ky-firmware-ota.md)): cấm đặt khóa riêng RSA-3072 trong repository hoặc `.local/` (giữ trên ổ ảo mã hóa APFS + bản sao lưu USB mã hóa riêng). CI và `./iot build` chỉ tạo ảnh chưa ký; ký cục bộ qua `scripts/sign-kit-ota.sh` và chỉ commit `key_id`/`sha256_digest` công khai trong `config/ota-signing.json`. Bản ký đầu phải nạp qua UART (`flash-kit-app-only.sh --confirm-app-only --require-mqtt`). Không đổi được khóa qua OTA ở Nấc 1: đổi hoặc thu hồi khóa bắt buộc ký khóa mới, nạp qua UART từng bo và cập nhật `config/ota-signing.json`. Khi phát hành bản vá bảo mật, kiểm tra checklist tăng `KIT_OTA_SECURITY_FLOOR`.
 
 ### Kiểm tra và báo cáo
 
