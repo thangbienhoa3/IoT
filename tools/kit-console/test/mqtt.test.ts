@@ -47,7 +47,7 @@ async function fixture(t: TestContext, denySubscription = false) {
     port: broker.port,
     clientId: "backend-worker-1",
     username: "backend-test",
-    password: "synthetic-test-only",
+    password: "SENTINEL-MQTT-PW-7f3a",
     ca: broker.ca,
   };
   kitClient = mqtt.connect({
@@ -242,7 +242,7 @@ test("MQB01 API → transaction/outbox → broker TLS/simulator D2.2 → flushed
   );
   const status = await f.admin("devices/kit-01/commands/first");
   assert.equal(status.json().status, "flushed");
-  assert(!status.body.includes("synthetic-test-only"));
+  assert(!status.body.includes("SENTINEL-MQTT-PW-7f3a"));
   f.broker.hold(false);
   f.enableSimulator();
   assert.equal((await f.send("simulated")).statusCode, 200);
@@ -944,4 +944,83 @@ test("TB-E01..03 TLS 100 quyết định, mất kết nối 5 s, phát lại và
   assert.equal(latency.length, 100);
   console.log("TB-E01 p50=%d ms p95=%d ms", latency[49], latency[94]);
   assert.ok(latency[94]! < 1500);
+});
+
+test("MQTT-02/29 backend từ chối CA lạ, chứng chỉ hết hạn và CONNACK lỗi", async (t) => {
+  for (const mode of [undefined, "expired", "deny-login"] as const) {
+    const broker = await testBroker(mode);
+    t.after(() => broker.close());
+    const password = "SENTINEL-MQTT-PW-7f3a";
+    const { app, service } = await createServer({
+      database: await testDatabase(seedAccount),
+      mqtt: { host: "localhost", port: broker.port, clientId: "backend-worker-1",
+        username: "backend-test", password, ca: mode ? broker.ca : undefined },
+    });
+    try {
+      await until(() => service.events.some(e => e.event === "MQTT_CONNECTION_ERROR"));
+      assert.equal(broker.backendIds.length, mode === "deny-login" ? 1 : 0);
+      assert.equal(broker.commands.length, 0);
+      const { admin } = await login(app);
+      const response = await admin("devices");
+      assert.equal(response.statusCode, 200);
+      assert(!JSON.stringify([response.body, service.events]).includes(password));
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test("MQTT-26 mất broker chặn API, nối lại cần heartbeat mới", async (t) => {
+  const f = await fixture(t);
+  await f.heartbeat();
+  const outage = f.broker.disconnectBackend();
+  await until(() => !f.service.mqtt!.state("kit-01").online);
+  assert.equal((await f.admin("devices")).json().devices[0].online, false);
+  assert.equal((await f.send("during-outage")).statusCode, 409);
+  await outage;
+  await until(f.broker.backendReady);
+  assert(!f.service.mqtt!.state("kit-01").online);
+  await f.heartbeat();
+  f.enableSimulator();
+  assert.equal((await f.send("after-outage")).statusCode, 200);
+  await until(async () => (await f.command("after-outage"))?.status === "flushed");
+});
+
+test("MQTT-27 restart trước PUBACK không phát lại command cũ", async (t) => {
+  const f = await fixture(t);
+  await f.heartbeat();
+  f.broker.hold(true);
+  await f.send("before-puback");
+  await until(() => f.broker.commands.length === 1);
+  await f.app.close();
+  const restarted = await createServer({ database: f.database, mqtt: f.config, now: f.now });
+  t.after(() => restarted.app.close());
+  await until(() => restarted.service.mqtt!.state("kit-01").boot_id === "boot-a");
+  await f.publish("door/v1/devices/kit-01/presence", {
+    v: 1, device_id: "kit-01", boot_id: "boot-a", status: "online", timestamp: null,
+  });
+  await until(() => restarted.service.mqtt!.state("kit-01").online);
+  await restarted.service.sweep();
+  await delay(100);
+  assert.equal(f.broker.commands.length, 1);
+});
+
+test("MQTT-20 sai kit không cập nhật presence, kết quả hoặc ACK", async (t) => {
+  const f = await fixture(t);
+  await f.register("kit-02");
+  await f.heartbeat();
+  const id = (await f.send("cross-device")).json().command_id;
+  await until(async () => (await f.command("cross-device"))?.status === "sent");
+  for (const device_id of ["kit-02", "KIT-01", "kit-01 "]) {
+    await f.publish("door/v1/devices/kit-01/presence",
+      { v: 1, device_id, status: "online", boot_id: "wrong", timestamp: null });
+    await f.result(id, { device_id });
+    await f.publish("door/v1/devices/kit-01/events", testEvent("other-event", { device_id }));
+  }
+  await f.publish("door/v1/devices/kit-01/events", testEvent("valid-event"));
+  await until(() => f.broker.eventAcks.length > 0);
+  assert.deepEqual(f.broker.eventAcks.map(a => a.body.event_id), ["valid-event"]);
+  assert.equal(f.service.mqtt!.state("kit-01").boot_id, "boot-a");
+  assert.equal(f.service.mqtt!.state("kit-02").boot_id, undefined);
+  assert.equal((await f.command("cross-device"))?.status, "sent");
 });

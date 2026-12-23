@@ -3,13 +3,15 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createKit, timestamp, topics } from './kit.mjs';
+import { runAcl } from './acl.mjs';
 
+const acl = process.argv[2] === '--acl';
 const env = process.env;
 const required = ['MQTT_HOST', 'MQTT_BACKEND_USERNAME', 'MQTT_BACKEND_PASSWORD',
   'MQTT_KIT_USERNAME', 'MQTT_KIT_PASSWORD', 'MQTT_KIT02_USERNAME', 'MQTT_KIT02_PASSWORD'];
 const missing = required.filter((key) => !env[key]);
-if (env.MQTT_ACL_VERIFIED !== '1') missing.push('MQTT_ACL_VERIFIED=1');
-if (env.MQTT_CLOCK_SYNCED !== '1') missing.push('MQTT_CLOCK_SYNCED=1');
+if (!acl && env.MQTT_ACL_VERIFIED !== '1') missing.push('MQTT_ACL_VERIFIED=1');
+if (!acl && env.MQTT_CLOCK_SYNCED !== '1') missing.push('MQTT_CLOCK_SYNCED=1');
 if (missing.length) {
   console.log('BLOCKED preflight missing=' + missing.join(','));
   process.exit(2);
@@ -24,11 +26,15 @@ if (!/^(?:[a-z0-9-]+\.)+[a-z0-9-]+$/iu.test(host) || /[\r\n]/u.test(host)
   process.exit(2);
 }
 
-const device = 'kit-01';
+if (acl && usernames.join(',') !== 'backend-test,kit-test-a,kit-test-b') {
+  console.log('BLOCKED preflight test_accounts_only');
+  process.exit(2);
+}
+const device = acl ? env.MQTT_KIT_USERNAME : 'kit-01';
 const boot = randomUUID();
 const run = randomUUID();
 const own = topics(device);
-const other = topics('kit-02');
+const other = topics(acl ? env.MQTT_KIT02_USERNAME : 'kit-02');
 const timeout = 8000;
 const clients = new Set();
 const transportCodes = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ETIMEDOUT', 'ENETUNREACH',
@@ -53,12 +59,12 @@ function timed(tag, promise, ms = timeout) {
   })]).finally(() => clearTimeout(timer));
 }
 
-function tcpMqtt(role, label, will, wrongPassword = false) {
+function tcpMqtt(role, label, will, wrongPassword = false, protocolVersion = 4) {
   const [username, password] = credentials[role];
   const client = mqtt.connect({
     protocol: 'mqtts', host, port: 8883, servername: host,
     ca: env.MQTT_CA_FILE ? readFileSync(env.MQTT_CA_FILE) : undefined,
-    rejectUnauthorized: true, protocolVersion: 4, clean: true, keepalive: 15,
+    rejectUnauthorized: true, protocolVersion, clean: true, keepalive: 15,
     reconnectPeriod: 0, connectTimeout: 6000, clientId: 'd22-' + label + '-' + run.slice(0, 8),
     username, password: wrongPassword ? randomUUID() : password, will,
   });
@@ -125,16 +131,17 @@ async function observe(client, accept, action, ms = timeout) {
 }
 
 function close(client, force = false) {
+  clients.delete(client);
   return timed('disconnect', new Promise((resolve) => client.end(force, resolve)));
 }
 
 async function denyPublish(caseId, probe, observer, allowedSender, topic) {
   stage = caseId;
-  const marker = 'd22-probe-' + randomUUID();
+  const marker = JSON.stringify({ probe: randomUUID() });
   const match = (value) => (received, payload) =>
     received === topic && payload.equals(Buffer.from(value)) ? true : undefined;
   async function verifyAllowedDelivery() {
-    const control = 'd22-control-' + randomUUID();
+    const control = JSON.stringify({ probe: randomUUID() });
     check(await observe(observer, match(control), () => publish(allowedSender, topic, control)), 'control_not_delivered');
   }
   await verifyAllowedDelivery();
@@ -149,7 +156,7 @@ async function denyPublish(caseId, probe, observer, allowedSender, topic) {
     } finally {
       probe.off('close', onClose);
     }
-  }, 2000);
+  }, acl ? 3000 : 2000);
   check(!delivery, 'unauthorized_publish_delivered');
   await verifyAllowedDelivery();
   console.log('PASS ' + caseId + ' observation=' + packet + '+no_delivery+controls_ok');
@@ -357,8 +364,68 @@ async function runCloud() {
   console.log('PASS cloud-suite');
 }
 
+async function checkAcl() {
+  let failed = 0, blocked = 0, passed = 0, seq = 0;
+  async function probe(id, topic, action) {
+    const label = id + ' ' + topic;
+    try {
+      const proof = await action();
+      if (proof === undefined) {
+        ++blocked;
+        console.log('BLOCKED ' + label + ' no_explicit_denial');
+      } else {
+        ++passed;
+        if (proof) console.log('PASS ' + label + ' ' + proof);
+      }
+    } catch (error) {
+      ++failed;
+      console.log('FAIL ' + label + ' ' + (error instanceof CheckError ? error.message : 'transport_error'));
+    }
+  }
+  async function isolated(role, action) {
+    const client = await openClient(role, 'acl' + ++seq);
+    try { return await action(client); }
+    finally { if (client.connected) await close(client, true); }
+  }
+  await runAcl({
+    open: openClient,
+    subscribe: (id, who, topic, expected) => probe(id, topic, async () => {
+      const qos = typeof who === 'string' ? await isolated(who, c => suback(c, topic)) : await suback(who, topic);
+      check(qos === expected, 'unexpected_suback=' + qos);
+      return 'SUBACK=' + qos;
+    }),
+    publish: (id, sender, receiver, topic) => probe(id, topic, async () => {
+      const nonce = JSON.stringify({ probe: randomUUID() });
+      const delivered = await observe(receiver, (received, bytes, packet) =>
+        received === topic && packet.qos === 1 && !packet.retain && bytes.toString() === nonce ? true : undefined,
+      () => publish(sender, topic, nonce));
+      check(delivered, 'missing_delivery');
+      return 'delivered';
+    }),
+    denyPublish: (id, role, observer, sender, topic) => probe(id, topic, async () => {
+      await isolated(role, c => denyPublish(id + ' ' + topic, c, observer, sender, topic));
+      return '';
+    }),
+    outside: (id, role, topic) => probe(id, topic, async () => {
+      // Không tài khoản thử nào được đọc test/x. PUBACK thành công chưa chứng minh bị chặn.
+      const c = tcpMqtt(role, 'outside', undefined, false, 5);
+      check(await connect(c) === 0, 'mqtt5_unavailable');
+      const reason = await timed('reason', new Promise((resolve, reject) => {
+        c.once('disconnect', packet => resolve(packet.reasonCode));
+        c.once('close', () => resolve(undefined));
+        c.publish(topic, JSON.stringify({ probe: randomUUID() }), { qos: 1, retain: false },
+          (err, packet) => err && err.code !== 135 ? reject(err) : resolve(err?.code ?? packet?.reasonCode));
+      }));
+      return reason === 135 ? 'reason=0x87' : undefined;
+    }),
+  });
+  console.log('ACL PASS=' + passed + ' FAIL=' + failed + ' BLOCKED=' + blocked);
+  process.exitCode = failed ? 1 : blocked ? 2 : 0;
+}
+
 try {
-  await runCloud();
+  if (acl) await checkAcl();
+  else await runCloud();
 } catch (error) {
   console.log('FAIL ' + stage + ' reason=' + (error instanceof CheckError ? error.message : 'transport_or_config_error'));
   process.exitCode = 1;

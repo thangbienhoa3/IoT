@@ -23,7 +23,7 @@ Fields fields(std::string_view wire) {
     return out;
 }
 
-void fixture(const char *path) {
+void fixture(const char *path, const char *vectors) {
     std::ifstream file(path);
     const std::string json{std::istreambuf_iterator<char>(file), {}};
     const auto root = fields(json);
@@ -34,6 +34,22 @@ void fixture(const char *path) {
     const auto linked = door_command(wire, device, boot, true, now);
     assert(linked.error == Error::kNone &&
            std::string_view(linked.command.face_event_id) == "boot-abc-1");
+    assert(door_command(wire, device, boot, true, now + 9).error == Error::kNone);
+    assert(door_command(wire, device, boot, true, now + 10).error == Error::kExpired);
+    assert(door_command(wire, device, "boot-new", true, now).error == Error::kWrongBootId);
+    std::ifstream invalid(vectors);
+    unsigned count = 0;
+    for (std::string name, hex; invalid >> name >> hex;) {
+        std::string raw;
+        for (size_t i = 0; i < hex.size(); i += 2)
+            raw += static_cast<char>(std::stoul(hex.substr(i, 2), nullptr, 16));
+        auto result = door_command(raw, device, boot, true, now);
+        if (result.command.id[0] && result.error == Error::kNone)
+            std::cerr << name << '\n';
+        assert(!result.command.id[0] || result.error != Error::kNone);
+        ++count;
+    }
+    assert(count >= 9);
     wire.insert(wire.size() - 2, R"(,"face_event_id":"other")");
     assert(door_command(wire, device, boot, true, now).error == Error::kInvalidCommand);
     unsigned cases = 0;
@@ -126,6 +142,13 @@ void redelivery() {
         std::snprintf(other.id, sizeof(other.id), "door-%u", i);
         assert(cache.reserve(other, 100).outcome == ReserveOutcome::kInserted);
     }
+    for (unsigned i = 9; i <= 17; ++i) {
+        DoorCommand other{"", 100, 110, false};
+        std::snprintf(other.id, sizeof(other.id), "door-%u", i);
+        assert(cache.reserve(other, 105).error == Error::kBusy);
+    }
+    assert(cache.reserve(command, 105).outcome == ReserveOutcome::kDuplicate);
+    assert(lock.triggers == 1);
     DoorCommand next{"door-9", 110, 120, false};
     const auto busy = cache.reserve(next, 111);
     assert(busy.outcome == ReserveOutcome::kRejected && busy.error == Error::kBusy);
@@ -157,8 +180,8 @@ void chimes() {
 } // namespace
 
 int main(int argc, char **argv) {
-    assert(argc == 2);
-    fixture(argv[1]);
+    assert(argc == 3);
+    fixture(argv[1], argv[2]);
     lock_actions();
     redelivery();
     chimes();
