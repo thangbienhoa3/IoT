@@ -48,9 +48,9 @@ async function fixture(t: TestContext) {
     await server.app.close();
     await owner.end();
   });
-  const session = await login(server.app);
+  const session = await login(server.app, "test_admin", { now: clock });
   await ownDevice(owner, session.user.id, device);
-  const other = await login(server.app, "other_admin");
+  const other = await login(server.app, "other_admin", { now: clock });
   const live = {
     online: true,
     boot_id: boot,
@@ -119,9 +119,10 @@ async function fixture(t: TestContext) {
   const access = async (faceEvent: string) =>
     (await owner.query("SELECT * FROM access_events WHERE face_event_id=?", [faceEvent]))[0];
   return {
-    api, other, live, published, mqtt, recognize, evaluate, access, owner, server,
+    api, session, other, live, published, mqtt, recognize, evaluate, access, owner, server,
     lock: () => server.service.door.command(session.user.id, device, "lock", {}, mqtt),
     history: () => server.service.door.history(session.user.id, device, undefined, mqtt),
+    getClock: () => clock,
     setClock: (v: number) => (clock = v),
     failPublish: () => (publishOk = false),
     beforeDispatch: (fn?: () => Promise<unknown> | unknown) => (between = fn),
@@ -157,7 +158,7 @@ test("AU02 cấu hình và quyền: kiểm biên, ownership, CSRF", async (t) =>
   ])
     assert.equal((await f.api("PUT", "/door/settings", body)).statusCode, 400);
   assert.equal((await f.api("PUT", "/door/settings", { auto_unlock_enabled: true }, f.other.headers)).statusCode, 403);
-  const noCsrf = { cookie: (await login(f.server.app)).headers.cookie };
+  const noCsrf = { cookie: f.session.headers.cookie };
   assert.equal((await f.api("PUT", "/door/settings", { auto_unlock_enabled: true }, noCsrf as never)).statusCode, 403);
   const ok = await f.api("PUT", "/door/settings", { auto_unlock_enabled: true });
   assert.equal(ok.statusCode, 200, ok.body);
@@ -408,7 +409,9 @@ test("P1 hai phiên cùng đọc cấu hình, phiên cũ chỉ đổi thời lư
   const path = "/door/settings";
   const initial = { auto_unlock_enabled: true };
   assert.equal((await f.api("PUT", path, initial)).statusCode, 200);
-  const second = await login(f.server.app);
+  const second = await login(f.server.app, "test_admin", {
+    now: f.getClock() + 30_000,
+  });
   assert.deepEqual((await f.api("GET", path)).json(), initial);
   assert.deepEqual((await f.api("GET", path, undefined, second.headers)).json(), initial);
 

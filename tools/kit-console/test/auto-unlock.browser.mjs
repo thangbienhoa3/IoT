@@ -189,7 +189,7 @@ test("Công tắc mở cửa gửi đúng quyền bằng chuột và bàn phím"
 });
 
 test("Lịch sử đổi 5/10 dòng, về trang đầu và giữ bộ lọc", async (t) => {
-  const page = await browser.newPage();
+  const page = await browser.newPage({ timezoneId: "America/New_York" });
   t.after(() => page.close());
   page.setDefaultTimeout(4000);
   const items = Array.from({ length: 12 }, (_, i) => ({
@@ -197,6 +197,7 @@ test("Lịch sử đổi 5/10 dòng, về trang đầu và giữ bộ lọc", as
     display_name: "Người " + (i + 1), result: "denied", score: null,
   }));
   await page.route("**/api/kits/demo/users", (r) => r.fulfill({ json: { users: [] } }));
+  await page.route("**/api/kits/demo/users", r => r.fulfill({ status: 503, json: {} }), { times: 1 });
   await page.route("**/api/kits/demo/access/history?*", (r) => {
     const q = new URL(r.request().url()).searchParams;
     const start = Number(q.get("offset"));
@@ -214,6 +215,15 @@ test("Lịch sử đổi 5/10 dòng, về trang đầu và giữ bộ lọc", as
     </script>`);
   await page.route("**/history", (r) => r.fulfill({ contentType: "text/html", body }));
   await page.goto(vite.resolvedUrls.local[0] + "history");
+  await page.getByText("Không tải được danh sách người dùng.").waitFor();
+  await page.getByRole("button", { name: "Tải lại danh sách" }).click();
+  await page.locator("select:disabled").waitFor({ state: "detached" });
+  await page.getByLabel("Từ ngày").fill("2026-12-14");
+  const request = page.waitForRequest(r => r.url().includes("to="));
+  await page.getByLabel("Đến ngày").fill("2026-12-14");
+  const params = new URL((await request).url()).searchParams;
+  assert.equal(params.get("from"), "2026-12-13T17:00:00.000Z");
+  assert.equal(params.get("to"), "2026-12-14T17:00:00.000Z");
   const rows = page.locator("tbody tr");
   const next = page.getByRole("button", { name: "Trang sau" });
   await page.getByLabel("Loại sự kiện").selectOption("recognized");
@@ -379,7 +389,7 @@ test("Hai bảng Face AI chuyển trang độc lập", async (t) => {
 });
 
 test("Sự kiện gần nhất nhóm đúng ID, giữ cảnh báo và căn giờ trên màn hình hẹp", async (t) => {
-  const page = await browser.newPage({ timezoneId: "Asia/Ho_Chi_Minh" });
+  const page = await browser.newPage({ timezoneId: "America/New_York" });
   t.after(() => page.close());
   page.setDefaultTimeout(6000);
   await page.clock.setFixedTime(new Date("2026-12-14T12:00:00+07:00"));
@@ -392,6 +402,7 @@ test("Sự kiện gần nhất nhóm đúng ID, giữ cảnh báo và căn giờ
   await page.route("**/access/stats?*", (r) => r.fulfill({ json: {
     range: "today", bucket: "hour", series, totals, top_users,
   } }));
+  await page.route("**/access/stats?*", r => r.fulfill({ status: 503, json: {} }), { times: 1 });
   const face = { user_id: "a", display_name: "Người dùng A", type: "recognized", result: "opened", duration_ms: 3000 };
   const remote = { type: "remote", actor: "admin", result: "opened", duration_ms: 3000 };
   const items = [
@@ -413,10 +424,13 @@ test("Sự kiện gần nhất nhóm đúng ID, giữ cảnh báo và căn giờ
       import { createRoot } from "react-dom/client";
       import { OverviewPanel } from "/overview-panel.tsx";
       createRoot(document.querySelector("#root")).render(createElement(OverviewPanel,
-        { deviceId: "demo", endSession() {} }));
+        { deviceId: "demo", online: false, endSession() {} }));
     </script>`);
   await page.route("**/overview", (r) => r.fulfill({ contentType: "text/html", body }));
   await page.goto(vite.resolvedUrls.local[0] + "overview");
+  await page.getByRole("button", { name: "Thử lại" }).click();
+  await page.getByText(/Số liệu đã lưu/).waitFor();
+  assert.equal(await page.locator(".chart-tick").first().textContent(), "0 giờ");
   const rows = page.locator(".recent-list li");
   await rows.first().waitFor();
   assert.equal(await rows.count(), 5);
@@ -432,4 +446,32 @@ test("Sự kiện gần nhất nhóm đúng ID, giữ cảnh báo và căn giờ
     const edges = await rows.locator("time").evaluateAll(els => els.map(el => el.getBoundingClientRect().right));
     assert.ok(Math.max(...edges) - Math.min(...edges) < 1);
   }
+});
+
+test("Đăng ký Google Authenticator lần đầu trên màn hình nhỏ", async (t) => {
+  const page = await browser.newPage({ viewport: { width: 375, height: 720 } });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  await page.route("**/api/auth/me", r => r.fulfill({ status: 401, json: {} }));
+  let request;
+  await page.route("**/api/auth/login", r => {
+    request = r.request().postDataJSON();
+    if (request.code) return r.fulfill({ status: 401, json: { error: "UNAUTHORIZED", message: "Mã sai" } });
+    return r.fulfill({ json: { enrollment: "demo", qr: "data:image/png;base64,", manual: "A".repeat(32) } });
+  });
+  await page.goto(vite.resolvedUrls.local[0]);
+  await page.getByLabel("Tên đăng nhập").fill("demo");
+  await page.getByLabel("Mật khẩu").fill("demo");
+  await page.getByRole("button", { name: "Đăng nhập" }).click();
+  await page.getByAltText("Mã QR thiết lập Google Authenticator").waitFor();
+  assert.equal(request.setup, true);
+  await page.locator("summary").click();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.getByLabel("Mã xác thực").fill("001234");
+  await page.getByRole("button", { name: "Bật 2FA và đăng nhập" }).click();
+  await page.getByText("Mã sai").waitFor();
+  assert.equal(request.enrollment, "demo");
+  assert.equal(request.code, "001234");
+  await page.getByRole("button", { name: "Nhập lại tài khoản" }).click();
+  assert.equal(await page.locator(".totp-setup").count(), 0);
 });

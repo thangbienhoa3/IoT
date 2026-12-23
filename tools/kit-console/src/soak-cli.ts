@@ -1,8 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, appendFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { createInterface } from "node:readline/promises";
-import { stdin, stdout } from "node:process";
+import { promptText, promptTotp } from "./login-prompt.ts";
 
 interface Options {
   url: string;
@@ -86,15 +85,6 @@ Mật khẩu lấy từ biến môi trường KIT_SOAK_PASSWORD hoặc nhập kh
   return opts;
 }
 
-async function promptText(label: string): Promise<string> {
-  const rl = createInterface({ input: stdin, output: stdout });
-  try {
-    return (await rl.question(label)).trim();
-  } finally {
-    rl.close();
-  }
-}
-
 function csvEscape(value: string | number): string {
   const s = String(value);
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -146,7 +136,7 @@ async function main() {
   const username = opts.user || (await promptText("Tên đăng nhập Web Console: "));
   const password =
     process.env.KIT_SOAK_PASSWORD ||
-    (await promptText("Mật khẩu Web Console (sẽ không lưu log): "));
+    (await promptText("Mật khẩu Web Console (sẽ không lưu log): ", true));
 
   if (!username || !password) {
     throw new Error("Thiếu tên đăng nhập hoặc mật khẩu.");
@@ -159,7 +149,7 @@ async function main() {
       "Content-Type": "application/json",
       Origin: origin,
     },
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ username, password, code: await promptTotp() }),
   });
 
   if (!loginRes.ok) {

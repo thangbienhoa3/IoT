@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import mariadb from "mariadb";
 import mqtt, { type MqttClient } from "mqtt";
 import { Store, StorageError } from "../src/store.ts";
+import { FaceService } from "../src/face.ts";
 import { databaseConfig } from "../src/db-config.ts";
 import { applyUpgrade } from "../src/migrate.ts";
 import { grantRuntime } from "../src/grant-runtime.ts";
@@ -493,16 +494,14 @@ test("FMA-BE-02 DB v7 chưa chạy migration 008 → API Face fail-closed 503 FA
     },
     { schemaVersion: 7 },
   );
-  const server = await createServer({ database });
-  t.after(() => server.app.close());
-  const session = await login(server.app, "v7_admin");
-  const r = await server.app.inject({
-    method: "GET",
-    url: "/api/kits/kit-v7/face",
-    headers: session.headers,
-  });
-  assert.equal(r.statusCode, 503);
-  assert.equal(r.json().error, "FACE_SCHEMA_REQUIRED");
+  await assert.rejects(createServer({ database }), /TOTP_SCHEMA_REQUIRED/);
+  const store = await Store.open(database);
+  t.after(() => store.close());
+  const face = new FaceService(store, Date.now, () => {});
+  await assert.rejects(
+    face.getKitFaceStatus("v7_admin", "kit-v7", undefined),
+    /FACE_SCHEMA_REQUIRED/,
+  );
 });
 
 test("B5.3-DB-01 nâng cấp v5→v7 giữ dữ liệu cũ, chịu DDL bị ngắt giữa chừng và runtime không có quyền DELETE", async () => {
@@ -556,7 +555,7 @@ test("B5.3-DB-01 nâng cấp v5→v7 giữ dữ liệu cũ, chịu DDL bị ng�
     const versions = (
       await owner.query("SELECT version FROM schema_migrations ORDER BY version")
     ).map((r: { version: number }) => r.version);
-    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     assert.deepEqual(
       await owner.query("SELECT * FROM device_events"),
       oldEvents,
@@ -567,7 +566,7 @@ test("B5.3-DB-01 nâng cấp v5→v7 giữ dữ liệu cũ, chịu DDL bị ng�
 
   const store = await Store.open(database);
   try {
-    assert.equal(store.schemaVersion, 10);
+    assert.equal(store.schemaVersion, 12);
     // Tài khoản runtime có thể INSERT + soft-delete bằng UPDATE trên face_templates.
     await store.query(
       `INSERT INTO face_templates(device_id,store_epoch,template_id,user_id,status)

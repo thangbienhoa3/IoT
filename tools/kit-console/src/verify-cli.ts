@@ -7,8 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { resolve } from "node:path";
-import { stdin, stdout } from "node:process";
-import { createInterface } from "node:readline/promises";
+import { promptText, promptTotp } from "./login-prompt.ts";
 import { pathToFileURL } from "node:url";
 
 export interface VerifyOptions {
@@ -16,6 +15,7 @@ export interface VerifyOptions {
   device: string;
   username: string;
   password: string;
+  totpCode?: string | (() => Promise<string>);
   soakCount: number;
   soakIntervalSec: number;
   pollMs: number;
@@ -557,6 +557,7 @@ export async function runVerifySuite(
         body: JSON.stringify({
           username: opts.username,
           password: opts.password,
+          code: typeof opts.totpCode === "function" ? await opts.totpCode() : opts.totpCode,
         }),
       });
       if (!res.ok) {
@@ -1189,15 +1190,6 @@ export async function runVerifySuite(
   return report;
 }
 
-async function promptText(label: string): Promise<string> {
-  const rl = createInterface({ input: stdin, output: stdout });
-  try {
-    return (await rl.question(label)).trim();
-  } finally {
-    rl.close();
-  }
-}
-
 function parseCliArgs(argv: string[]) {
   const nowStamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const cfg = {
@@ -1272,7 +1264,7 @@ async function main() {
   const password =
     process.env.KIT_VERIFY_PASSWORD ??
     process.env.KIT_SOAK_PASSWORD ??
-    (await promptText("Mật khẩu Web Console (không lưu log): "));
+    (await promptText("Mật khẩu Web Console (không lưu log): ", true));
 
   if (!username || !password) {
     throw new Error("Thiếu tên đăng nhập hoặc mật khẩu.");
@@ -1280,6 +1272,7 @@ async function main() {
 
   const report = await runVerifySuite({
     ...cfg,
+    totpCode: promptTotp,
     username,
     password,
   });

@@ -69,14 +69,12 @@ export const who = (item: AccessItem) =>
       ? (item.display_name ?? "Người đã xóa")
       : "Không xác định";
 
-// Ngày theo giờ máy người xem (VN) → mốc ISO UTC cho API.
-const dayStart = (value: string) => new Date(`${value}T00:00:00`).toISOString();
-const nextDay = (value: string) => {
-  const d = new Date(`${value}T00:00:00`);
-  d.setDate(d.getDate() + 1);
+// API nhận khoảng nửa mở theo ngày Việt Nam, kể cả khi trình duyệt ở múi giờ khác.
+const dayStart = (value: string, days = 0) => {
+  const d = new Date(`${value}T00:00:00+07:00`);
+  d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString();
 };
-
 
 export function AccessPanel({
   deviceId,
@@ -96,6 +94,7 @@ export function AccessPanel({
   const [user, setUser] = useState("");
   const [pageSize, setPageSize] = useState(5);
   const [page, setPage] = useState(0);
+  const [userError, setUserError] = useState(false);
   const [users, setUsers] = useState<{ user_id: string; display_name: string }[]>([]);
   const [data, setData] = useState<{ key: string; history: History }>();
   const [error, setError] = useState("");
@@ -106,20 +105,28 @@ export function AccessPanel({
     offset: String(page * pageSize),
   });
   if (from) query.set("from", dayStart(from));
-  if (to) query.set("to", nextDay(to));
+  if (to) query.set("to", dayStart(to, 1));
   if (type) query.set("type", type);
   if (user) query.set("user_id", user);
   const key = `kits/${deviceId}/access/history?${query}`;
   const invalidRange = !!from && !!to && from > to;
 
   useEffect(() => {
+    const controller = new AbortController();
     void api<{ users: { user_id: string; display_name: string }[] }>(
       `kits/${deviceId}/users`,
-      endSession,
+      endSession, undefined, controller.signal,
     )
-      .then((r) => setUsers(r.users))
-      .catch(() => setUsers([]));
-  }, [deviceId, endSession]);
+      .then((r) => {
+        if (controller.signal.aborted) return;
+        setUsers(r.users);
+        setUserError(false);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setUserError(true);
+      });
+    return () => controller.abort();
+  }, [deviceId, endSession, retry]);
 
   useEffect(() => {
     setError("");
@@ -212,6 +219,7 @@ export function AccessPanel({
           </label>
           <select
             id={userId}
+            disabled={userError}
             value={user}
             onChange={(e) => change(setUser)(e.target.value)}
           >
@@ -225,6 +233,15 @@ export function AccessPanel({
         </div>
       </div>
 
+      {userError && (
+        <div className="alert alert-error access-error" role="alert">
+          <span>Không tải được danh sách người dùng.</span>
+          <button type="button" className="btn btn-secondary btn-sm"
+            onClick={() => setRetry(n => n + 1)}>
+            Tải lại danh sách
+          </button>
+        </div>
+      )}
       {invalidRange ? (
         <p role="alert" className="alert alert-error">
           Ngày kết thúc không được trước ngày bắt đầu.

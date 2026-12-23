@@ -8,20 +8,26 @@ export class ApiError extends Error {
   }
 }
 
-// Giờ ngắn "hh:mm:ss dd/mm" cho bảng hẹp; nhận ISO hoặc chuỗi DATETIME UTC của MariaDB.
+const timeZone = "Asia/Ho_Chi_Minh";
+const dateVN = new Intl.DateTimeFormat("en-GB", {
+  timeZone, day: "2-digit", month: "2-digit", year: "numeric",
+});
+const clockVN = new Intl.DateTimeFormat("en-GB", { timeZone, timeStyle: "medium" });
+export const dayVN = (date: Date) => dateVN.format(date);
+export const timeVN = (date: Date) => clockVN.format(date);
+
+const timestamp = (value: string | number) =>
+  new Date(typeof value === "string" && !value.includes("T")
+    ? value.replace(" ", "T") + "Z"
+    : value);
+
 export const atTime = (value: string) => {
-  const d = new Date(value.includes("T") ? value : value.replace(" ", "T") + "Z");
-  const two = (n: number) => String(n).padStart(2, "0");
-  // ICU vi-VN in ngày-tháng ngắn là "13-12"; tự ghép để khớp "13/12/2026" ở nơi khác.
-  return `${d.toLocaleTimeString("vi-VN", { hour12: false })} ${two(d.getDate())}/${two(d.getMonth() + 1)}`;
+  const d = timestamp(value);
+  return `${timeVN(d)} ${dayVN(d).slice(0, 5)}`;
 };
 
 export const showTime = (value: string | number) =>
-  new Date(
-    typeof value === "string" && !value.includes("T")
-      ? value.replace(" ", "T") + "Z"
-      : value,
-  ).toLocaleString("vi-VN");
+  timestamp(value).toLocaleString("vi-VN", { timeZone });
 
 export const errorText = (error: unknown) =>
   error instanceof Error ? error.message : "Yêu cầu không thành công.";
@@ -118,8 +124,6 @@ export function pollVisible(
 
 export function sampleTime(value: string | null, withSeconds = false) {
   if (!value) return "—";
-  const d = new Date(value.includes("T") ? value : value.replace(" ", "T") + "Z");
-  const two = (n: number) => String(n).padStart(2, "0");
-  const seconds = withSeconds ? `:${two(d.getSeconds())}` : "";
-  return `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()} ${two(d.getHours())}:${two(d.getMinutes())}${seconds}`;
+  const d = timestamp(value);
+  return `${dayVN(d)} ${withSeconds ? timeVN(d) : timeVN(d).slice(0, 5)}`;
 }

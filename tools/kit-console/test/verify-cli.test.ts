@@ -7,6 +7,7 @@ import mqtt, { type MqttClient } from "mqtt";
 import { createServer } from "../src/server.ts";
 import {
   fixturePassword,
+  fixtureTotpCode,
   openOwner,
   ownDevice,
   seedAccount,
@@ -215,6 +216,7 @@ test("verify-cli chạy trọn bộ E2E (bảo mật, biên, duplicate/conflict,
     device: "kit-01",
     username: "test_admin",
     password: fixturePassword,
+    totpCode: async () => fixtureTotpCode("test_admin"),
     soakCount: 5,
     soakIntervalSec: 0,
     pollMs: 50,
@@ -256,6 +258,7 @@ test("verify-cli báo thất bại rõ ràng khi kit đang offline (không báo 
     device: "kit-01",
     username: "test_admin",
     password: fixturePassword,
+    totpCode: fixtureTotpCode("test_admin"),
     soakCount: 2,
     soakIntervalSec: 0,
     pollMs: 50,

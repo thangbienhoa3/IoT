@@ -22,7 +22,7 @@ import {
   RefreshIcon,
   UploadIcon,
 } from "./icons.js";
-import { api, errorText, pollVisible, showTime } from "./api.js";
+import { ApiError, api, errorText, pollVisible, showTime } from "./api.js";
 import { AccessPanel } from "./access-panel.js";
 import { DoorPanel } from "./door-panel.js";
 import { OverviewPanel } from "./overview-panel.js";
@@ -44,12 +44,22 @@ type Device = FaceDevice & {
   last_seen: number;
   running_partition?: "ota_0" | "ota_1";
   app_version?: string;
+  profile?: "mqtt" | "face" | "secure";
+  security_floor?: number;
 };
 type Snapshot = {
   devices: Device[];
   ota_enabled?: boolean;
 };
-type Release = { id: string; sha256: string; version: string; size: number };
+type Release = {
+  id: string;
+  sha256: string;
+  version: string;
+  size: number;
+  profile?: "mqtt" | "face" | "secure" | null;
+  floor?: number | null;
+  signer_digest?: string | null;
+};
 type OtaJob = {
   id: string;
   version: string;
@@ -57,6 +67,11 @@ type OtaJob = {
   progress: number;
   target_partition: string;
   error_code: string | null;
+};
+type OtaStateResponse = {
+  jobs: OtaJob[];
+  cooldown_remaining_s?: number;
+  cooldown_until?: string | null;
 };
 
 type WorkspaceTab = "overview" | "access" | "face" | "door" | "ota" | "device";
@@ -79,29 +94,117 @@ const otaLabels: Record<string, string> = {
   timed_out: "Quá hạn",
 };
 const otaTerminal = new Set(["completed", "failed", "timed_out"]);
+const otaErrorLabels: Record<string, string> = {
+  OTA_SIGNATURE_MISSING: "Thiếu khối chữ ký Secure Boot v2",
+  OTA_SIGNER_UNKNOWN: "Khóa ký không nằm trong danh sách cho phép",
+  OTA_IMAGE_INCOMPATIBLE: "Ảnh không tương thích hoặc lệch profile",
+  OTA_DOWNGRADE_REJECTED: "Sàn bảo mật thấp hơn bản đang chạy",
+  OTA_COOLDOWN: "Kit đang chờ 5 phút sau lần OTA lỗi",
+  OTA_IMAGE_VALIDATION_FAILED: "Kit không xác thực được chữ ký hoặc cấu trúc ảnh",
+  OTA_ROLLED_BACK: "Kit đã tự quay về phân vùng cũ",
+  REVOKED: "Lệnh bị hủy khi gỡ ghép nối",
+};
+
+function formatCooldown(seconds: number) {
+  const safe = Math.max(0, Math.ceil(seconds));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return m > 0 ? `${m} phút ${s} giây` : `${s} giây`;
+}
+
+function releaseCompatibilityIssue(item: Release, device: Device) {
+  if (!item.profile || item.floor === null || item.floor === undefined)
+    return "Thiếu descriptor v2";
+  if (device.profile && item.profile !== device.profile)
+    return `Lệch profile (${item.profile} ≠ ${device.profile})`;
+  if (
+    device.security_floor !== undefined &&
+    item.floor < device.security_floor
+  )
+    return `Sàn thấp hơn (${item.floor} < ${device.security_floor})`;
+  return "";
+}
+
+type Enrollment = { enrollment: string; qr: string; manual: string };
 
 function Login({ onLogin }: { onLogin: (session: Session) => void }) {
   const userId = useId();
   const passId = useId();
+  const codeId = useId();
+  const codeHintId = useId();
+  const codeRef = useRef<HTMLInputElement>(null);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [setup, setSetup] = useState<Enrollment>();
+  const [totpRequired, setTotpRequired] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    if (totpRequired) codeRef.current?.focus();
+  }, [totpRequired]);
+
+  useEffect(() => {
+    if (!setup) return;
+    const timeout = window.setTimeout(() => {
+      resetStep();
+      setError("Mã QR đã hết hạn. Hãy đăng nhập lại.");
+    }, 300_000);
+    return () => window.clearTimeout(timeout);
+  }, [setup]);
+
+  function resetStep() {
+    setSetup(undefined);
+    setTotpRequired(false);
+    setCode("");
+    setPassword("");
+    setNotice("");
+    setError("");
+  }
 
   async function login(event: FormEvent) {
     event.preventDefault();
+    if (totpRequired && !/^[0-9]{6}$/.test(code)) {
+      setNotice("");
+      setError("Mã xác thực phải gồm đúng 6 chữ số.");
+      codeRef.current?.focus();
+      return;
+    }
     setBusy(true);
     setError("");
+    setNotice("");
+    let keepPassword = false;
     try {
-      onLogin(
-        await api<Session>("auth/login", () => {}, {
-          body: { username, password },
-        }),
-      );
+      const result = await api<Session | Enrollment>("auth/login", () => {}, {
+        body: {
+          username, password,
+          setup: window.isSecureContext,
+          enrollment: setup?.enrollment,
+          code: totpRequired ? code : undefined,
+        },
+      });
+      if ("qr" in result) {
+        keepPassword = true;
+        setSetup(result);
+        setTotpRequired(true);
+      } else onLogin(result);
     } catch (failure) {
-      setError(errorText(failure));
+      if (failure instanceof ApiError && failure.code === "TOTP_REQUIRED") {
+        keepPassword = true;
+        setTotpRequired(true);
+        setNotice(failure.message);
+      } else {
+        if (totpRequired && failure instanceof ApiError && failure.code === "UNAUTHORIZED") {
+          keepPassword = true;
+          setCode("");
+        }
+        if (!keepPassword) resetStep();
+        setError(errorText(failure));
+      }
     } finally {
-      setPassword("");
+      if (!keepPassword) setPassword("");
       setBusy(false);
     }
   }
@@ -113,6 +216,14 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
           <h2 id="login-heading">Đăng nhập quản trị</h2>
           <p>Kết nối và điều khiển thiết bị thuộc tài khoản của bạn.</p>
         </div>
+        {notice && (
+          <div className="alert alert-info" role="status">
+            <span className="alert-content">
+              <AlertCircleIcon />
+              <span>{notice}</span>
+            </span>
+          </div>
+        )}
         {error && (
           <div className="alert alert-error" role="alert">
             <span className="alert-content">
@@ -127,6 +238,7 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
               Tên đăng nhập
             </label>
             <input
+              readOnly={busy || totpRequired}
               id={userId}
               autoComplete="username"
               value={username}
@@ -141,6 +253,7 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
               Mật khẩu
             </label>
             <input
+              readOnly={busy || totpRequired}
               id={passId}
               type="password"
               autoComplete="current-password"
@@ -150,9 +263,61 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
               onChange={(e) => setPassword(e.target.value)}
             />
           </div>
-          <button className="btn btn-primary btn-full" disabled={busy}>
-            {busy ? "Đang xác thực…" : "Đăng nhập"}
-          </button>
+          {setup && (
+            <div className="totp-setup">
+              <h3>Thiết lập Google Authenticator</h3>
+              <p>Trong ứng dụng, nhấn dấu + rồi chọn Quét mã QR. Nhập mã bên dưới trong 5 phút để bật xác thực hai lớp.</p>
+              <img width="256" height="256" src={setup.qr} alt="Mã QR thiết lập Google Authenticator" />
+              <details>
+                <summary>Không quét được? Nhập khóa thủ công</summary>
+                <p>Chọn khóa dựa trên thời gian. Giữ kín khóa này.</p>
+                <code>{setup.manual}</code>
+              </details>
+            </div>
+          )}
+          {totpRequired && (
+            <div className="field">
+              <label className="field-label" htmlFor={codeId}>
+                Mã xác thực
+              </label>
+              <input
+                ref={codeRef}
+                id={codeId}
+                className="otp-input"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
+                minLength={6}
+                maxLength={6}
+                value={code}
+                required
+                aria-describedby={codeHintId}
+                placeholder="000000"
+                onChange={(e) =>
+                  setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                }
+              />
+              <span id={codeHintId} className="hint">
+                Nhập 6 chữ số từ ứng dụng. Nếu vừa dùng mã này, hãy chờ mã mới.
+              </span>
+            </div>
+          )}
+          <div className="login-actions">
+            <button className="btn btn-primary btn-full" disabled={busy}>
+              {busy ? "Đang xác thực…" : setup ? "Bật 2FA và đăng nhập" : totpRequired ? "Xác nhận mã" : "Đăng nhập"}
+            </button>
+            {totpRequired && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-full"
+                disabled={busy}
+                onClick={resetStep}
+              >
+                Nhập lại tài khoản
+              </button>
+            )}
+          </div>
         </form>
       </section>
     </div>
@@ -182,6 +347,8 @@ function OtaPanel({
 
   const [releases, setReleases] = useState<Release[]>([]);
   const [jobs, setJobs] = useState<OtaJob[]>([]);
+  const [cooldownUntilMs, setCooldownUntilMs] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [selected, setSelected] = useState("");
   const [version, setVersion] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -195,7 +362,7 @@ function OtaPanel({
     () =>
       pollVisible(async (signal) => {
         try {
-          const result = await api<{ jobs: OtaJob[] }>(
+          const result = await api<OtaStateResponse>(
             path,
             endSession,
             undefined,
@@ -203,6 +370,12 @@ function OtaPanel({
           );
           if (!signal.aborted) {
             setJobs(result.jobs);
+            const remaining = result.cooldown_remaining_s ?? 0;
+            const fetchedAt = Date.now();
+            setNowMs(fetchedAt);
+            setCooldownUntilMs(
+              remaining > 0 ? fetchedAt + remaining * 1000 : null,
+            );
             setJobsLoaded(true);
             setPollError("");
           }
@@ -212,6 +385,21 @@ function OtaPanel({
       }),
     [path, endSession, refresh],
   );
+
+  useEffect(() => {
+    if (cooldownUntilMs === null) return;
+    const timer = setInterval(() => {
+      const current = Date.now();
+      setNowMs(current);
+      if (current >= cooldownUntilMs) setCooldownUntilMs(null);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldownUntilMs]);
+
+  const cooldownRemainingS =
+    cooldownUntilMs !== null
+      ? Math.max(0, Math.ceil((cooldownUntilMs - nowMs) / 1000))
+      : 0;
 
   useEffect(() => {
     let stopped = false;
@@ -289,6 +477,9 @@ function OtaPanel({
   }
 
   const release = releases.find((item) => item.id === selected);
+  const releaseIssue = release
+    ? releaseCompatibilityIssue(release, device)
+    : "";
   function activationBlock() {
     if (!fresh || pollError)
       return "Chờ đồng bộ lại trạng thái kit trước khi kích hoạt.";
@@ -305,8 +496,12 @@ function OtaPanel({
       return "Kit đang trong quá trình cập nhật OTA.";
     if (device.ota_state !== "ready") return "Kit chưa cho phép kích hoạt OTA.";
     if (!jobsLoaded) return "Đang kiểm tra các phiên cập nhật…";
+    if (cooldownRemainingS > 0)
+      return `Kit vừa lỗi OTA; chờ thêm ${formatCooldown(cooldownRemainingS)} để thử lại.`;
     if (release && release.version === device.app_version)
       return "Kit đang chạy phiên bản này. Hãy chọn phiên bản khác.";
+    if (releaseIssue)
+      return `Bản firmware không tương thích: ${releaseIssue}.`;
     return "";
   }
   const blocked = activationBlock();
@@ -362,12 +557,18 @@ function OtaPanel({
       <div className="section-block">
         <div className="section-head">
           <h3 className="section-title">Cập nhật firmware</h3>
-          {(device.app_version || device.running_partition) && (
+          {(device.app_version ||
+            device.running_partition ||
+            device.profile ||
+            device.security_floor !== undefined) && (
             <span className="section-count">
               {[
                 device.app_version && `Đang chạy: ${device.app_version}`,
                 device.running_partition &&
                   `Phân vùng: ${device.running_partition}`,
+                `Profile: ${device.profile ?? "chưa rõ"}`,
+                device.security_floor !== undefined &&
+                  `Sàn: ${device.security_floor}`,
               ]
                 .filter(Boolean)
                 .join(" · ")}
@@ -446,17 +647,50 @@ function OtaPanel({
                         ? "Chọn một phiên bản"
                         : "Chưa có firmware đã lưu"}
                 </option>
-                {releases.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.version} · {item.size.toLocaleString("vi-VN")} byte
-                  </option>
-                ))}
+                {releases.map((item) => {
+                  const issue = releaseCompatibilityIssue(item, device);
+                  const meta = [
+                    item.profile ? `profile ${item.profile}` : null,
+                    item.floor !== null && item.floor !== undefined
+                      ? `sàn ${item.floor}`
+                      : null,
+                    `${item.size.toLocaleString("vi-VN")} byte`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
+                  return (
+                    <option
+                      key={item.id}
+                      value={item.id}
+                      disabled={Boolean(issue)}
+                      className={issue ? "ota-option-incompatible" : undefined}
+                    >
+                      {item.version} · {meta}
+                      {issue ? ` — ${issue}` : ""}
+                    </option>
+                  );
+                })}
               </select>
             </div>
             {release && (
               <p className="ota-digest">
-                SHA-256 của bản chọn
+                Thông tin bản chọn
+                <code>
+                  {release.profile ?? "chưa rõ"} · sàn{" "}
+                  {release.floor ?? "chưa rõ"}
+                </code>
+                <span style={{ display: "block", marginTop: "6px" }}>
+                  SHA-256 của bản chọn
+                </span>
                 <code>{release.sha256}</code>
+                {release.signer_digest && (
+                  <>
+                    <span style={{ display: "block", marginTop: "6px" }}>
+                      Digest khóa ký SBv2
+                    </span>
+                    <code>{release.signer_digest}</code>
+                  </>
+                )}
               </p>
             )}
             {blocked && (
@@ -533,6 +767,9 @@ function OtaPanel({
                 {job.error_code && (
                   <span className="sub-text">
                     Mã lỗi <code className="mono">{job.error_code}</code>
+                    {otaErrorLabels[job.error_code]
+                      ? ` — ${otaErrorLabels[job.error_code]}`
+                      : ""}
                   </span>
                 )}
               </li>
@@ -951,11 +1188,9 @@ function Dashboard({
               }
               className="tab-panel"
             >
-              {compact && currentMore?.id === "face" && (
-                <h3 className="section-title">{currentMore.label}</h3>
-              )}
               {effectiveTab === "overview" && (
                 <OverviewPanel
+                  online={fresh && device.presence === "online"}
                   key={device.id}
                   deviceId={device.id}
                   endSession={endSession}
@@ -1010,6 +1245,18 @@ function Dashboard({
                       <div className="meta-pair">
                         <dt>OTA</dt>
                         <dd className="mono">{device.ota_state}</dd>
+                      </div>
+                    )}
+                    {device.profile && (
+                      <div className="meta-pair">
+                        <dt>Profile</dt>
+                        <dd className="mono">{device.profile}</dd>
+                      </div>
+                    )}
+                    {device.security_floor !== undefined && (
+                      <div className="meta-pair">
+                        <dt>Sàn bảo mật</dt>
+                        <dd className="mono">{device.security_floor}</dd>
                       </div>
                     )}
                     <div className="meta-pair">

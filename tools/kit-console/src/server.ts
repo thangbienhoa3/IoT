@@ -16,22 +16,46 @@ import {
 } from "./auth.ts";
 import type { FastifyRequest } from "fastify";
 import type { Command } from "./store.ts";
-import { Ota, otaMaxSize, type OtaOptions } from "./ota.ts";
+import {
+  loadOtaAllowedSigners,
+  Ota,
+  OtaCooldownError,
+  otaMaxSize,
+  type OtaOptions,
+} from "./ota.ts";
+import { parseTotpKey } from "./totp.ts";
 
 const errorMessages: Record<string, string> = {
   OTA_NOT_FOUND: "Không tìm thấy bản firmware hoặc liên kết tải đã hết hạn.",
   OTA_DISABLED: "OTA chưa bật hoặc kit chưa sẵn sàng cập nhật.",
   OTA_BUSY: "Kit đang có một lượt cập nhật firmware.",
+  BODY_TOO_LARGE: "Dữ liệu gửi lên vượt quá kích thước cho phép.",
   OTA_SIZE_INVALID: "Kích thước ảnh firmware không hợp lệ.",
   OTA_SHA256_MISMATCH: "SHA-256 của ảnh không khớp.",
-  OTA_IMAGE_INCOMPATIBLE: "Ảnh firmware thiếu hỗ trợ MQTT và tự kiểm rollback.",
+  OTA_IMAGE_INCOMPATIBLE:
+    "Ảnh firmware không tương thích (thiếu descriptor v2 hoặc lệch profile của kit).",
+  OTA_SIGNATURE_MISSING: "Ảnh firmware thiếu khối chữ ký Secure Boot v2.",
+  OTA_SIGNER_UNKNOWN: "Khóa ký firmware không nằm trong danh sách cho phép.",
+  OTA_DOWNGRADE_REJECTED:
+    "Bản firmware có sàn bảo mật thấp hơn bản đang chạy trên kit.",
+  OTA_COOLDOWN:
+    "Kit vừa gặp lỗi OTA; hãy chờ hết 5 phút trước khi thử lại.",
+  OTA_IMAGE_VALIDATION_FAILED:
+    "Kit không xác thực được ảnh firmware (chữ ký hoặc cấu trúc ảnh lỗi).",
+  OTA_SIGNING_CONFIG_INVALID: "Cấu hình danh sách khóa ký OTA không hợp lệ.",
+  OTA_SKIP_PRECHECK_FORBIDDEN_IN_PRODUCTION:
+    "Không được bật KIT_OTA_SKIP_PRESENCE_PRECHECK trong môi trường production.",
   OTA_CHIP_INVALID: "Tệp cần là ảnh ứng dụng ESP32-S3.",
   OTA_VERSION_INVALID:
     "Phiên bản phải khớp với phiên bản nhúng trong ảnh firmware.",
   OTA_VERSION_RUNNING: "Kit đang chạy phiên bản này.",
   OTA_STORAGE_FULL: "Kho firmware đã đầy.",
   UNAUTHORIZED:
-    "Tên đăng nhập hoặc mật khẩu không đúng, hoặc phiên đã hết hạn.",
+    "Tên đăng nhập, mật khẩu hoặc mã xác thực không đúng, hoặc phiên đã hết hạn.",
+  TOTP_SETUP_EXPIRED: "Mã QR đã hết hạn hoặc bị thay thế. Hãy đăng nhập lại.",
+  TOTP_REQUIRED: "Nhập mã xác thực 6 chữ số từ ứng dụng xác thực.",
+  TOTP_ENROLL_REQUIRED:
+    "Hãy mở trang HTTPS để bật Google Authenticator. Nếu vẫn gặp lỗi, nhờ quản trị viên kiểm tra KIT_TOTP_KEY hoặc dùng totp-enroll.",
   ORIGIN_INVALID: "Nguồn của yêu cầu không khớp địa chỉ Kit Console.",
   CSRF_INVALID: "Mã bảo vệ của phiên không hợp lệ. Hãy tải lại trang.",
   FORBIDDEN: "Tài khoản của bạn không có quyền quản lý kit này.",
@@ -125,7 +149,13 @@ export async function createServer(options: {
   trustProxy?: boolean;
   sessionSeconds?: number;
   ota?: OtaOptions;
+  totpKey?: string;
 }) {
+  const skipPresencePrecheck =
+    options.ota?.skipPresencePrecheck ??
+    process.env.KIT_OTA_SKIP_PRESENCE_PRECHECK === "1";
+  if (skipPresencePrecheck && process.env.NODE_ENV === "production")
+    throw new Error("OTA_SKIP_PRECHECK_FORBIDDEN_IN_PRODUCTION");
   const origin = options.origin ?? "http://localhost:8080";
   const parsedOrigin = new URL(origin);
   if (
@@ -150,7 +180,7 @@ export async function createServer(options: {
   const app = Fastify({
     logger: false,
     bodyLimit: 4096,
-    trustProxy: options.trustProxy ?? false,
+    trustProxy: options.trustProxy ? "loopback" : false,
   });
   // Web chỉ tải tài nguyên cùng origin (không CDN); data: cho font/ảnh nhỏ Vite có thể inline.
   app.addHook("onRequest", async (_req, reply) => {
@@ -214,20 +244,35 @@ export async function createServer(options: {
   });
   try {
     const ota = options.ota
-      ? new Ota(store, options.ota, service.now)
+      ? new Ota(
+          store,
+          {
+            ...options.ota,
+            allowedSigners:
+              options.ota.allowedSigners ??
+              (store.schemaVersion >= 11 ? loadOtaAllowedSigners() : []),
+            skipPresencePrecheck,
+          },
+          service.now,
+        )
       : undefined;
     if (service.mqtt) service.mqtt.ota = ota;
     app.addContentTypeParser(
       "application/octet-stream",
-      { parseAs: "buffer", bodyLimit: otaMaxSize },
+      { parseAs: "buffer" },
       (_req, body, done) => done(null, body),
     );
+    const rawTotpKey =
+      "totpKey" in options ? options.totpKey : process.env.KIT_TOTP_KEY;
+    const totpKey = rawTotpKey ? parseTotpKey(rawTotpKey) : undefined;
     const auth = new AdminAuth(
       store,
       (op) => service.run(op),
       sessionSeconds,
       options.now,
+      totpKey,
     );
+    await auth.assertReady(store.schemaVersion);
     const sessions = new WeakMap<
       FastifyRequest,
       { token: string; session: AdminSession }
@@ -239,7 +284,7 @@ export async function createServer(options: {
         throw new Error("ORIGIN_INVALID");
     };
     await app.register(websocket, { options: { maxPayload: 4096 } });
-    app.setErrorHandler((error, _req, reply) => {
+    app.setErrorHandler((error, req, reply) => {
       const code =
         error instanceof StorageError
           ? "STORAGE_UNAVAILABLE"
@@ -252,8 +297,12 @@ export async function createServer(options: {
         OTA_DISABLED: 409,
         OTA_BUSY: 409,
         OTA_VERSION_RUNNING: 409,
+        OTA_DOWNGRADE_REJECTED: 409,
+        OTA_COOLDOWN: 429,
         OTA_STORAGE_FULL: 507,
         UNAUTHORIZED: 401,
+        TOTP_REQUIRED: 401,
+        TOTP_ENROLL_REQUIRED: 403,
         FORBIDDEN: 403,
         MQTT_REGISTRATION_DISABLED: 403,
         ORIGIN_INVALID: 403,
@@ -289,11 +338,23 @@ export async function createServer(options: {
         OTA_PENDING_VERIFY: 409,
         USER_NOT_FOUND: 404,
       };
-      if ((error as { code?: string }).code === "FST_ERR_CTP_BODY_TOO_LARGE") {
-        reply.code(413).send({
-          error: "OTA_SIZE_INVALID",
-          message: errorMessages.OTA_SIZE_INVALID,
+      if (error instanceof OtaCooldownError) {
+        const retryAfterS = Math.max(1, Math.ceil(error.retryAfterMs / 1000));
+        const minutes = Math.floor(retryAfterS / 60);
+        const seconds = retryAfterS % 60;
+        reply.header("Retry-After", String(retryAfterS));
+        reply.code(429).send({
+          error: "OTA_COOLDOWN",
+          retry_after_s: retryAfterS,
+          message: `Kit vừa gặp lỗi OTA; hãy chờ thêm ${minutes > 0 ? `${minutes} phút ` : ""}${seconds} giây trước khi thử lại.`,
         });
+        return;
+      }
+      if ((error as { code?: string }).code === "FST_ERR_CTP_BODY_TOO_LARGE") {
+        const sizeError = req.routeOptions.url === "/api/admin/ota/releases"
+          ? "OTA_SIZE_INVALID"
+          : "BODY_TOO_LARGE";
+        reply.code(413).send({ error: sizeError, message: errorMessages[sizeError] });
         return;
       }
       reply.code(statuses[code] ?? 400).send({
@@ -334,7 +395,14 @@ export async function createServer(options: {
     });
     app.post("/api/auth/login", { bodyLimit: 8192 }, async (req, reply) => {
       requireOrigin(req);
-      const { token, session } = await auth.login(req.ip, req.body);
+      if ((req.body as { setup?: unknown } | null)?.setup === true &&
+          (req.headers.origin !== origin ||
+           (parsedOrigin.protocol !== "https:" &&
+            !["localhost", "127.0.0.1", "[::1]"].includes(parsedOrigin.hostname))))
+        throw new Error("ORIGIN_INVALID");
+      const result = await auth.login(req.ip, req.body);
+      if ("qr" in result) return reply.send(result);
+      const { token, session } = result;
       return reply
         .header("Set-Cookie", cookie(token, sessionSeconds))
         .send(session);
@@ -420,7 +488,19 @@ export async function createServer(options: {
         service.run(async () => {
           const id = identifier(req.params.id);
           await store.requireOwner(accountId(req), id);
-          return { jobs: await requireOta().jobs(id) };
+          const feature = requireOta();
+          const [jobs, cooldown] = await Promise.all([
+            feature.jobs(id),
+            feature.cooldown(id),
+          ]);
+          return {
+            jobs,
+            cooldown_remaining_s:
+              cooldown.remainingMs > 0
+                ? Math.ceil(cooldown.remainingMs / 1000)
+                : 0,
+            cooldown_until: cooldown.until,
+          };
         }),
     );
     app.post<{ Params: { id: string } }>(
