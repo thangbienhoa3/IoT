@@ -1,4 +1,9 @@
 {
   "version": 1,
-  "allowed_signers": []
+  "allowed_signers": [
+    {
+      "key_id": "kit-ota-prod-v1",
+      "sha256_digest": "ca3ec5e7639b6da17e7dec22037c60d25005e1fe5b39b6c262f4b9642dcf325a"
+    }
+  ]
 }

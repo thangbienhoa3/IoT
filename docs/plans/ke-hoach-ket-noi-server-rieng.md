@@ -1053,3 +1053,11 @@ Cppcheck, Ruff, ShellCheck, kiểm tra repo, pinout, registry, bộ nhớ, host,
 Build và verify secure 0.1.0, host, pinout 2/2, bộ nhớ 11/11 và build web đạt. Giữ tắt kích hoạt OTA, không chuyển đổi NVS. Chưa thấy cổng kit, danh sách khóa trống, backend và tunnel đang dừng. Chưa ký, nạp hoặc nghiệm thu bản mới. Xem [phiếu kiểm tra](../tests/chot-kit-2026-12-21.md) và [kịch bản demo](../reports/tong-ket/on-demo.html).
 
 Tiếp theo cần kiểm tra đúng bo và ô khởi động, chuẩn bị khóa phát hành cùng bản sao mã hóa, ký rồi nạp qua UART. Xác minh schema 12, quyền và TOTP trước khi thử lại web với kit.
+
+### 23/12/2026 — Nạp bản secure đã ký, bật sẵn OTA
+
+- Nạp thử ảnh secure **chưa ký** làm kit khởi động lại liên tục: khi bật `CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT`, ESP-IDF gọi `abort()` nếu app đang chạy không có chữ ký. Đã nạp lại bản 17/12 (SHA-256 `85f8ba45…`), kit chạy bình thường. Đã thêm `scripts/check_signed_image.py` để script nạp từ chối ảnh chưa ký hoặc chữ ký hỏng trước khi chạm vào bo.
+- Đã sinh khóa RSA-3072 trên ổ APFS mã hóa ngoài repository, thêm digest công khai `kit-ota-prod-v1` vào `config/ota-signing.json`.
+- Build riêng profile secure 0.1.0 với `CONFIG_KIT_OTA_ALLOW_ACTIVATION=y`, verify đạt (`ota_activation: true`, `nvs_migration: false`). Ảnh đã ký 3.674.112 B, SHA-256 `ac4d42072d94580fcca751c9a594fdf79e85cd589d20a3d6ee4c3b84af446ef3`, nạp app-only vào `ota_0` đang VALID. `verify_flash` đạt, SHA-256 vùng bảo vệ giữ nguyên.
+- UART 60 giây: khởi động một lần, camera và Wi-Fi hoạt động, `oom_cnt=0`, `largest_internal=88.064 B`, cửa báo locked. Chưa đối chiếu presence trên máy chủ, chưa thử OTA ảnh đã ký, rollback, nhận diện hay ngõ ra.
+- Bước tiếp theo: xác nhận bản sao lưu USB của khóa, đưa Kit Console schema 12 lên máy chủ, kiểm tra presence báo `ready`, rồi thử một lượt OTA với phiên bản khác 0.1.0.
