@@ -17,8 +17,32 @@ from firmware_registry import FirmwareRegistry, read_json, relative_path
 MEMORY_LIMITS = {
     "sram_iram_used_bytes": {"max": 86016},
     "diram_free_bytes": {"min": 195000},
-    "app_free_bytes": {"min": 450000},
+    # Hạ từ 450000 do đệm MMU 64 KiB của ký app SBv2 + dự phòng sector chữ ký 4 KiB; vẫn chặn tràn sang 0x3a0000.
+    "app_free_bytes": {"min": 380000},
 }
+
+
+def verify_ota_image(profile, config, firmware, migration):
+    required = {"CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y",
+                "CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y",
+                "CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y",
+                "# CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES is not set"}
+    if required - config:
+        raise ValueError(f"Sai cấu hình ký OTA: {sorted(required - config)}")
+    descriptor = firmware[288:304]
+    magic = b"KITOTA2\0"
+    activation = "CONFIG_KIT_OTA_ALLOW_ACTIVATION=y" in config
+    if migration:
+        if profile != "secure" or descriptor.startswith(magic) or activation:
+            raise ValueError("Bản chuyển đổi NVS không được phép OTA")
+    else:
+        floor = int(next((line.split("=")[1] for line in config
+                          if line.startswith("CONFIG_KIT_OTA_SECURITY_FLOOR=")), "0"))
+        profile_id = {"mqtt": 1, "face": 2, "secure": 3}[profile]
+        if not 1 <= floor <= 255 or descriptor != magic + bytes([profile_id, floor]) + bytes(6):
+            raise ValueError("Sai descriptor KITOTA2, profile hoặc security_floor")
+    return {"ota_activation": activation, "nvs_migration": migration,
+            "app_signed_bytes": ((len(firmware) + 4095) // 4096 + 1) * 4096}
 
 
 def verify_face_config(build):
@@ -117,8 +141,12 @@ def main():
     firmware = image.read_bytes()
     python = idf_python(registry)
     limit = int(registry.sdk["ota_app_max_bytes"], 16)
-    memory = {"app_bytes": len(firmware), "app_partition_bytes": limit,
-              "app_free_bytes": limit - len(firmware)}
+    memory = {"app_bytes": len(firmware), "app_partition_bytes": limit}
+    if profile:
+        cache = (build / "CMakeCache.txt").read_text()
+        migration = bool(re.search(r"^KIT_NVS_MIGRATION_SHA256:[^=]+=.+$", cache, re.M))
+        memory.update(verify_ota_image(profile, config, firmware, migration))
+    memory["app_free_bytes"] = limit - memory.get("app_signed_bytes", len(firmware))
     violations = []
     if profile in ("face", "secure"):
         memory.update(face_memory_report(build, description, python))
@@ -126,7 +154,7 @@ def main():
         memory["memory_limits"] = MEMORY_LIMITS
         memory["memory_budget_status"] = "FAIL" if violations else "PASS"
         memory["memory_violations"] = violations
-    if not firmware or (profile not in ("face", "secure") and len(firmware) > limit):
+    if not firmware or (profile not in ("face", "secure") and memory["app_free_bytes"] < 0):
         raise SystemExit('App vượt phân vùng hoặc rỗng')
     result = subprocess.run([str(python), '-m', 'esptool', '--chip', registry.sdk['target'], 'image_info', '--version', '2', str(image)], check=True, capture_output=True, text=True)
     (output / f"image-info{suffix}.txt").write_text(result.stdout)

@@ -129,7 +129,7 @@ struct Ack {
     std::string id;
     uint64_t received = 0;
     Access access;
-    bool door;
+    bool door = false;
 };
 
 struct Shared {

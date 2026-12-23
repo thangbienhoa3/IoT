@@ -15,6 +15,8 @@ bool pending_verification();
 const char *partition();
 const char *version();
 const char *state();
+const char *profile();
+uint8_t security_floor();
 bool busy();
 void cancel();
 const char *preflight(const kit::mqtt::OtaCommand &command);

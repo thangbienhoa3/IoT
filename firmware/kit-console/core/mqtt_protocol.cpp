@@ -417,8 +417,16 @@ std::string ota_presence(std::string_view device, std::string_view boot, bool sy
 
 std::string ota_presence(std::string_view device, std::string_view boot, bool synced, int64_t now,
                          const char *partition, const char *version, const char *state,
-                         const FacePresence *face) {
+                         const FacePresence *face, const char *profile, uint8_t security_floor) {
     auto body = ota_presence(device, boot, synced, now, partition, version, state);
+    if (profile && security_floor >= 1 &&
+        (std::string_view(profile) == "mqtt" || std::string_view(profile) == "face" ||
+         std::string_view(profile) == "secure") &&
+        body.find("\"ota_state\":") != std::string::npos) {
+        body.pop_back();
+        body += ",\"profile\":" + quote(profile) +
+                ",\"security_floor\":" + std::to_string(security_floor) + "}";
+    }
     if (face && !name_of(face->health, store_health).empty() &&
         face->capacity == kDefaultMaxTemplates && face->count <= face->capacity &&
         valid_stamp(face->epoch, face->generation) && face->outbox_pending <= 32 &&
