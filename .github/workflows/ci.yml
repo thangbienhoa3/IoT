@@ -146,7 +146,7 @@ jobs:
 
       - name: Khôi phục cache component
         id: components
-        uses: actions/cache/restore@v4.2.4
+        uses: actions/cache/restore@v6.1.0
         with:
           path: |
             ${{ steps.paths.outputs.face }}/managed_components
@@ -155,7 +155,7 @@ jobs:
 
       - name: Khôi phục cache biên dịch
         id: ccache
-        uses: actions/cache/restore@v4.2.4
+        uses: actions/cache/restore@v6.1.0
         with:
           path: .local/ccache
           key: kit-face-ccache-v5.4.3-${{ runner.arch }}-${{ github.sha }}
@@ -195,7 +195,7 @@ jobs:
 
       - name: Lưu cache component
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && steps.components.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4.2.4
+        uses: actions/cache/save@v6.1.0
         with:
           path: |
             ${{ steps.paths.outputs.face }}/managed_components
@@ -251,7 +251,7 @@ jobs:
 
       - name: Lưu cache biên dịch
         if: ${{ !cancelled() && steps.summary.outputs.report != '' && steps.ccache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4.2.4
+        uses: actions/cache/save@v6.1.0
         with:
           path: .local/ccache
           key: ${{ steps.ccache.outputs.cache-primary-key }}
