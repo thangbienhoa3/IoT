@@ -4,12 +4,14 @@ Server dùng MariaDB >=10.6 qua driver `mariadb` 3.5.5, Node.js >=22.13, TypeScr
 
 ## Dùng Web Console
 
-Chọn kit ở đầu trang và kiểm tra mã cùng trạng thái kết nối. Mã dài tự xuống dòng. Trên điện thoại, mở **Thêm** để vào **Khuôn mặt**, **Cập nhật OTA** (nếu có) hoặc **Thiết bị**. Trình duyệt chưa hỗ trợ Popover API dùng các tab ở đầu trang.
+Chọn kit ở menu bên trái và kiểm tra trạng thái kết nối. Trên màn hình hẹp hơn 1024px, dùng thanh điều hướng dưới; mở **Thêm** để chọn kit, vào **Cập nhật OTA** (nếu có), **Thiết bị** hoặc đăng xuất.
 
 | Tab | Dùng để | Lưu ý |
 | --- | --- | --- |
 | Tổng quan | Xem trạng thái kit, biểu đồ và 5 sự kiện gần nhất | Cảnh báo khi kit mất kết nối: số liệu đã lưu có thể thiếu sự kiện mới. Khi tải lỗi, nhấn **Thử lại** hoặc chờ 10 giây |
 | Lịch sử ra vào | Tra từng lượt, lọc theo ngày, loại sự kiện, người | Giữ bộ lọc khi tải lỗi. Nếu ô **Người** bị vô hiệu hóa, chọn **Tải lại danh sách**. Tự tải lại sau 5 giây khi trang đang hiển thị |
+| Khuôn mặt | Xem kho mẫu, thêm người, đăng ký và xóa mẫu | Chọn một người trong danh sách để xem các góc đã lưu |
+| Cửa | Mở, khóa cửa, xem lịch sử lệnh, bật tự mở và cấp quyền | Mở khóa phải nhập `MO-CUA`, kể cả từ **Tổng quan** |
 | Cập nhật OTA | Lưu tệp firmware và kích hoạt cập nhật | Lưu được khi kit ngoại tuyến. Để kích hoạt, chọn phiên bản khác bản đang chạy và đợi kit trực tuyến, sẵn sàng cập nhật |
 | Thiết bị | Xem IP, giao thức, firmware, phân vùng, Boot ID, lần liên lạc cuối; ghép nối kit | Chỉ hiện trường có dữ liệu |
 
@@ -19,6 +21,7 @@ Quy tắc đọc số liệu:
 - **Sự kiện gần nhất** lấy tối đa 5 dòng từ 20 sự kiện mới nhất. Các lượt mở thành công bằng khuôn mặt của cùng ID, cùng thời lượng, cùng ngày và cách nhau trong 30 giây tính từ lượt mới nhất được gộp thành một dòng, hiển thị giờ của lượt mới nhất. Xem từng lượt trong **Lịch sử ra vào**. Lệnh chưa xác nhận vẫn hiện riêng.
 - Thời lượng mở lấy từ lệnh, không phải số đo thực tế.
 - Biểu đồ **Tổng quan** có bảng số liệu theo giờ hoặc ngày bên dưới. Khi màn hình hẹp hoặc chữ lớn, biểu đồ chỉ hiện một số nhãn thời gian. Dùng Enter hoặc chạm để mở bảng xem đủ các mốc.
+- **Xuất Excel** trong **Lịch sử ra vào** lấy mọi sự kiện khớp bộ lọc, không chỉ trang đang xem. Nếu có hơn khoảng 100.000 sự kiện, chọn khoảng ngày ngắn hơn. File có tên người ra vào, chỉ gửi cho người cần xem.
 - Giao diện dùng phông chữ hệ thống, không cần tải font từ Internet.
 
 ## Chạy local

@@ -1,13 +1,13 @@
-import { useEffect, useId, useState } from "react";
-import { api, atTime, dayVN, timeVN, errorText, pollVisible } from "./api.js";
-import { AlertCircleIcon, FaceIcon, MonitorIcon } from "./icons.js";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import {
-  type AccessItem,
-  resultLabels,
   reasonText,
+  resultLabels,
   typeLabels,
   who,
-} from "./access-panel.js";
+  type AccessItem,
+} from "./access-labels.js";
+import { api, atTime, dayVN, errorText, pollVisible, timeVN } from "./api.js";
+import { Alert, Badge, Button, Card, CardHead, PageHead, Segmented, Skeleton, Sub, cx } from "./ui.js";
 
 type Range = "today" | "7d" | "30d";
 type Point = {
@@ -30,16 +30,16 @@ type Stats = {
   }[];
 };
 
-const ranges: [Range, string][] = [
+const ranges: readonly (readonly [Range, string])[] = [
   ["today", "Hôm nay"],
   ["7d", "7 ngày"],
   ["30d", "30 ngày"],
 ];
 // Thứ tự chồng cố định từ dưới lên; màu đã kiểm tra CVD (green–blue–orange).
 const stack = [
-  { key: "recognized", label: "Nhận diện đúng", cls: "seg-recognized" },
-  { key: "remote", label: "Mở từ xa", cls: "seg-remote" },
-  { key: "stranger", label: "Người lạ, không chắc chắn", cls: "seg-stranger" },
+  { key: "recognized", label: "Nhận diện đúng", cls: "bg-ok" },
+  { key: "remote", label: "Mở từ xa", cls: "bg-info" },
+  { key: "stranger", label: "Người lạ, không chắc chắn", cls: "bg-alert" },
 ] as const;
 const value = (p: Point, key: (typeof stack)[number]["key"]) =>
   key === "stranger" ? p.unknown + p.ambiguous : p[key];
@@ -51,15 +51,10 @@ function tick(p: Point, bucket: Stats["bucket"]) {
     : dayVN(d).slice(0, 5);
 }
 
-// Hai đầu trục luôn hiện. CSS bật thêm mốc khi đủ chỗ.
-function tickDensity(index: number, count: number) {
-  if (index === Math.floor(count / 2)) return "middle";
-  if (
-    count > 7 &&
-    (index === Math.floor(count / 4) || index === Math.floor((3 * count) / 4))
-  )
-    return "quarter";
-  return "other";
+// Cột hẹp nên chỉ ghi vài mốc; điện thoại ghi thưa hơn.
+function tickClass(index: number, count: number) {
+  const [wide, narrow] = count > 24 ? [5, 10] : count > 7 ? [3, 6] : [1, 1];
+  return index % wide ? "invisible" : index % narrow ? "max-md:invisible" : "";
 }
 
 function recentGroups(items: AccessItem[]) {
@@ -89,12 +84,7 @@ function recentGroups(items: AccessItem[]) {
 
 function RecentEvent({ item, count }: { item: AccessItem; count: number }) {
   const remote = item.type === "remote";
-  const warning = ["unconfirmed", "failed", "denied", "rejected"].includes(
-    item.result,
-  );
-  const Icon = warning ? AlertCircleIcon : remote ? MonitorIcon : FaceIcon;
-  const tone = warning ? "warning" : remote ? "remote" : item.result;
-  const [result] = resultLabels[item.result];
+  const [result, tone] = resultLabels[item.result];
   const name = remote
     ? (item.actor ?? "Tài khoản đã xóa")
     : item.type === "recognized"
@@ -106,34 +96,26 @@ function RecentEvent({ item, count }: { item: AccessItem; count: number }) {
   const [time, date] = atTime(item.at).split(" ");
   const today = dayVN(new Date(item.at)) === dayVN(new Date());
   const uncertain = item.result === "unconfirmed";
-  let detail = result;
-  if (item.result === "opened" && duration)
-    detail = remote ? duration : "Mở " + duration;
-  if (uncertain) detail = duration ? "Yêu cầu " + duration : "";
+  let detail = "";
+  if (item.result === "opened" && duration) detail = remote ? duration : "Mở " + duration;
+  if (uncertain && duration) detail = "Yêu cầu " + duration;
   return (
-    <li className={`recent-${tone}`}>
-      <span className="recent-icon">
-        <Icon width={19} height={19} />
-      </span>
-      <div>
-        <strong>{uncertain ? result : name}</strong>
-        {remote && !uncertain && (
-          <span className="recent-role"> (quản trị)</span>
-        )}
-        {count > 1 && <span className="recent-count">×{count}</span>}
-        <span className="sub-text">
+    <li className="grid grid-cols-[4.25rem_minmax(0,1fr)_auto] items-center gap-x-3 border-t border-line py-2.5 first:border-0">
+      <time className="text-muted" dateTime={item.at}>
+        {time}
+        {!today && <Sub>{date}</Sub>}
+      </time>
+      <div className="min-w-0 wrap-anywhere">
+        <strong className="font-semibold">{name}</strong>
+        {remote && <span className="text-muted"> (quản trị)</span>}
+        {count > 1 && <span className="text-muted"> ×{count}</span>}
+        <Sub>
           {remote ? "Mở từ xa" : "Khuôn mặt"}
           {detail && " · " + detail}
-          {uncertain && " · " + name}
-        </span>
-        {item.reason && (
-          <span className="sub-text">{reasonText(item.reason)}</span>
-        )}
+        </Sub>
+        {item.reason && <Sub>{reasonText(item.reason)}</Sub>}
       </div>
-      <time className="tabular" dateTime={item.at}>
-        {time}
-        {!today && <span className="sub-text">{date}</span>}
-      </time>
+      <Badge tone={tone}>{result}</Badge>
     </li>
   );
 }
@@ -142,12 +124,15 @@ export function OverviewPanel({
   deviceId,
   online,
   endSession,
+  onOpenHistory,
+  children,
 }: {
   deviceId: string;
   online: boolean;
   endSession: () => void;
+  onOpenHistory?: () => void;
+  children?: ReactNode;
 }) {
-  const heading = useId();
   const chartHeading = useId();
   const [range, setRange] = useState<Range>("today");
   const [stats, setStats] = useState<{ key: string; value: Stats }>();
@@ -190,144 +175,90 @@ export function OverviewPanel({
   );
   const rangeLabel = ranges.find(([r]) => r === range)![1].toLowerCase();
 
-  return (
-    <section className="overview" aria-labelledby={heading}>
-      <div className="section-head">
-        <h3 id={heading} className="section-title">
-          Tổng quan ra vào
-        </h3>
-        <div className="segmented" role="group" aria-label="Khoảng thời gian">
-          {ranges.map(([r, label]) => (
-            <button
-              key={r}
-              type="button"
-              className="segmented-btn"
-              aria-pressed={range === r}
-              onClick={() => setRange(r)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
+  const metrics = data && [
+    ["Nhận diện đúng", data.totals.recognized, ""],
+    ["Tự mở cửa", data.totals.opened, "text-ok"],
+    ["Người lạ, không chắc chắn", data.totals.unknown + data.totals.ambiguous, "text-alert"],
+    ["Mở từ xa", data.totals.remote, ""],
+  ] as const;
+  const busiest = Math.max(1, ...(data?.top_users.map((u) => u.count) ?? []));
 
+  return (
+    <>
+      <PageHead title="Tổng quan">
+        <Segmented label="Khoảng thời gian" options={ranges} value={range} onChange={setRange} />
+      </PageHead>
       {!online && (data || recent) && (
-        <p role="status" className="alert alert-warn">
-          Chưa có kết nối mới với kit. Số liệu đã lưu có thể thiếu các sự kiện gần đây.
-        </p>
+        <Alert tone="warn" title="Kit chưa có kết nối mới">
+          Số liệu đã lưu có thể thiếu các sự kiện gần đây.
+        </Alert>
       )}
+      {children}
       {error && (
-        <div role="alert" className="alert alert-error access-error">
-          <span className="alert-content">
-            <AlertCircleIcon />
-            <span>{error} Trang sẽ tự thử lại sau 10 giây.</span>
-          </span>
-          <button type="button" className="btn btn-secondary btn-sm"
-            onClick={() => { setError(""); setRetry(n => n + 1); }}>
-            Thử lại
-          </button>
-        </div>
+        <Alert
+          tone="error"
+          action={<Button onClick={() => { setError(""); setRetry((n) => n + 1); }}>Thử lại</Button>}
+        >
+          {error} Trang sẽ tự thử lại sau 10 giây.
+        </Alert>
       )}
-      {!data ? (
-        !error && (
-          <div
-            className="skeleton-stack"
-            role="status"
-            aria-busy="true"
-            aria-label="Đang tải số liệu ra vào"
-          >
-            <div className="skeleton" />
-            <div className="skeleton" />
-          </div>
-        )
+      {!data || !metrics ? (
+        !error && <Card><Skeleton label="Đang tải số liệu ra vào" rows={8} /></Card>
       ) : (
         <>
-          <dl className="metric-grid">
-            <div className="metric-cell">
-              <dt>Nhận diện đúng</dt>
-              <dd className="tabular">{data.totals.recognized}</dd>
-            </div>
-            <div className="metric-cell">
-              <dt>Tự mở cửa</dt>
-              <dd className="tabular metric-ok">{data.totals.opened}</dd>
-            </div>
-            <div className="metric-cell">
-              <dt>Người lạ, không chắc chắn</dt>
-              <dd
-                className={`tabular${data.totals.unknown + data.totals.ambiguous ? " metric-warn" : ""}`}
-              >
-                {data.totals.unknown + data.totals.ambiguous}
-              </dd>
-            </div>
-            <div className="metric-cell">
-              <dt>Mở từ xa</dt>
-              <dd className="tabular">{data.totals.remote}</dd>
-            </div>
-          </dl>
-
-          <div className="overview-chart">
-            <h4 id={chartHeading} className="subhead">
-              Tần suất ra vào {rangeLabel}
-              <span className="sub-text">
-                {data.bucket === "hour"
-                  ? "Số lượt theo giờ"
-                  : "Số lượt theo ngày"}
-              </span>
-            </h4>
+          <Card>
+            <dl className="mb-6 grid grid-cols-2 gap-4 border-b border-line pb-5 lg:grid-cols-4">
+              {metrics.map(([label, count, color]) => (
+                <div key={label} className="flex flex-col justify-between">
+                  <dt className="text-sm text-muted">{label}</dt>
+                  <dd className={cx("text-[1.75rem] leading-tight font-semibold", count > 0 && color)}>{count}</dd>
+                </div>
+              ))}
+            </dl>
+            <CardHead id={chartHeading} title={data.bucket === "hour" ? "Số lượt theo giờ" : "Số lượt theo ngày"}>
+              <ul aria-hidden="true" className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted">
+                {stack.map((s) => (
+                  <li key={s.key} className="flex items-center gap-1.5">
+                    <span className={cx("size-2.5 rounded-xs", s.cls)} />
+                    {s.label}
+                  </li>
+                ))}
+              </ul>
+            </CardHead>
             {stack.every((s) => data.series.every((p) => !value(p, s.key))) ? (
-              <p className="hint">
-                Chưa có sự kiện ra vào nào{" "}
-                {range === "today" ? "hôm nay" : `trong ${rangeLabel}`}.
+              <p className="text-muted">
+                Chưa có sự kiện ra vào nào {range === "today" ? "hôm nay" : `trong ${rangeLabel}`}.
               </p>
             ) : (
               <>
-                <ul className="chart-legend" aria-hidden="true">
-                  {stack.map((s) => (
-                    <li key={s.key}>
-                      <span className={`legend-swatch ${s.cls}`} />
-                      {s.label}
-                    </li>
-                  ))}
-                </ul>
-                <div
-                  className="chart"
-                  role="img"
-                  aria-labelledby={chartHeading}
-                  aria-describedby={`${chartHeading}-desc`}
-                >
-                  <span className="chart-max tabular" aria-hidden="true">
-                    {max}
-                  </span>
-                  <div className="chart-plot" data-range={range}>
+                <div role="img" aria-labelledby={chartHeading} aria-describedby={`${chartHeading}-desc`}>
+                  <div className="text-xs text-muted" aria-hidden="true">Cao nhất {max} lượt</div>
+                  <div className="mt-1 flex h-48 items-stretch gap-1 md:gap-2">
                     {data.series.map((p, i) => {
-                      const total = stack.reduce(
-                        (n, s) => n + value(p, s.key),
-                        0,
-                      );
+                      const total = stack.reduce((n, s) => n + value(p, s.key), 0);
                       const label = tick(p, data.bucket);
-                      const title = `${label}: ${stack
-                        .map((s) => `${s.label} ${value(p, s.key)}`)
-                        .join(", ")}`;
                       return (
-                        <div key={p.t} className="chart-col" title={title}>
-                          <div
-                            className="chart-bar"
-                            style={{ height: `${(total / max) * 100}%` }}
-                          >
-                            {stack.map((s) =>
-                              value(p, s.key) ? (
-                                <span
-                                  key={s.key}
-                                  className={`chart-seg ${s.cls}`}
-                                  style={{ flexGrow: value(p, s.key) }}
-                                />
-                              ) : null,
-                            )}
+                        <div
+                          key={p.t}
+                          className="flex min-w-0 flex-1 flex-col"
+                          title={`${label}: ${stack.map((s) => `${s.label} ${value(p, s.key)}`).join(", ")}`}
+                        >
+                          <div className="flex flex-1 flex-col justify-end border-b border-edge">
+                            <div className="flex flex-col-reverse gap-0.5" style={{ height: `${(total / max) * 100}%` }}>
+                              {stack.map((s) =>
+                                value(p, s.key) ? (
+                                  <span
+                                    key={s.key}
+                                    className={cx("min-h-0.5 basis-0 rounded-xs", s.cls)}
+                                    style={{ flexGrow: value(p, s.key) }}
+                                  />
+                                ) : null,
+                              )}
+                            </div>
                           </div>
                           <span
-                            className="chart-tick"
                             aria-hidden="true"
-                            data-density={tickDensity(i, data.series.length)}
+                            className={cx("chart-tick flex h-6 justify-center pt-1 text-xs whitespace-nowrap text-muted", tickClass(i, data.series.length))}
                           >
                             {label}
                           </span>
@@ -336,35 +267,25 @@ export function OverviewPanel({
                     })}
                   </div>
                 </div>
-                <details className="chart-data">
-                  <summary>
+                <details className="mt-3">
+                  <summary className="flex min-h-11 w-max items-center font-semibold text-ok">
                     Xem số liệu theo {data.bucket === "hour" ? "giờ" : "ngày"}
                   </summary>
-                  <div
-                    className="table-wrap table-wrap-scroll"
-                    tabIndex={0}
-                    role="region"
-                    aria-labelledby={chartHeading}
-                  >
-                    <table className="tabular">
-                      <thead>
+                  <div tabIndex={0} role="region" aria-labelledby={chartHeading} className="max-h-80 overflow-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="sticky top-0 bg-white">
                         <tr>
-                          <th scope="col">
-                            {data.bucket === "hour" ? "Giờ" : "Ngày"}
-                          </th>
-                          {stack.map((s) => (
-                            <th scope="col" key={s.key}>
-                              {s.label}
-                            </th>
+                          {[data.bucket === "hour" ? "Giờ" : "Ngày", ...stack.map((s) => s.label)].map((h) => (
+                            <th key={h} scope="col" className="border-b border-line py-2 pr-3 align-bottom text-xs font-medium text-muted">{h}</th>
                           ))}
                         </tr>
                       </thead>
                       <tbody>
                         {data.series.map((p) => (
                           <tr key={p.t}>
-                            <th scope="row">{tick(p, data.bucket)}</th>
+                            <th scope="row" className="border-b border-line py-1.5 pr-3 font-normal text-muted">{tick(p, data.bucket)}</th>
                             {stack.map((s) => (
-                              <td key={s.key}>{value(p, s.key)}</td>
+                              <td key={s.key} className="border-b border-line py-1.5 pr-3">{value(p, s.key)}</td>
                             ))}
                           </tr>
                         ))}
@@ -376,45 +297,50 @@ export function OverviewPanel({
             )}
             <p id={`${chartHeading}-desc`} className="sr-only">
               Tổng {data.totals.recognized} lượt nhận diện đúng,{" "}
-              {data.totals.unknown + data.totals.ambiguous} lượt người lạ hoặc
-              không chắc chắn, {data.totals.remote} lượt mở từ xa. Mở bảng số
-              liệu dưới biểu đồ để xem từng mốc thời gian.
+              {data.totals.unknown + data.totals.ambiguous} lượt người lạ hoặc không chắc chắn,{" "}
+              {data.totals.remote} lượt mở từ xa. Mở bảng số liệu dưới biểu đồ để xem từng mốc thời gian.
             </p>
-          </div>
-
-          <div className="overview-split">
-            <div>
-              <h4 className="subhead">Sự kiện gần nhất</h4>
+          </Card>
+          <div className="grid items-start gap-3.5 lg:gap-5 xl:grid-cols-[2fr_1fr]">
+            <Card>
+              <CardHead title="Sự kiện gần nhất">
+                {onOpenHistory && (
+                  <button type="button" onClick={onOpenHistory} className="min-h-11 font-semibold text-ok hover:underline">
+                    Xem tất cả lịch sử
+                  </button>
+                )}
+              </CardHead>
               {!recent?.length ? (
-                <p className="hint">Chưa có sự kiện ra vào nào.</p>
+                <p className="text-muted">Chưa có sự kiện ra vào nào.</p>
               ) : (
-                <ul className="recent-list" aria-label="Sự kiện gần nhất">
+                <ul aria-label="Sự kiện gần nhất">
                   {recentGroups(recent).map(({ item, count }) => (
                     <RecentEvent key={item.ref_id} item={item} count={count} />
                   ))}
                 </ul>
               )}
-            </div>
-            <div className="overview-side">
-              <h4 className="subhead">Ra vào nhiều nhất</h4>
+            </Card>
+            <Card>
+              <CardHead title="Ra vào nhiều nhất" />
               {data.top_users.length === 0 ? (
-                <p className="hint">
-                  Chưa có lượt nhận diện đúng {rangeLabel}.
-                </p>
+                <p className="text-muted">Chưa có lượt nhận diện đúng {rangeLabel}.</p>
               ) : (
-                <ol className="rank-list">
+                <ol className="flex flex-col gap-4">
                   {data.top_users.map((u) => (
-                    <li key={u.user_id ?? "deleted"}>
-                      <span>{u.display_name ?? "Người đã xóa"}</span>
-                      <span className="tabular">{u.count} lượt</span>
+                    <li key={u.user_id ?? "deleted"} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5">
+                      <span className="wrap-anywhere">{u.display_name ?? "Người đã xóa"}</span>
+                      <span className="text-muted">{u.count} lượt</span>
+                      <span aria-hidden="true" className="col-span-2 h-1.5 rounded-full bg-hover">
+                        <span className="block h-1.5 rounded-full bg-ok" style={{ width: `${(u.count / busiest) * 100}%` }} />
+                      </span>
                     </li>
                   ))}
                 </ol>
               )}
-            </div>
+            </Card>
           </div>
         </>
       )}
-    </section>
+    </>
   );
 }

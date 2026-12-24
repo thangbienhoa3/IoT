@@ -1069,3 +1069,13 @@ Tiếp theo cần kiểm tra đúng bo và ô khởi động, chuẩn bị khóa
 - OTA qua Wi-Fi từ 0.1.0 (`ota_0`) sang 0.1.1 (`ota_1`), chỉ khác số phiên bản. Ảnh 3.674.112 B, SHA-256 `1377ccfb4a252b505bd496f0db3fbc42e8e665dbf502aa9cea69cd87acb9cc66`. UART ghi `app key digest == trusted key digest` và `Signature verified successfully`, khởi động `PENDING_VERIFY`, tự kiểm đạt sau 10,6 giây. Máy chủ báo completed sau 111 giây, kho mặt giữ 10 mẫu, epoch 8, generation 2.
 - Ô đang chạy là `ota_1`: không nạp UART vào `ota_0` để cập nhật cho đến khi OTA quay về `ota_0`.
 - Chưa thử trên bo: từ chối ảnh sai khóa hoặc hỏng chữ ký ở phía kit, rollback khi bản mới lỗi, chờ 5 phút sau lỗi OTA, mất điện khi đang ghi. Đã bật Always Use HTTPS trên Cloudflare, HTTP trả 301 sang HTTPS.
+
+### 24/12/2026 — Giao diện mới của Kit Console và xuất Excel
+
+- Viết lại `tools/kit-console/web/` bằng Tailwind 4 và Radix theo mẫu "Bảng quản trị" đã duyệt. Máy tính dùng menu dọc, dưới 1024px dùng thanh điều hướng dưới. API, luật mở cửa, 2FA và firmware giữ nguyên.
+- Thêm "Xuất Excel" ở Lịch sử ra vào: lấy mọi trang theo bộ lọc, giờ Việt Nam, tối đa khoảng 100.000 sự kiện mỗi lần. File tạo trong trình duyệt, máy chủ không lưu.
+- Kích hoạt OTA, xóa đăng ký kit và xác minh lùi kho dùng hộp thoại của trang.
+- Đã đạt: 15 kiểm thử giao diện, 275 kiểm thử backend với MariaDB tạm, ảnh 27 trạng thái ở 375px và 1440px dưới đúng CSP. Các kiểm thử giao diện dùng API giả lập.
+- Đã build vào `dist/` và chạy trên `iot.vuquangthang.xyz`. Bản cũ giữ tại `.local/kit-console-dist-truoc-giao-dien-moi-2026-12-24/`.
+- CSP chặn một thẻ `<style>` của Radix khi mở hộp thoại nên console có một dòng cảnh báo; khóa cuộn đã làm bằng CSS riêng.
+- Bước tiếp theo: đăng nhập trên trang thật, thử mở và khóa cửa, đăng ký khuôn mặt và OTA với kit.
