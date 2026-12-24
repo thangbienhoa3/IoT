@@ -1,0 +1,114 @@
+/* Lớp trình bày cho trang đọc dài (02, 03, 04). Nạp sau bao-cao.css và style riêng của trang; dùng lại token của báo cáo. */
+:root { color-scheme: light; }
+html { scroll-padding-top: 16px; scroll-behavior: auto; }
+body { background: #fff; font-size: 17px; line-height: 1.65; overflow-x: clip; }
+.page-toc { display: none; }
+.wrap { max-width: 1320px; margin: 0 auto; padding: 0 max(16px, 4vw); }
+
+/* Dải đầu trang: mục lục, hoặc lịch làm việc thật ở trang 04 */
+.top { background: var(--accent); color: #fff; padding: 16px 0 32px; }
+.topnav { border-color: #ffffff2e; }
+.topnav a, .topnav span, .nav-chapters a { color: #fff; }
+.nav-chapters a:hover { background: #ffffff2e; color: #fff; }
+.nav-chapters a[aria-current="page"] { background: #fff; color: var(--accent); border-color: #fff; }
+.top h1 { font-size: clamp(32px, 4.4vw, 48px); line-height: 1.08; margin: 0 0 12px; }
+.top p { margin: 0; max-width: 62ch; }
+.cal { margin-top: 26px; }
+.axis, .cal .row { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 16px; align-items: center; }
+.axis { font-size: 13px; }
+.axis div { grid-column: 2; position: relative; height: 22px; }
+.axis span { position: absolute; }
+.cal .row { min-height: 34px; color: #fff; text-decoration: none; font-size: 15px; border-top: 1px solid #ffffff2e; }
+.cal .row:hover b, .cal .row:focus-visible b { text-decoration: underline; }
+.cal .row b { font-weight: 500; }
+.track { position: relative; height: 14px; }
+.track i { position: absolute; height: 100%; min-width: 7px; background: #86b4d3; border-radius: 2px; }
+.say { font-size: 15px; padding: 7px 0; }
+.key .track i { background: #fff; }
+.cal .key b { font-weight: 700; }
+.top .note { font-size: 14px; margin-top: 14px; }
+.top a:focus-visible { outline: 2px solid #fff; }
+
+.facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px; padding: 22px 0; margin: 0; border-bottom: 1px solid var(--line); }
+.facts dt { font-size: 26px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.facts dd { margin: 4px 0 0; font-size: 14px; color: var(--muted); }
+
+/* Hai cột: danh sách chặng và nội dung */
+.read { display: grid; grid-template-columns: 216px minmax(0, 1fr); gap: 44px; padding-top: 32px; padding-bottom: 64px; }
+.rail { position: sticky; top: 20px; align-self: start; font-size: 15px; }
+.rail a { display: block; padding: 7px 12px; color: var(--ink); text-decoration: none; border-radius: 6px; line-height: 1.35; }
+.rail a:hover { background: var(--soft); }
+.rail a[aria-current] { background: var(--accent); color: #fff; font-weight: 600; }
+.btn { font: inherit; font-size: 15px; min-height: 44px; padding: 8px 14px; border: 1px solid var(--accent); border-radius: 6px; background: #fff; color: var(--accent); cursor: pointer; }
+.btn:hover { background: var(--accent-soft); }
+.btn:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rail .btn { margin-top: 14px; width: 100%; }
+
+main { max-width: none; margin: 0; padding: 0; }
+main p, main li { max-width: 68ch; }
+.stage[hidden] { display: none; }
+.all .stage + .stage { margin-top: 72px; }
+.stage h2 { font-size: clamp(26px, 3vw, 34px); line-height: 1.15; margin: 0; padding: 0; border: 0; }
+.stage .when { color: var(--muted); font-size: 15px; margin: 8px 0 0; }
+.stage .gist { font-size: clamp(19px, 2vw, 22px); line-height: 1.45; font-weight: 600; margin: 20px 0 24px; max-width: 46ch; color: var(--accent); }
+
+/* Ý định, Làm, Kết quả, Sự cố */
+.log, .log.card { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 0; border: 0; background: none; margin: 0 0 28px; }
+.log > div { background: #f4f4f1; border-radius: 8px; padding: 16px 18px; }
+.log > .kq { background: var(--ok-soft); }
+.log > .sc { background: var(--warn-soft); }
+.log > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.log dt { font-size: 15px; font-weight: 700; color: var(--ink); padding: 0; margin-bottom: 4px; }
+.log dd { font-size: 16px; line-height: 1.6; }
+.log dd p:last-child { margin: 0; }
+
+/* Phần tra cứu gập lại, mở ra khi cần */
+.more { border-top: 1px solid var(--line); }
+.stage > :not(.more) + .more { margin-top: 24px; }
+.more:last-of-type { border-bottom: 1px solid var(--line); }
+.more > summary { display: flex; gap: 14px; align-items: baseline; padding: 14px 0; cursor: pointer; font-weight: 600; font-size: 18px; list-style: none; }
+.more > summary::-webkit-details-marker { display: none; }
+.more > summary::before { content: "+"; flex: none; width: 16px; color: var(--accent); font-size: 22px; line-height: 1; }
+.more[open] > summary::before { content: "−"; }
+.more > summary:hover { color: var(--accent); }
+.more > summary small { margin-left: auto; font-weight: 400; font-size: 14px; color: var(--muted); white-space: nowrap; }
+.more > .in { padding: 0 0 24px; }
+.more .card { border: 0; padding: 0; border-radius: 0; margin-top: 18px; }
+.more .card:first-child { margin-top: 4px; }
+.more .in h3 { font-size: 17px; margin: 22px 0 8px; }
+table { font-size: 15px; line-height: 1.5; }
+th { background: none; font-size: 14px; }
+.callout, .callout.warn { border: 0; border-radius: 8px; }
+.caption, figcaption { font-size: 14px; }
+pre { font-size: 14px; }
+code { font-size: .88em; overflow-wrap: anywhere; }
+.more > summary > span { min-width: 0; }
+
+.ask { background: var(--accent-soft); border-radius: 8px; margin-top: 28px; padding: 4px 20px; }
+.ask summary { padding: 14px 0; font-weight: 600; cursor: pointer; }
+.ask p { margin: 0 0 16px; }
+.turn { display: flex; justify-content: space-between; gap: 12px; margin-top: 24px; flex-wrap: wrap; }
+.turn a { text-decoration: none; padding: 10px 0; }
+.turn a:hover { text-decoration: underline; }
+.pager { margin: 0 0 24px; }
+.src { max-width: none; font-size: 14px; color: var(--muted); border-top: 1px solid var(--line); padding: 20px 0 48px; }
+
+@media (max-width: 900px) {
+  .read { grid-template-columns: minmax(0, 1fr); gap: 24px; padding-top: 20px; }
+  html { scroll-padding-top: 76px; }
+  .rail { display: contents; }
+  .rail nav { position: sticky; top: 0; z-index: 1; display: flex; overflow-x: auto; gap: 6px; padding: 8px 0; background: #fff; font-size: 15px; }
+  .rail a { flex: none; padding: 11px 14px; background: var(--soft); }
+  .rail .btn { width: auto; margin: 0; justify-self: start; }
+}
+@media (max-width: 640px) {
+  body { font-size: 16px; }
+  .axis { display: none; }
+  .cal .row { grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 9px 0; }
+  .track { height: 8px; }
+  .say { padding: 0; }
+  .facts { grid-template-columns: 1fr 1fr; gap: 16px; }
+  .log, .log.card { grid-template-columns: minmax(0, 1fr); }
+  .more > summary small { display: none; }
+}
+@media print { .rail, .turn { display: none; } .read { display: block; } .stage[hidden] { display: block; } }

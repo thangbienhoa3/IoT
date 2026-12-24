@@ -47,26 +47,27 @@
     ol.legend-list { columns: 1; }
   }
 </style>
+<link rel="stylesheet" href="trang-doc.css">
 </head>
 <body>
-<main>
-  <nav class="topnav" aria-label="Điều hướng báo cáo">
-    <a href="index.html">← Mục lục báo cáo tổng kết</a>
-    <span class="muted">Trang 02/06</span>
-  </nav>
-
-  <h1>02. Thiết kế phần cứng</h1>
-  <p class="meta">Nguồn: <code>datasheet/</code>, ảnh chụp bo ngày 13/11/2026, <code>firmware/kit-console/main/board.hpp</code>, <code>door_output.cpp</code>, <code>partitions.csv</code>, <code>docs/benchmarks/vendor-kit.md</code>, sổ tiến độ <code>docs/plans/ke-hoach-ket-noi-server-rieng.md</code> và biên bản ngày 16/12 · Cập nhật 16/12/2026</p>
-  <p class="lead">Kit gồm bo chính ESP32-S3-N16R8 cắm trên bo đế tích hợp màn hình LCD, ampli loa, micro và mạch nguồn. Chip chỉ có vài trăm KiB RAM nội, phân vùng <code>ota_0</code> còn dư 50.752 B trên ngưỡng tối thiểu với bản secure, còn phần lớn chân GPIO đã nối cố định cho camera, màn hình và loa. Vì thế, firmware phải cắt kernel AI, nén âm thanh, tách thêm phân vùng lưu mẫu mặt và dùng đúng một chân trống còn lại (GPIO14) để kích khóa cửa. Trang này ghi lại cấu tạo kit, từng linh kiện ngoại vi, sơ đồ ghép nối và các điều chỉnh phần mềm đi kèm.</p>
-
-  <div class="kpis">
-    <div class="kpi"><b>16 MiB</b><span>flash, đã đọc lại trên bo (ESP32-S3 rev 0.2)</span></div>
-    <div class="kpi"><b>8 MiB</b><span>PSRAM, boot thật nhận đủ</span></div>
-    <div class="kpi"><b>50.752 B</b><span>phần dư trên ngưỡng 450.000 B của bản secure ngày 16/12</span></div>
-    <div class="kpi"><b>1</b><span>chân GPIO trống lộ ra ngoài (GPIO14), dùng cho khóa cửa</span></div>
-  </div>
-
-  <h2 id="muc-1">1. Toàn cảnh kit</h2>
+<header class="top" id="top"><div class="wrap">
+<nav class="topnav" aria-label="Điều hướng báo cáo"><a href="index.html">← Mục lục báo cáo tổng kết</a><span>Trang 02/06</span></nav>
+<h1>Thiết kế phần cứng</h1>
+<p>Kit gồm bo chính ESP32-S3-N16R8 cắm trên bo đế có sẵn màn hình LCD, ampli loa, micro và mạch nguồn. Phần lớn chân GPIO đã nối cố định, nên khóa cửa dùng GPIO14, chân trống duy nhất lộ ra ngoài.</p>
+<nav class="cal" aria-label="Các mục trong trang"></nav>
+<p class="note">Tên in đậm là mục cần thuộc khi bảo vệ. Các mục còn lại để tra cứu.</p>
+</div></header>
+<div class="wrap">
+<dl class="facts">
+<div><dt>16 MiB</dt><dd>flash, đã đọc lại trên bo (ESP32-S3 rev 0.2)</dd></div>
+<div><dt>8 MiB</dt><dd>PSRAM, boot thật nhận đủ</dd></div>
+<div><dt>500.752 B</dt><dd>ô OTA còn trống với bản secure ngày 16/12, ngưỡng hiện tại 380.000 B</dd></div>
+<div><dt>1</dt><dd>chân GPIO trống lộ ra ngoài (GPIO14), dùng cho khóa cửa</dd></div>
+</dl>
+<div class="read">
+<aside class="rail"><nav aria-label="Các mục"></nav><button class="btn" id="mo-het" type="button" aria-pressed="false">Mở toàn bộ trang</button></aside>
+<main id="noi-dung">
+<h2 id="muc-1">1. Toàn cảnh kit</h2>
   <p>Hai ảnh dưới chụp bo thật ngày 13/11/2026. Số trong vòng tròn khớp với bảng chú giải ngay bên dưới. Nhãn đầu cắm LCD, cổng pin và cổng loa được phủ nhãn tiếng Việt; riêng chữ <code>电源开关</code> in dọc nên ghi trong bảng đối chiếu.</p>
   <div class="card">
     <div class="photos">
@@ -166,7 +167,7 @@
     <p class="caption">Ảnh do chủ kit cung cấp ngày 16/12/2026. LED minh họa hai trạng thái điện. Tôi đối chiếu lệnh mở và khóa bằng nhật ký thiết bị và máy chủ, chưa thử với chốt thật.</p>
   </div>
 
-  <h2>2. Thông số</h2>
+  <h2 id="muc-2">2. Thông số</h2>
   <p>Cột trạng thái tách rõ phần đã kiểm chứng trên bo thật với phần chỉ tham chiếu từ trang nhà bán.</p>
   <div class="card table-wrap">
     <table>
@@ -185,7 +186,7 @@
     </table>
   </div>
 
-  <h2>3. Các linh kiện</h2>
+  <h2 id="muc-3">3. Các linh kiện</h2>
   <p>Phần này trình bày chi tiết sơ đồ chân của bo chính cùng từng nhóm linh kiện ngoại vi: màn hình, loa, cụm rơ-le khóa cửa, mạch hạ áp và cách thức ghép nối toàn hệ thống. Phần nào mới ở mức kế hoạch đều ghi rõ trạng thái để phân biệt với phần đã chạy trên bo.</p>
 
   <!-- 3.1 Sơ đồ chân -->
@@ -697,7 +698,7 @@
     <li><b>Báo giá trong nước:</b> cập nhật giá bán lẻ thực tế cho khóa từ, rơ-le và mạch buck vào bảng sau khi chọn nhà cung cấp.</li>
   </ol>
 
-  <h2>4. Bản đồ flash</h2>
+  <h2 id="muc-4">4. Bản đồ flash</h2>
   <p>Firmware gốc của nhà bán nạp ảnh gộp, ghi đè NVS và không dành chỗ lưu mẫu khuôn mặt. Dự án giữ nguyên vùng bảo vệ (bootloader, NVS), chỉ nạp app vào <code>ota_0</code>, đồng thời cắt 256 KiB cuối của <code>assets</code> làm phân vùng <code>face_store</code>.</p>
   <div class="card">
     <div class="chart">
@@ -754,7 +755,7 @@
   </div>
 
   <h2 id="muc-5">5. Ngân sách bộ nhớ</h2>
-  <p>CI kiểm tra kích thước ứng dụng và cách phân bổ RAM khi liên kết. Bản secure ngày 16/12 chiếm 3.628.016 B trong ô 4.128.768 B. Dung lượng trống là 500.752 B, cao hơn ngưỡng tối thiểu 50.752 B. Các số liệu dưới đây lấy từ <code>verification-secure.json</code> và các bản Face trước đó.</p>
+  <p>CI kiểm tra kích thước ứng dụng và cách phân bổ RAM khi liên kết. Bản secure ngày 16/12 chiếm 3.628.016 B trong ô 4.128.768 B. Dung lượng trống là 500.752 B. Ngưỡng lúc đó là 450.000 B. Từ 19/12 ngưỡng hạ xuống 380.000 B, vì chữ ký firmware cần thêm vùng đệm. Bản đã ký ngày 23/12 dài 3.674.112 B, còn trống 454.656 B. Các số liệu dưới đây lấy từ <code>verification-secure.json</code> và các bản Face trước đó.</p>
   <div class="grid2">
     <div class="card">
       <h3>Bản secure ngày 16/12</h3>
@@ -764,7 +765,7 @@
     <div class="card">
       <h3><code>app_free_bytes</code> qua các mục</h3>
       <div class="chart small" id="h-app"></div>
-      <p class="caption">Ngưỡng tối thiểu 450.000 B. Mục 52 giữ nguyên mức 510.768 B của mục 51.</p>
+      <p class="caption">Ngưỡng khi đo là 450.000 B, từ 19/12 là 380.000 B. Mục 52 giữ nguyên mức 510.768 B của mục 51.</p>
     </div>
   </div>
 
@@ -781,9 +782,9 @@
       <tr><td>Lỗi cấp phát</td><td>0</td><td>0</td><td>0</td></tr>
     </tbody>
   </table></div>
-  <p><span class="tag warn">UART chưa đạt</span> Chỉ còn chênh lệch PSRAM vượt tiêu chí. Hai mốc đầu và cuối chưa đủ để kết luận có rò rỉ. Xem <a href="../../tests/nghiem-thu-kit-2026-12-16.md">biên bản đo ngày 16/12</a>, <a href="04-trien-khai.html#s-4-9">cách xử lý theo từng thông số (mục 4.9)</a> và <a href="04-trien-khai.html#d-alwaysinternal">phân tích phân mảnh (mục 4.9)</a>.</p>
+  <p><span class="tag ok">Khi rỗi: đạt</span> <span class="tag bad">Khi có tải: chưa đạt</span> Ngày 16/12, bộ kiểm tra cũ báo không đạt vì PSRAM lệch 228 B giữa hai mẫu đầu và cuối. Ngày 17/12 tôi sửa bộ kiểm tra để tách mức sụt tạm thời do gói MQTT, và chính log này đạt. Khi nhận diện liên tục, PSRAM sụt 2.328 B, vượt ngưỡng 2.048 B (<a href="05-ket-qua.html#s-5-5">mục 5.5</a>). Xem <a href="../../tests/nghiem-thu-kit-2026-12-16.md">biên bản đo ngày 16/12</a>, <a href="04-trien-khai.html#s-4-9">cách xử lý theo từng thông số (mục 4.9)</a> và <a href="04-trien-khai.html#d-alwaysinternal">phân tích phân mảnh (mục 4.9)</a>.</p>
 
-  <h2>6. Phần mềm điều chỉnh theo phần cứng</h2>
+  <h2 id="muc-6">6. Phần mềm điều chỉnh theo phần cứng</h2>
   <div class="card table-wrap">
     <table>
       <thead><tr><th>Ràng buộc phần cứng</th><th>Quyết định phần mềm</th><th>Bằng chứng</th></tr></thead>
@@ -800,7 +801,7 @@
     </table>
   </div>
 
-  <h2>7. Giới hạn phần cứng</h2>
+  <h2 id="muc-7">7. Giới hạn phần cứng</h2>
   <ul class="plain">
     <li><b>Camera RGB đơn không chống được giả mạo</b> bằng ảnh in hoặc màn hình điện thoại; nhận diện khuôn mặt không phải lớp chống giả.</li>
     <li><b>Secure Boot và Flash Encryption đang tắt.</b> Người có quyền tiếp cận vật lý cổng USB đọc được firmware và toàn bộ flash (chi tiết ở <a href="03-thiet-ke-chi-tiet.html#s-3-5">mục 3.5</a>).</li>
@@ -808,16 +809,18 @@
     <li><b>Khóa cửa thật chưa lắp thử.</b> Mới nghiệm thu Bậc A bằng LED trên GPIO14; phần rơ-le, buck và khóa từ đang ở mức thiết kế (<a href="#muc-3-4">mục 3.4</a>–<a href="#muc-3-6">3.6</a>).</li>
     <li>Đã xác nhận hai ID đủ năm góc và chuông mở thành công. Phép thử ba khung dùng người đã đăng ký nghiêng mặt. Chưa thử với người chưa đăng ký.</li>
   </ul>
-
-  <nav class="pager" aria-label="Chuyển trang">
-    <a href="01-kien-truc-tong-quan.html">← 01 Kiến trúc tổng quan</a>
-    <a href="03-thiet-ke-chi-tiet.html">03 Thiết kế chi tiết →</a>
-  </nav>
 </main>
+</div>
+<nav class="pager" aria-label="Chuyển trang">
+<a href="01-kien-truc-tong-quan.html">← 01 Kiến trúc tổng quan</a>
+<a href="03-thiet-ke-chi-tiet.html">03 Thiết kế chi tiết →</a>
+</nav>
+<p class="src">Nguồn: <code>datasheet/</code>, ảnh chụp bo ngày 13/11/2026, <code>firmware/kit-console/main/board.hpp</code>, <code>door_output.cpp</code>, <code>partitions.csv</code>, <code>docs/benchmarks/vendor-kit.md</code>, sổ tiến độ <code>docs/plans/ke-hoach-ket-noi-server-rieng.md</code> và biên bản ngày 16/12 · Cập nhật 24/12/2026</p>
+</div>
 <script src="bieu-do.js"></script>
 <script>
 gauges("g-mem", [
-  { name: "app_free_bytes", value: 500752, limit: 450000, kind: "min", scale: 600000, unit: "B" },
+  { name: "app_free_bytes", value: 500752, limit: 380000, kind: "min", scale: 600000, unit: "B" },
   { name: "diram_free_bytes", value: 218549, limit: 195000, kind: "min", scale: 260000, unit: "B" },
   { name: "sram_iram_used_bytes", value: 79982, limit: 86016, kind: "max", scale: 100000, unit: "B" }
 ]);
@@ -838,5 +841,20 @@ const P = [
 document.getElementById("pins").innerHTML = P.sort((a,b)=>a[0]-b[0])
   .map(([n,g,t]) => `<span class="pin ${g}" title="GPIO${n}: ${t}">${n}<small>${t}</small></span>`).join("");
 </script>
+<script>
+const TRANG = {
+    gop: true,
+    muc: [
+      { id: "muc-1", ten: "Toàn cảnh kit", so: "Mục 1", thuoc: 1, nho: "Bo chính cắm trên bo đế. Camera, màn hình, loa và mạch sạc đã có sẵn trên kit.", hoi: "LED trên kit cho biết điều gì, và không cho biết điều gì?", dap: "LED cho biết ngõ ra GPIO14 đang bật hay tắt. Nó không cho biết chốt cửa thật đã mở hay đã gài." },
+      { id: "muc-2", ten: "Thông số", so: "Mục 2", nho: "ESP32-S3 với 16 MiB flash và 8 MiB PSRAM, đều đã đọc lại trên bo thật.", hoi: "Thông số nào mới theo nhà bán, chưa tự đo?", dap: "Micro và độ phân giải màn hình theo nhà bán. Dòng tiêu thụ của kit chưa đo." },
+      { id: "muc-3", ten: "Các linh kiện", so: "Mục 3", thuoc: 1, nho: "Chỉ còn GPIO14 trống để kích khóa. Mạch rơ-le và khóa từ mới ở mức thiết kế.", hoi: "Vì sao chọn khóa fail-safe và đấu qua tiếp điểm NC?", dap: "Mất điện thì khóa fail-safe tự nhả để thoát hiểm. Tiếp điểm NC giữ điện cho khóa khi rơ-le nhả, nên kit treo mà còn 12 V thì cửa vẫn khóa. Mạch này chưa lắp." },
+      { id: "muc-4", ten: "Bản đồ flash", so: "Mục 4", thuoc: 1, nho: "Hai ô OTA bằng nhau, cộng một vùng 256 KiB riêng cho mẫu khuôn mặt.", hoi: "Vì sao tách face_store khỏi hai ô OTA?", dap: "OTA chỉ ghi vào ô firmware đang trống, nên mẫu khuôn mặt còn nguyên sau khi cập nhật. Phép thử ngày 15/12 cho thấy kho khớp từng byte." },
+      { id: "muc-5", ten: "Ngân sách bộ nhớ", so: "Mục 5", thuoc: 1, nho: "Khối RAM nội liền lớn nhất tăng từ 31 lên 86 KiB. PSRAM khi có tải vẫn chưa đạt.", hoi: "Vì sao ngưỡng ô OTA trống hạ từ 450.000 xuống 380.000 B?", dap: "Firmware có chữ ký cần thêm vùng đệm 64 KiB và chỗ cho khối chữ ký. Bản đã ký ngày 23/12 còn trống 454.656 B." },
+      { id: "muc-6", ten: "Phần mềm theo phần cứng", so: "Mục 6", nho: "Mỗi giới hạn của bo kéo theo một quyết định trong firmware.", hoi: "Camera 3 MP, sao chỉ dùng ảnh 320×240?", dap: "RAM và tốc độ mô hình có hạn. Ở 320×240, thử góc thẳng bắt được mặt 13/13 khung." },
+      { id: "muc-7", ten: "Giới hạn phần cứng", so: "Mục 7", thuoc: 1, nho: "Chưa chống giả mạo, chưa bật Secure Boot và chưa lắp khóa thật.", hoi: "Người cầm được bo đọc được gì qua USB?", dap: "Đọc được toàn bộ flash. Firmware ở dạng rõ, còn NVS và mẫu khuôn mặt của bản secure là bản mã." }
+    ]
+};
+</script>
+<script src="trang-doc.js"></script>
 </body>
 </html>

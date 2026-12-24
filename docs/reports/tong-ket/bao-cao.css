@@ -152,6 +152,7 @@ svg.diagram .wire.tls { stroke: var(--accent); stroke-width: 2; }
 }
 /* Nhật ký triển khai trang 04: ba nhịp Ý định, Làm, Kết quả */
 .log { display: grid; grid-template-columns: 110px 1fr; gap: 6px 16px; margin: 0; }
+.card + p, .card + .log { margin-top: 16px; }
 .log dt { font-weight: 600; color: var(--muted); font-size: 13px; padding-top: 2px; }
 .log dd { margin: 0; }
 .log dd p { margin: 0 0 6px; }

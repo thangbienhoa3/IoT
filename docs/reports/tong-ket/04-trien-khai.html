@@ -12,41 +12,36 @@
   svg .s { font-size: 12px; fill: var(--muted); }
   svg .b { font-size: 14px; font-weight: 600; fill: var(--ink); }
   svg .m { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; fill: var(--ink); }
+  .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 18px; align-items: start; }
+  .shots.phone { max-width: 640px; }
+  figure { margin: 16px 0 0; }
+  figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figure .scroll { overflow-x: auto; padding: 16px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+  figure.wide img { min-width: 860px; border: 0; border-radius: 0; }
+  figcaption { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+  pre { margin: 12px 0 0; padding: 12px; overflow-x: auto; background: var(--soft); border: 1px solid var(--line); border-radius: 6px; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
   h3.sub-h { font-size: 17px; margin: 32px 0 8px; }
 </style>
+<link rel="stylesheet" href="trang-doc.css">
 </head>
 <body>
-<main>
+<header class="top" id="top"><div class="wrap">
 <nav class="topnav" aria-label="Điều hướng báo cáo"><a href="index.html">← Mục lục báo cáo tổng kết</a><span>Trang 04/06</span></nav>
-<h1>04. Triển khai hệ thống</h1>
-<p class="meta">Nguồn: lịch sử commit trên nhánh <code>main</code> (13/11–16/12), sổ tiến độ <code>docs/plans/ke-hoach-ket-noi-server-rieng.md</code>, biên bản trong <code>docs/tests/</code>, <code>config/firmware.json</code>, <code>.github/workflows/ci.yml</code>, <code>docs/reference/dac-ta-quan-ly-bo-nho-esp32s3.md</code> · Cập nhật 17/12/2026</p>
-<p class="lead">Trang này kể lại tôi đã dựng hệ thống theo đúng thứ tự làm, từ lần đầu nạp code lên kit đến khi mã hóa dữ liệu trên flash. Mỗi chặng ghi ba điều: tôi định làm gì, đã làm gì và kết quả ra sao. Tôi chỉ giữ những phần còn nằm trong bản đang chạy. Các hướng đã bỏ giữa chừng không kể lại ở đây.</p>
-
-<div class="kpis">
-  <div class="kpi"><b>3,46 MiB</b><span>firmware secure trong ô OTA 3,94 MiB, dư 12 %</span></div>
-  <div class="kpi"><b>136,6 s</b><span>một lượt OTA qua Wi-Fi trên bo, 15/12</span></div>
-  <div class="kpi"><b>10/10</b><span>lệnh từ điện thoại 4G qua domain HTTPS, 1,08–1,23 s</span></div>
-  <div class="kpi"><b>82/108</b><span>lượt CI đạt từ 19/11 đến 17/12</span></div>
-</div>
-
-<div class="card">
-<h3>Mười một chặng, theo thứ tự làm</h3>
-<ol class="timeline">
-  <li><time>12/11</time><div><a href="#s-4-1">Dựng nền và nạp an toàn</a><p>Sao lưu flash, chỉ nạp ô app, sửa lỗi font tiếng Việt trên LCD.</p></div></li>
-  <li><time>12–14/11</time><div><a href="#s-4-2">Đưa kit lên Wi-Fi qua portal</a><p>Hotspot, trang cấu hình, máy trạng thái Wi-Fi tự phục hồi.</p></div></li>
-  <li><time>15/11 →</time><div><a href="#s-4-3">Build, kiểm thử và CI</a><p>Ghim phiên bản, build Ninja, CI mở rộng dần tới 12/12.</p></div></li>
-  <li><time>16–23/11</time><div><a href="#s-4-4">Kết nối MQTT/TLS tới EMQX</a><p>Chốt giao thức, thử ACL trên broker thật, rồi nối firmware.</p></div></li>
-  <li><time>23–24/11</time><div><a href="#s-4-5">Backend, MariaDB và Web Console</a><p>Lệnh và sự kiện đi hai chiều, đăng nhập theo tài khoản.</p></div></li>
-  <li><time>25/11, 30/11</time><div><a href="#s-4-6">Ra Internet qua Cloudflare Tunnel</a><p>Điều khiển kit từ điện thoại 4G qua domain HTTPS.</p></div></li>
-  <li><time>24–27/11</time><div><a href="#s-4-7">Cập nhật firmware qua Wi-Fi</a><p>OTA hai ô, tự quay về bản cũ nếu bản mới không lên mạng.</p></div></li>
-  <li><time>30/11–05/12</time><div><a href="#s-4-8">Đưa nhận diện lên bo</a><p>Cắt kernel ESP-DL, camera, FaceService, kho mẫu, nối MQTT.</p></div></li>
-  <li><time>05–16/12</time><div><a href="#s-4-9">Gỡ nút thắt bộ nhớ</a><p>RAM nội từ 18.775 B lên 182.371 B, khối liền từ 12.800 B lên 88.064 B.</p></div></li>
-  <li><time>08–14/12</time><div><a href="#s-4-10">Cửa, đăng ký năm góc, tự mở</a><p>Ngõ ra GPIO14, chuông loa, xác nhận ba khung, xét quyền ở Backend.</p></div></li>
-  <li><time>14–15/12</time><div><a href="#s-4-11">Mã hóa dữ liệu trên flash</a><p>NVS AES-XTS và kho mặt AES-256-GCM, khóa gốc trong eFuse.</p></div></li>
-</ol>
-</div>
-<p class="caption">Chặng bộ nhớ (05–16/12) chạy song song với chặng cửa (08–14/12). Hai chặng xếp theo ngày bắt đầu.</p>
-
+<h1>Triển khai hệ thống</h1>
+<p>Tôi dựng hệ thống qua mười một chặng, từ lần đầu nạp code lên kit đến khi mã hóa dữ liệu trên flash. Chọn một chặng để đọc.</p>
+<nav class="cal" aria-label="Các chặng trong trang"></nav>
+<p class="note">Thanh trắng là chặng cần thuộc khi bảo vệ. Thanh nhạt đọc để hiểu mạch.</p>
+</div></header>
+<div class="wrap">
+<dl class="facts">
+<div><dt>3,46 MiB</dt><dd>firmware secure trong ô OTA 3,94 MiB, dư 12 %</dd></div>
+<div><dt>136,6 s</dt><dd>một lượt OTA qua Wi-Fi trên bo, 15/12</dd></div>
+<div><dt>10/10</dt><dd>lệnh từ điện thoại 4G qua domain HTTPS, 1,08–1,23 s</dd></div>
+<div><dt>82/108</dt><dd>lượt CI đạt từ 19/11 đến 17/12</dd></div>
+</dl>
+<div class="read">
+<aside class="rail"><nav aria-label="Các chặng"></nav><button class="btn" id="mo-het" type="button" aria-pressed="false">Mở toàn bộ trang</button></aside>
+<main id="noi-dung">
 <h2 id="s-4-1">4.1. Dựng nền và nạp an toàn (12/11)</h2>
 <dl class="log card">
   <dt>Ý định</dt><dd><p>Kit mua về đang chạy firmware của nhà bán. Tôi muốn thay bằng firmware của mình mà vẫn quay lại được nếu hỏng, vì trên tay chỉ có một bo.</p></dd>
@@ -151,6 +146,25 @@
 </dl>
 <p>Ngày 23/11 tôi siết phần giao nhận. Presence phải có PUBACK trong 10 giây, nếu không thì nối lại. Kết quả lệnh nằm trong hàng đợi cố định 8 mục đến khi broker xác nhận, thử lại tối đa 10 lần trong 60 giây. Hàng đợi đầy thì kit tạm ngừng nhận lệnh LCD mới thay vì đánh rơi kết quả.</p>
 
+<h3 id="cau-hinh-acl">Cấu hình bảo mật trên EMQX</h3>
+<ol class="steps">
+<li><b>Tạo tài khoản.</b> Trong Client Authentication, mỗi kit có một tài khoản trùng mã kit, ví dụ <code>kit-01</code>, với mật khẩu riêng. Backend dùng tài khoản <code>backend</code>.</li>
+<li><b>Phân quyền.</b> Trong Client Authorization, thêm các quyền dưới đây. Quyền Allow đặt trước, dòng Deny <code>#</code> đặt cuối.</li>
+<li><b>Nhập vào kit.</b> Điền host, cổng 8883, tài khoản và mật khẩu trong portal của kit. Bản secure lưu chúng vào NVS đã mã hóa.</li>
+<li><b>Nhập vào Backend.</b> Đặt <code>KIT_MQTT_HOST</code>, <code>KIT_MQTT_USERNAME</code>, <code>KIT_MQTT_PASSWORD</code> trong tệp môi trường ngoài Git. Backend từ chối địa chỉ <code>mqtt://</code> không mã hóa.</li>
+</ol>
+<div class="card table-wrap"><table>
+<thead><tr><th>Topic</th><th>Backend</th><th>Kit</th></tr></thead>
+<tbody>
+<tr><td><code>…/commands</code></td><td>Gửi</td><td>Nhận</td></tr>
+<tr><td><code>…/event-acks</code></td><td>Gửi</td><td>Nhận</td></tr>
+<tr><td><code>…/results</code></td><td>Nhận</td><td>Gửi</td></tr>
+<tr><td><code>…/presence</code></td><td>Nhận</td><td>Gửi</td></tr>
+<tr><td><code>…/events</code></td><td>Nhận</td><td>Gửi</td></tr>
+<tr><td><code>#</code> (còn lại)</td><td><span class="tag bad">Từ chối</span></td><td><span class="tag bad">Từ chối</span></td></tr>
+</tbody></table></div>
+<p>Dấu … thay cho <code>door/v1/devices/{mã kit}</code>. Backend dùng được nhánh của mọi kit, mỗi kit chỉ dùng được nhánh của mình. Broker xét theo tài khoản đã đăng nhập, không theo <code>device_id</code> ghi trong bản tin. Bảng đầy đủ 12 quyền nằm trong <a href="../../reference/kit-console-mqtt-protocol.md">tài liệu giao thức</a>.</p>
+
 <h2 id="s-4-5">4.5. Backend, MariaDB và Web Console (23–24/11)</h2>
 <dl class="log card">
   <dt>Ý định</dt><dd><p>Có kênh rồi thì cần đầu bên kia: một Backend nhận sự kiện, lưu vào database và cho người dùng ra lệnh qua web.</p></dd>
@@ -161,12 +175,45 @@
 <div class="card table-wrap"><table>
 <thead><tr><th>Hạng mục</th><th>Cách làm</th></tr></thead>
 <tbody>
-<tr><td>Migration</td><td>Áp dụng 001–010 theo thứ tự, mỗi bước ghi phiên bản sau khi tạo xong bảng. Mặc định từ chối database đã có bảng; nâng cấp phải bật <code>KIT_MIGRATION_UPGRADE=1</code> và sao lưu trước. DDL của MariaDB tự commit, nên lỗi giữa chừng không tự hoàn tác.</td></tr>
+<tr><td>Migration</td><td>Áp dụng 001–012 theo thứ tự, mỗi bước ghi phiên bản sau khi tạo xong bảng. Mặc định từ chối database đã có bảng; nâng cấp phải bật <code>KIT_MIGRATION_UPGRADE=1</code> và sao lưu trước. DDL của MariaDB tự commit, nên lỗi giữa chừng không tự hoàn tác.</td></tr>
 <tr><td>Quyền runtime</td><td>Tài khoản chạy dịch vụ chỉ có quyền cần thiết, tách khỏi tài khoản migration.</td></tr>
 <tr><td>Tệp OTA</td><td>Lưu ngoài Git tại <code>.local/ota-releases/</code>, quyền 0600, tối đa 128 bản.</td></tr>
 <tr><td>Giới hạn request</td><td>Body 4 KiB, đăng nhập 8 KiB; tải firmware tối đa 4.128.768 B.</td></tr>
 <tr><td>Web</td><td>Vite đóng gói, không tải font hay CDN ngoài, dùng được trong LAN không có Internet.</td></tr>
 </tbody></table></div>
+
+<h3 id="cau-hinh-2fa">Cấu hình đăng nhập hai lớp (23/12)</h3>
+<p>Mọi tài khoản quản trị phải có mã TOTP từ ứng dụng trên điện thoại. Không có tùy chọn bỏ qua, kể cả khi chạy thử.</p>
+<ol class="steps">
+<li><b>Tạo khóa mã hóa.</b> Chạy <code>openssl rand -hex 32</code>, lưu thành <code>KIT_TOTP_KEY</code> trong tệp môi trường ngoài repo, quyền 0600. Giữ thêm một bản trong trình quản lý mật khẩu.</li>
+<li><b>Sao lưu rồi nâng database.</b> Dừng Backend, sao lưu, chạy migration lên phiên bản 12 và cấp lại quyền.
+<pre>KIT_MIGRATION_UPGRADE=1 npm --prefix tools/kit-console run db:migrate
+npm --prefix tools/kit-console run db:grant-local</pre></li>
+<li><b>Khởi động.</b> Nạp <code>KIT_TOTP_KEY</code> vào môi trường rồi chạy <code>./iot server start</code>. Khi đã có tài khoản bật 2FA mà thiếu hoặc sai khóa, Backend không chạy.</li>
+<li><b>Gắn điện thoại.</b> Đăng nhập bằng mật khẩu, quét mã QR trong 5 phút và nhập mã 6 số. Các phiên cũ bị thu hồi.</li>
+</ol>
+<div class="shots phone">
+<figure><img src="hinh/2fa-375-dang-ky.png" width="515" height="1502" loading="lazy" alt="Màn hình gắn điện thoại lần đầu: tên đăng nhập, mật khẩu, mã QR và ô nhập mã xác thực"><figcaption>Hình 4.1a. Lần đầu: quét mã QR rồi nhập mã.</figcaption></figure>
+<figure><img src="hinh/2fa-375-nhap-ma.png" width="515" height="954" loading="lazy" alt="Màn hình đăng nhập các lần sau với ô mã xác thực và nút Xác nhận mã"><figcaption>Hình 4.1b. Các lần sau: mật khẩu và mã 6 số.</figcaption></figure>
+</div>
+<p class="caption">Ảnh chụp ở 375 px với API giả. Mã QR chứa khóa mẫu, không thuộc tài khoản nào.</p>
+<div class="card">
+<h3>Một lượt đăng nhập</h3>
+<div class="chart" id="c-login"></div>
+<p class="caption">Mã nguồn: <code>tools/kit-console/src/auth.ts</code>, <code>src/totp.ts</code>. Bước 5 chạy trong một transaction, nên hai yêu cầu cùng dùng một mã thì chỉ một yêu cầu được nhận.</p>
+</div>
+<div class="card table-wrap"><table>
+<thead><tr><th>Thông số</th><th>Giá trị</th><th>Tác dụng</th></tr></thead>
+<tbody>
+<tr><td>Băm mật khẩu</td><td>scrypt, N = 32.768, muối 16 B</td><td>Lộ database vẫn khó dò ra mật khẩu</td></tr>
+<tr><td>Mã TOTP</td><td>6 số, chu kỳ 30 giây, lệch tối đa ±1 chu kỳ</td><td>Đồng hồ máy chủ phải được đồng bộ</td></tr>
+<tr><td>Khóa TOTP trong database</td><td>AES-256-GCM, 48 B mỗi tài khoản</td><td>Lộ database không đủ để tạo mã</td></tr>
+<tr><td>Giới hạn thử</td><td>15 phút: 5 lần cho mỗi cặp IP và tài khoản, 30 lần cho mỗi IP</td><td>Làm chậm việc dò mật khẩu và mã</td></tr>
+<tr><td>Phiên</td><td>12 giờ; cookie HttpOnly, Secure, SameSite=Lax</td><td>Database chỉ lưu mã băm của token phiên</td></tr>
+<tr><td>Quyền database</td><td>Tài khoản chạy dịch vụ chỉ đặt được khóa TOTP khi đang trống</td><td>Dịch vụ không ghi đè hay tắt 2FA của tài khoản khác</td></tr>
+<tr><td>Mất điện thoại</td><td><code>npm --prefix tools/kit-console run admin -- totp-reset &lt;tài khoản&gt;</code></td><td>Dừng Backend rồi chạy trên máy chủ; thu hồi mọi phiên</td></tr>
+</tbody></table></div>
+<p>Ngày 23/12 tôi nâng database thật từ phiên bản 10 lên 12 sau khi đã thử trên bản sao. Số dòng của các bảng chính không đổi. Tài khoản quản trị đã bật 2FA trên domain thật. Các bước chi tiết ở <a href="../../how-to/bat-2fa-quan-tri.md">hướng dẫn bật 2FA</a>.</p>
 
 <h2 id="s-4-6">4.6. Ra Internet qua Cloudflare Tunnel (25/11, 30/11)</h2>
 <dl class="log card">
@@ -179,6 +226,22 @@
   <div class="chart" id="c-net"></div>
   <p class="caption">Mọi kết nối đều đi từ trong ra ngoài. Máy chủ ở nhà và nơi đặt kit không mở cổng nào.</p>
 </div>
+<h3 id="cau-hinh-bien">Cấu hình bảo vệ ở biên</h3>
+<p>Tunnel chỉ chuyển đúng một tên miền tới Backend, mọi địa chỉ khác trả 404. Tệp cấu hình và khóa của tunnel nằm ngoài Git.</p>
+<pre>ingress:
+  - hostname: iot.vuquangthang.xyz
+    service: http://127.0.0.1:8080
+  - service: http_status:404</pre>
+<div class="card table-wrap"><table>
+<thead><tr><th>Nơi cấu hình</th><th>Giá trị</th><th>Tác dụng</th></tr></thead>
+<tbody>
+<tr><td>Cloudflare, SSL/TLS, Edge Certificates</td><td>Bật Always Use HTTPS (23/12)</td><td>Truy cập <code>http://</code> bị chuyển 301 sang <code>https://</code></td></tr>
+<tr><td><code>KIT_HOST</code></td><td><code>127.0.0.1</code></td><td>Máy khác trong mạng nhà không vào thẳng cổng 8080</td></tr>
+<tr><td><code>KIT_TRUST_PROXY</code></td><td><code>1</code>, chỉ tin loopback</td><td>Giới hạn đăng nhập tính theo IP thật của khách</td></tr>
+<tr><td><code>KIT_WEB_ORIGIN</code></td><td>Địa chỉ HTTPS của web</td><td>Yêu cầu ghi từ trang khác bị trả 403</td></tr>
+<tr><td>Header phản hồi</td><td>CSP <code>default-src 'self'</code>, <code>frame-ancestors 'none'</code>, <code>nosniff</code>, <code>no-referrer</code></td><td>Chặn mã lạ, chặn nhúng web vào trang khác</td></tr>
+</tbody></table></div>
+<p>Kiểm tra ngày 23/12 trên domain thật: HTTP trả 301, API chưa đăng nhập trả 401, các header trên đều có. Chưa bật HSTS, nên lần truy cập đầu bằng <code>http://</code> vẫn đi qua một bước chưa mã hóa.</p>
 <div class="card" id="d-tunnel">
 <h3>Vì sao Cloudflare Tunnel</h3>
 <div class="table-wrap"><table class="dec"><tbody>
@@ -211,7 +274,46 @@
 <tr><td>Ràng buộc bản secure</td><td>Sau khi NVS đã mã hóa, không được nạp hay OTA bản đọc NVS dạng rõ, kể cả bản Face cũ.</td></tr>
 </tbody></table></div>
 <p>Ngày 15/12, bản 0.1.1-sec15 trên <code>ota_0</code> nhận bản 0.1.2-sec15 qua Wi-Fi. Máy chủ ghi hoàn tất sau 136,6 giây kể từ lúc tạo tác vụ. Sau khởi động lại, <code>ota_1</code> hợp lệ, kho mặt mã hóa khớp từng byte trước và sau. Ngày 16/12, bo được đưa về <code>ota_0</code> bằng một lượt OTA chính thức, sau đó nạp bản secure 0.1.0 qua script bảo vệ.</p>
-<p class="callout warn">Chưa cố ý làm hỏng bản mới để thử rollback trên bo. Hash SHA-256 chỉ kiểm toàn vẹn, chưa có chữ ký phát hành hay Secure Boot.</p>
+<p class="callout warn">Chưa cố ý làm hỏng bản mới để thử rollback trên bo. Từ 23/12, ảnh OTA phải có chữ ký, xem <a href="#cau-hinh-ky-ota">phần cấu hình bên dưới</a>. Secure Boot vẫn chưa bật.</p>
+<h3 id="cau-hinh-ky-ota">Cấu hình ký firmware và OTA có chữ ký (23/12)</h3>
+<p>SHA-256 cho biết tệp có bị hỏng không, nhưng không cho biết ai tạo ra tệp. Tôi thêm chữ ký để kit chỉ nhận firmware do khóa của dự án ký.</p>
+<ol class="steps">
+<li><b>Tạo khóa một lần.</b> Khóa RSA-3072 nằm trong ổ ảo APFS có mật khẩu, chỉ mở khi ký.
+<pre>espsecure.py generate_signing_key --version 2 --scheme rsa3072 \
+  /Volumes/KitSigningKeys/kit-ota-rsa3072.pem</pre></li>
+<li><b>Khai báo khóa công khai.</b> Ghi mã băm của khóa vào <code>config/ota-signing.json</code>. Mã băm này công khai được, không dùng để ký.</li>
+<li><b>Bật kiểm chữ ký trong firmware.</b> Cấu hình nằm trong <code>sdkconfig.mqtt.defaults</code>.
+<pre>CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
+CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
+CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y</pre></li>
+<li><b>Build, kiểm tra, ký.</b> <code>CONFIG_KIT_OTA_ALLOW_ACTIVATION</code> mặc định tắt, chỉ bật trong thư mục build riêng của bản phát hành.
+<pre>./iot build kit_console --profile secure
+./iot verify kit_console --profile secure
+bash scripts/sign-kit-ota.sh --key &lt;khóa&gt; --image &lt;ảnh.bin&gt;</pre></li>
+<li><b>Nạp bản ký đầu tiên qua cáp.</b> Kit lấy khóa tin cậy từ chính bản đang chạy, nên bản đầu không đi qua OTA được. Các bản sau gửi qua web.</li>
+</ol>
+<figure class="wide"><div class="chart scroll"><img src="hinh/ota-1280-kich-hoat.png" width="1182" height="372" loading="lazy" alt="Tab Cập nhật OTA: bên trái lưu firmware mới, bên phải chọn bản 0.1.1 và xem profile, sàn bảo mật, SHA-256, mã băm khóa ký"></div><figcaption>Hình 4.2. Tab Cập nhật OTA. Trước khi kích hoạt, web hiện profile, sàn bảo mật, SHA-256 và mã băm khóa ký. Ảnh chụp với API giả.</figcaption></figure>
+<div class="card">
+<h3>Ai kiểm tra gì trên đường đi của một bản firmware</h3>
+<div class="chart" id="c-sign"></div>
+<p class="caption">Máy chủ chỉ đối chiếu mã băm khóa. Phép kiểm chữ ký RSA do kit thực hiện, nên máy chủ bị chiếm cũng không tạo được ảnh hợp lệ nếu không có khóa riêng.</p>
+</div>
+<div class="card table-wrap"><table>
+<thead><tr><th>Điều kiện</th><th>Kiểm ở đâu</th><th>Mã lỗi khi không đạt</th></tr></thead>
+<tbody>
+<tr><td>Ảnh có khối chữ ký</td><td>Máy chủ, script nạp</td><td><code>OTA_SIGNATURE_MISSING</code></td></tr>
+<tr><td>Khóa nằm trong danh sách</td><td>Máy chủ</td><td><code>OTA_SIGNER_UNKNOWN</code></td></tr>
+<tr><td>Đúng cấu hình build (<code>secure</code>)</td><td>Máy chủ và kit</td><td><code>OTA_IMAGE_INCOMPATIBLE</code></td></tr>
+<tr><td>Sàn bảo mật không thấp hơn bản đang chạy</td><td>Máy chủ và kit</td><td><code>OTA_DOWNGRADE_REJECTED</code></td></tr>
+<tr><td>Chữ ký RSA hợp lệ, cùng khóa với bản đang chạy</td><td>Kit</td><td><code>OTA_IMAGE_VALIDATION_FAILED</code></td></tr>
+<tr><td>Đã qua 5 phút từ lần OTA lỗi trước</td><td>Máy chủ và kit</td><td><code>OTA_COOLDOWN</code></td></tr>
+</tbody></table></div>
+<dl class="log card">
+  <dt>Kết quả</dt><dd><p>Ngày 23/12, kit nhận bản 0.1.1 đã ký qua Wi-Fi trong 111 giây. UART ghi khóa khớp và chữ ký hợp lệ, bản mới chạy ở <code>ota_1</code>, tự kiểm đạt sau 10,6 giây. Kho mặt vẫn đủ 10 mẫu.</p></dd>
+  <dt>Sự cố</dt><dd><p>Trước đó tôi nạp nhầm ảnh chưa ký qua cáp. ESP-IDF dừng app ngay khi khởi động, nên kit khởi động lại liên tục. Tôi nạp lại bản cũ, rồi thêm <code>scripts/check_signed_image.py</code> để script nạp từ chối ảnh chưa ký trước khi chạm vào bo.</p></dd>
+  <dt>Còn thiếu</dt><dd><p>Chưa gửi ảnh sai khóa tới bo, chưa thử quay về bản cũ, chưa ngắt điện khi đang ghi. Đổi khóa ký phải nạp lại từng kit qua cáp.</p></dd>
+</dl>
+<p>Quy trình phát hành và cách xử lý khi mất khóa ở <a href="../../how-to/ky-firmware-ota.md">hướng dẫn ký firmware</a>.</p>
 <div class="card" id="d-ota">
 <h3>OTA hai bước</h3>
 <div class="table-wrap"><table class="dec"><tbody>
@@ -219,7 +321,7 @@
 <tr><th scope="row">Phương án</th><td>Nạp qua cáp mỗi lần; OTA một bước (tải xong là chạy); OTA hai bước: kiểm điều kiện, tải vào ô không hoạt động, chỉ xác nhận khi bản mới chạy được.</td></tr>
 <tr><th scope="row">Lý do chọn</th><td>Bước 1 (<code>ota_prepause_ready</code>), kit từ chối ngay nếu có OOM trong 60 s gần nhất hoặc PSRAM trống dưới 1 MiB để không tắt camera vô ích. Sau <code>pause_for_ota()</code>, bước 2 (<code>ota_postpause_ready</code>) chỉ chặn <code>CRIT</code> và yêu cầu RAM nội trống ≥ 64.000 B, khối liền ≥ 14.336 B (đủ stack <code>kit_ota</code> 12 KiB). Bản mới khởi động ở <code>PENDING_VERIFY</code>; quá 60 s chưa có LCD, IP và MQTT thì quay về ô cũ.</td></tr>
 <tr><th scope="row">Kết quả</th><td>OTA ngày 08/12 (hai chiều <code>ota_0 ↔ ota_1</code>, 75–78 s) và ngày 15/12 (136,6 s bản secure) đều hoàn tất, kho mặt giữ nguyên. Ca lỗi giả lập <code>HTTP 530</code> tự khởi động lại sau 3,01 s về ô cũ mà không bật lại camera trên heap vụn.</td></tr>
-<tr><th scope="row">Đánh đổi</th><td>Chưa cố ý gửi bản hỏng để thử rollback trên bo. SHA-256 chỉ kiểm toàn vẹn, chưa có chữ ký phát hành.</td></tr>
+<tr><th scope="row">Đánh đổi</th><td>Chưa cố ý gửi bản hỏng để thử rollback trên bo. SHA-256 chỉ kiểm toàn vẹn. Nguồn gốc ảnh do chữ ký RSA-3072 bảo đảm, có trên bo từ 23/12.</td></tr>
 </tbody></table></div>
 </div>
 
@@ -413,7 +515,7 @@
       <rect class="node ok" x="706" y="110" width="272" height="72" rx="6"/>
       <text x="716" y="130" style="font-weight:600">ota_0 &amp; ota_1 (2 × 4.032 KiB)</text>
       <text class="sub" x="716" y="148">Ảnh secure 0.1.0: 3.628.016 B</text>
-      <text class="sub" x="716" y="166">Dư 500.752 B (ngưỡng CI ≥ 450.000 B)</text>
+      <text class="sub" x="716" y="166">Dư 500.752 B (ngưỡng CI ≥ 380.000 B)</text>
 
       <rect class="node" x="706" y="194" width="272" height="48" rx="6"/>
       <text x="716" y="213">assets (7.936 KiB)</text>
@@ -438,10 +540,10 @@
 <thead><tr><th>Thông số (ngưỡng)</th><th>Thực trạng và nguyên nhân</th><th>Phương án xử lý</th><th>Kết quả thực đo</th></tr></thead>
 <tbody>
 <tr>
-  <td><b>Flash <code>ota_0</code> trống</b><br><span class="muted">Ngưỡng ≥ 450.000 B</span></td>
-  <td>Bản tích hợp ban đầu vượt ô OTA 4.128.768 B khoảng 68 KB. Bản Face sạch ngày 05/12 còn 455.904 B trống, chỉ hơn ngưỡng CI 5.904 B do mang 13 driver camera, ví dụ LVGL và toàn bộ kernel ESP-DL.</td>
+  <td><b>Flash <code>ota_0</code> trống</b><br><span class="muted">Ngưỡng ≥ 380.000 B (trước 19/12: 450.000 B)</span></td>
+  <td>Bản tích hợp ban đầu vượt ô OTA 4.128.768 B khoảng 68 KB. Bản Face sạch ngày 05/12 còn 455.904 B trống, chỉ hơn ngưỡng CI lúc đó 5.904 B do mang 13 driver camera, ví dụ LVGL và toàn bộ kernel ESP-DL.</td>
   <td>Cắt kernel ESP-DL xuống 6 phép toán và 10 kernel <code>tie728</code>; tắt 12/13 driver cảm biến (chỉ giữ OV3660); tắt <code>LV_BUILD_EXAMPLES</code> cùng 25 widget, font thừa, TLS server, MQTT WebSocket và Wi-Fi Enterprise; nén âm thanh μ-law 8 bit.</td>
-  <td>Ảnh thử giảm 24,94 % (3.321.584 → 2.493.072 B). Bản Face sau B0.0 giảm 63.344 B (còn 519.248 B trống). Bản secure 0.1.0 ngày 16/12 dài 3.628.016 B, trống <b>500.752 B</b> (dư 50.752 B trên ngưỡng).</td>
+  <td>Ảnh thử giảm 24,94 % (3.321.584 → 2.493.072 B). Bản Face sau B0.0 giảm 63.344 B (còn 519.248 B trống). Bản secure 0.1.0 ngày 16/12 dài 3.628.016 B, trống <b>500.752 B</b>. Bản đã ký ngày 23/12 dài 3.674.112 B, trống 454.656 B.</td>
 </tr>
 <tr>
   <td><b>Tổng IRAM trong SRAM</b><br><span class="muted">Ngưỡng ≤ 86.016 B</span></td>
@@ -853,7 +955,7 @@
 </div>
 </div>
 
-<p class="callout warn"><b>Chưa kiểm chứng trên bo.</b> Chưa đăng ký và nhận diện mẫu mặt thật trên kho v2. Chưa đọc lại vùng NVS và <code>face_store</code> để xác nhận không còn chuỗi rõ. Chưa thử mất điện giữa lúc ghi các sector NVS khi chuyển đổi; trường hợp đó phải khôi phục từ bản sao lưu.</p>
+<p class="callout warn"><b>Đã có trên bo:</b> kho mã hóa giữ mẫu thật của hai người, mỗi người đủ năm góc, và đã tự mở ngày 16/12. <b>Chưa kiểm chứng:</b> chưa đọc lại vùng NVS và <code>face_store</code> để xác nhận không còn chuỗi rõ. Chưa thử mất điện giữa lúc ghi các sector NVS khi chuyển đổi; trường hợp đó phải khôi phục từ bản sao lưu.</p>
 <h3>Lộ thông tin qua log và mã nguồn</h3>
 <div class="card table-wrap"><table>
 <thead><tr><th>Kiểm tra</th><th>Kết quả</th></tr></thead>
@@ -864,9 +966,11 @@
 <tr><td>Sự kiện chỉ chứa ID, nhãn, điểm, không chứa ảnh (MQTT-31)</td><td><span class="tag ok">Đạt · U</span></td></tr>
 <tr><td>Quét secret trong CI</td><td><span class="tag ok">Chạy ở mỗi PR</span> job <code>lint</code></td></tr>
 </tbody></table></div>
-
-<nav class="pager" aria-label="Chuyển trang"><a href="03-thiet-ke-chi-tiet.html">← 03 Thiết kế chi tiết</a><a href="05-ket-qua.html">05 Kết quả →</a></nav>
 </main>
+</div>
+<nav class="pager" aria-label="Chuyển trang"><a href="03-thiet-ke-chi-tiet.html">← 03 Thiết kế chi tiết</a><a href="05-ket-qua.html">05 Kết quả →</a></nav>
+<p class="src">Nguồn: lịch sử commit trên nhánh <code>main</code> (13/11–16/12) và nhánh <code>features/kit-nvs-secure</code> (23/12), sổ tiến độ <code>docs/plans/ke-hoach-ket-noi-server-rieng.md</code>, biên bản trong <code>docs/tests/</code>, <code>config/firmware.json</code>, <code>.github/workflows/ci.yml</code>, <code>docs/reference/dac-ta-quan-ly-bo-nho-esp32s3.md</code> · Cập nhật 24/12/2026</p>
+</div>
 <script src="bieu-do.js"></script>
 <script>
 hbars("c-models", [
@@ -915,6 +1019,28 @@ seq("c-ota",
     { from: "be", to: "web", text: "completed, hoặc failed/OTA_ROLLED_BACK" }
   ]);
 
+seq("c-login",
+  [{ id: "web", title: "Trình duyệt" }, { id: "be", title: "Backend" }, { id: "db", title: "MariaDB" }],
+  [
+    { from: "web", to: "be", text: "Tên, mật khẩu, mã 6 số qua HTTPS" },
+    { from: "be", text: "Kiểm giới hạn số lần thử" },
+    { from: "be", to: "db", text: "Đọc mã băm mật khẩu, khóa TOTP mã hóa" },
+    { from: "be", text: "So mật khẩu, giải mã khóa, so mã TOTP" },
+    { from: "be", to: "db", text: "Ghi mã đã dùng, tạo phiên 12 giờ" },
+    { from: "be", to: "web", text: "Cookie phiên và mã CSRF" }
+  ]);
+seq("c-sign",
+  [{ id: "mac", title: "Máy ký" }, { id: "be", title: "Backend" }, { id: "kit", title: "Kit" }],
+  [
+    { from: "mac", text: "Ký ảnh bằng khóa RSA-3072 trong ổ mã hóa" },
+    { from: "mac", to: "be", text: "Tải ảnh đã ký qua web" },
+    { from: "be", text: "Đối chiếu mã băm khóa, profile, sàn" },
+    { from: "be", to: "kit", text: "Lệnh ota.update qua MQTT" },
+    { from: "kit", to: "be", text: "Tải ảnh qua HTTPS", dashed: true },
+    { from: "kit", text: "Kiểm SHA-256 rồi chữ ký RSA" },
+    { from: "kit", text: "Đổi ô khởi động, tự kiểm 60 giây" },
+    { from: "kit", to: "be", text: "Báo phiên bản mới" }
+  ]);
 bars("c-mem-prog", {
   labels: ["05/12 · Gốc", "07/12 · Sau B0.0", "16/12 · Tối ưu cuối"],
   series: [
@@ -962,5 +1088,24 @@ seq("c-mqtt-seq",
     { from: "be", to: "kit", text: "commands: lệnh có hạn 10 s, qua broker" }
   ]);
 </script>
+<script>
+const TRANG = {
+    tuNgay: "11-12", denNgay: "12-23", moc: ["11-12", "11-19", "11-26", "12-03", "12-10", "12-17"],
+    muc: [
+      { id: "s-4-1", ten: "Dựng nền, nạp an toàn", so: "Mục 4.1", ngay: "12/11", thanh: [["11-12", "11-12"]], nho: "Chỉ có một bo, nên sao lưu toàn bộ flash rồi mới nạp, và chỉ nạp phần app.", dau: "Các phiên bản đã ghim", hoi: "Vì sao không ghi vùng 0x00000–0x1FFFF?", dap: "Vùng đó chứa bootloader, bảng phân vùng, NVS và otadata. Hỏng một trong các phần này thì kit có thể không khởi động hoặc mất cấu hình." },
+      { id: "s-4-2", ten: "Wi-Fi qua portal", so: "Mục 4.2", ngay: "12–14/11", thanh: [["11-12", "11-14"]], nho: "Người dùng nhập Wi-Fi bằng điện thoại, và cấu hình mới chỉ được lưu khi kit đã có IP.", dau: "Liên hệ với thiết kế", hoi: "Gõ sai mật khẩu Wi-Fi thì kit có mất mạng cũ không?", dap: "Không. Kit thử cấu hình mới trong RAM và chỉ ghi vào NVS khi nhận được IP." },
+      { id: "s-4-3", ten: "Build, kiểm thử, CI", so: "Mục 4.3", ngay: "từ 15/11", thanh: [["11-15", "12-12"]], nho: "Ghim mọi phiên bản và để CI chạy test cho từng PR.", dau: "Lệnh kiểm tra và các job CI", hoi: "CI đạt có nghĩa là phần cứng chạy đúng không?", dap: "Không. CI chỉ kiểm build, logic trên máy và ngân sách bộ nhớ. Phần cứng cần nghiệm thu riêng trên bo." },
+      { id: "s-4-4", ten: "MQTT/TLS tới EMQX", so: "Mục 4.4", ngay: "16–23/11", thanh: [["11-16", "11-23"]], thuoc: 1, nho: "Kit chủ động giữ một kết nối TLS tới broker, và mỗi kit chỉ đọc, ghi được nhánh topic của mình.", dau: "Chi tiết", hoi: "Vì sao phải thêm quyền Deny # ở cuối?", dap: "Bảng ACL trống của EMQX cho mọi tài khoản đọc ghi mọi topic. Phải chặn tất cả, rồi chỉ mở đúng nhánh của từng kit." },
+      { id: "s-4-5", ten: "Backend, MariaDB, web", so: "Mục 4.5", ngay: "23–24/11", thanh: [["11-23", "11-24"], ["12-23", "12-23"]], thuoc: 1, nho: "Lệnh ghi vào database rồi mới gửi. Sự kiện lưu xong rồi mới xác nhận.", dau: "Cách tổ chức Backend và database", hoi: "Nếu Backend hỏng sau khi nhận sự kiện nhưng trước COMMIT thì sao?", dap: "Kit chưa nhận ACK nên giữ sự kiện trong hàng đợi và gửi lại. Không mất dữ liệu." },
+      { id: "s-4-6", ten: "Cloudflare Tunnel", so: "Mục 4.6", ngay: "25/11, 30/11", thanh: [["11-25", "11-25"], ["11-30", "11-30"], ["12-23", "12-23"]], nho: "Máy chủ ở nhà tự nối ra Cloudflare, nên có HTTPS mà không mở cổng router.", dau: "Sơ đồ kết nối", hoi: "Điểm yếu lớn nhất của cách này là gì?", dap: "Máy Mac và cloudflared phải luôn bật. Tắt máy thì web không vào được và cửa không tự mở." },
+      { id: "s-4-7", ten: "OTA qua Wi-Fi", so: "Mục 4.7", ngay: "24–27/11, 08/12, 15/12, 23/12", thanh: [["11-24", "11-27"], ["12-08", "12-08"], ["12-15", "12-15"], ["12-23", "12-23"]], thuoc: 1, nho: "Ghi bản mới vào ô đang trống, kiểm chữ ký, chạy thử 60 giây rồi mới công nhận.", dau: "Luồng OTA và các lớp bảo vệ", hoi: "Máy chủ bị chiếm thì có gửi được firmware lạ vào kit không?", dap: "Không, nếu khóa ký vẫn an toàn. Kit tự kiểm chữ ký RSA với khóa của bản đang chạy. Ca gửi ảnh sai khóa chưa thử trên bo." },
+      { id: "s-4-8", ten: "Nhận diện trên bo", so: "Mục 4.8", ngay: "30/11–05/12", thanh: [["11-30", "12-05"]], nho: "Cắt thư viện AI còn đúng phần ba mô hình cần, để firmware vừa ô OTA.", dau: "Mô hình và ngân sách ô OTA", hoi: "Đổi mô hình khuôn mặt thì phải làm lại gì?", dap: "Trích lại danh sách phép toán và kernel, tạo lại compile_req.yml rồi chạy thử trên bo. Mẫu cũ cũng không dùng được với mô hình khác." },
+      { id: "s-4-9", ten: "Gỡ nút thắt bộ nhớ", so: "Mục 4.9", ngay: "05–16/12", thanh: [["12-05", "12-16"]], thuoc: 1, nho: "Không thiếu RAM, mà thiếu một khối RAM liền đủ lớn.", dau: "Điểm nghẽn nằm ở đâu", hoi: "Phần nào của bộ nhớ vẫn chưa đạt?", dap: "PSRAM khi nhận diện liên tục: sụt 2.328 B, vượt ngưỡng 2.048 B, rồi hồi lại. Chưa đủ dữ liệu để kết luận có rò rỉ hay không." },
+      { id: "s-4-10", ten: "Cửa, năm góc, tự mở", so: "Mục 4.10", ngay: "08–14/12", thanh: [["12-08", "12-14"]], thuoc: 1, nho: "Kit nói đây là ai. Backend quyết định có mở hay không.", dau: "Nhật ký theo ngày", hoi: "Bản v2 khác v1 ở điểm nào khi mất Wi-Fi?", dap: "V1 tự khóa khi hết hạn. V2 giữ mở đến khi có lệnh khóa, nên mất mạng lúc đang mở thì cửa vẫn mở. V2 chưa đo lại trên bo." },
+      { id: "s-4-11", ten: "Mã hóa dữ liệu flash", so: "Mục 4.11", ngay: "14–15/12", thanh: [["12-14", "12-15"]], thuoc: 1, nho: "Đọc trộm flash chỉ thấy bản mã, vì khóa gốc nằm trong eFuse của chip.", dau: "Phạm vi và cấu hình", hoi: "Người cầm được bo còn làm được gì?", dap: "Nạp firmware lạ qua USB. Firmware đó chạy trên đúng chip nên vẫn nhờ được khối HMAC tính ra khóa. Cần Secure Boot để chặn." }
+    ]
+};
+</script>
+<script src="trang-doc.js"></script>
 </body>
 </html>

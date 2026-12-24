@@ -14,15 +14,15 @@
   </nav>
 
   <h1>Hệ thống kiểm soát cửa bằng nhận diện khuôn mặt trên ESP32-S3</h1>
-  <p class="meta">Báo cáo tổng kết · Cập nhật 21/12/2026 · Các phép đo trên bo dùng firmware của từng đợt thử.</p>
+  <p class="meta">Báo cáo tổng kết · Cập nhật 24/12/2026 · Các phép đo trên bo dùng firmware của từng đợt thử.</p>
   <p class="lead">ESP32-S3 nhận diện khuôn mặt tại chỗ. Máy chủ xét quyền rồi gửi lệnh mở qua MQTT/TLS. Ngày 16/12, nhóm ghi nhận chuông và tín hiệu mở trên LED. Kho có hai người, mỗi người đủ năm góc. Nhóm thử ba khung không khớp bằng cách cho người đã đăng ký nghiêng mặt. Chưa thử khóa cơ khí.</p>
-  <p><a href="on-demo.html">Tập demo trong 5 phút và ôn câu hỏi phản biện</a> · <a href="../../tests/chot-kit-2026-12-21.md">Kiểm tra firmware ngày 21/12</a></p>
+  <p><a href="on-demo.html">Ôn tập: lộ trình đọc, kịch bản demo 5 phút, câu hỏi phản biện và thuật ngữ</a> · <a href="../../tests/chot-kit-2026-12-21.md">Kiểm tra firmware ngày 21/12</a></p>
 
   <div class="kpis">
     <div class="kpi"><b>124</b><span>commit, 02/11 – 14/12/2026</span></div>
     <div class="kpi"><b>29</b><span>pull request đã merge</span></div>
     <div class="kpi"><b>12</b><span>tệp migration MariaDB trong mã nguồn (001–012)</span></div>
-    <div class="kpi"><b>259/259</b><span>test Kit Console trên MariaDB tạm (16/12)</span></div>
+    <div class="kpi"><b>273/273</b><span>test Kit Console trên MariaDB tạm (19/12)</span></div>
     <div class="kpi"><b>10/10</b><span>lệnh LCD từ điện thoại 4G/5G tới bo thật (25/11)</span></div>
   </div>
 
@@ -35,7 +35,7 @@
         <tr><td class="num">01</td><td><a href="01-kien-truc-tong-quan.html">Kiến trúc tổng quan</a></td><td>Bài toán, phạm vi, sơ đồ khối, các luồng chính, hành vi khi mất mạng</td><td><span class="tag ok">Đã viết 14/12</span></td></tr>
         <tr><td class="num">02</td><td><a href="02-thiet-ke-phan-cung.html">Thiết kế phần cứng</a></td><td>Ảnh kit có chú thích, sơ đồ chân, ghép nối khóa và nguồn, bản đồ flash, ngân sách bộ nhớ</td><td><span class="tag ok">Đã viết 15/12</span></td></tr>
         <tr><td class="num">03</td><td><a href="03-thiet-ke-chi-tiet.html">Thiết kế chi tiết</a></td><td>Thiết kế của bản đang chạy: nhận diện, điều khiển cửa, <a href="03-thiet-ke-chi-tiet.html#s-3-3">kết nối Wi-Fi và MQTT</a>, dữ liệu và web, <a href="03-thiet-ke-chi-tiet.html#s-3-5">nguyên tắc an toàn thông tin</a>; kèm lý do của từng lựa chọn</td><td><span class="tag ok">Sắp xếp lại 17/12</span></td></tr>
-        <tr><td class="num">04</td><td><a href="04-trien-khai.html">Triển khai</a></td><td>Tôi đã làm gì, theo đúng thứ tự commit: Wi-Fi, MQTT/TLS, Backend, Tunnel, OTA, nhận diện, <a href="04-trien-khai.html#s-4-9">bộ nhớ</a>, cửa và <a href="04-trien-khai.html#s-4-11">mã hóa flash</a></td><td><span class="tag ok">Viết lại 17/12</span></td></tr>
+        <tr><td class="num">04</td><td><a href="04-trien-khai.html">Triển khai</a></td><td>Tôi đã làm gì, theo đúng thứ tự commit: Wi-Fi, MQTT/TLS, Backend, Tunnel, OTA, nhận diện, <a href="04-trien-khai.html#s-4-9">bộ nhớ</a>, cửa và <a href="04-trien-khai.html#s-4-11">mã hóa flash</a></td><td><span class="tag ok">Thêm cấu hình bảo mật 23/12</span></td></tr>
         <tr><td class="num">05</td><td><a href="05-ket-qua.html">Kết quả</a></td><td>Kết quả test, nghiệm thu bo thật, bộ nhớ, độ trễ, nhận diện; tách "đã đo" và "chưa đo"</td><td><span class="tag ok">Đã viết 17/12</span></td></tr>
         <tr><td class="num">06</td><td><a href="06-huong-phat-trien.html">Hướng phát triển và kinh nghiệm</a></td><td>Hướng phát triển (PA3 Hybrid, Secure Boot, chống giả mạo) và bài học thực tế</td><td><span class="tag ok">Đã viết 17/12</span></td></tr>
       </tbody>
@@ -63,7 +63,8 @@
       <li><time>04/12</time><div><b>B5: tích hợp nhận diện vào firmware chính</b><p>MQTT Face v1.1, MariaDB v6 và Web Console quản lý mẫu khuôn mặt.</p></div></li>
       <li><time>09/12</time><div><b>Mở cửa từ xa, nghiệm thu bậc A</b><p>Bản cũ dùng LED ở GPIO14, mở và tự khóa đúng hạn, từ chối lệnh trùng, hết hạn, sai phiên; mất Wi-Fi vẫn tự khóa.</p></div></li>
       <li><time>11/12 – 13/12</time><div><b>Chuông loa, đăng ký 5 góc, xác nhận 3 khung, tự mở cửa</b><p>Hoàn thành phần mềm và kiểm thử trên máy phát triển.</p></div></li>
-      <li><time>16/12</time><div><b><a href="02-thiet-ke-phan-cung.html#kit-led">Thử trên bo và đo lại bộ nhớ</a></b><p>Khối RAM nội và DMA liên tục tăng từ 31 lên 86 KiB. Kiểm tra UART còn một chỉ số chưa đạt, PSRAM trống cuối lượt giảm 228 B so với đầu lượt.</p></div></li>
+      <li><time>16/12</time><div><b><a href="02-thiet-ke-phan-cung.html#kit-led">Thử trên bo và đo lại bộ nhớ</a></b><p>Khối RAM nội và DMA liên tục tăng từ 31 lên 86 KiB. Bộ nhớ khi rỗi đạt sau khi sửa bộ kiểm tra ngày 17/12. Khi nhận diện liên tục, PSRAM chưa đạt.</p></div></li>
+      <li><time>23/12</time><div><b><a href="05-ket-qua.html#kiem-chung-bao-mat">Bật 2FA trên web và OTA ảnh đã ký</a></b><p>Kit nhận bản 0.1.1 có chữ ký qua Wi-Fi trong 111 giây. Chưa thử ảnh sai khóa và quay về bản cũ trên bo.</p></div></li>
     </ul>
   </div>
 

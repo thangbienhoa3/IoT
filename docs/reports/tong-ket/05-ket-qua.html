@@ -13,7 +13,7 @@
 <main>
 <nav class="topnav" aria-label="Điều hướng báo cáo"><a href="index.html">← Mục lục báo cáo tổng kết</a><span>Trang 05/06</span></nav>
 <h1>05. Kết quả</h1>
-<p class="meta">Nguồn: <code>docs/tests/nghiem-thu-kit-2026-12-16.md</code>, <code>docs/tests/mqtt-d6-domain-4g-2026-11-25.md</code>, <code>docs/tests/kit-console-2026-12-16.md</code>, sổ tiến độ <code>docs/plans/ke-hoach-ket-noi-server-rieng.md</code> (mục 9, 52, cuối trang), log UART 17/12 trong <code>.local/kit-console/d3-uart-pupqefjs/</code> (không commit), GitHub Actions · Cập nhật 17/12/2026</p>
+<p class="meta">Nguồn: <code>docs/tests/nghiem-thu-kit-2026-12-16.md</code>, <code>docs/tests/mqtt-d6-domain-4g-2026-11-25.md</code>, <code>docs/tests/kit-console-2026-12-16.md</code>, sổ tiến độ <code>docs/plans/ke-hoach-ket-noi-server-rieng.md</code> (mục 9, 52, cuối trang), log UART 17/12 trong <code>.local/kit-console/d3-uart-pupqefjs/</code> (không commit), GitHub Actions · Cập nhật 24/12/2026</p>
 <p class="lead">Chín trên mười hai kịch bản chức năng đạt trên bo thật, với LED thay cho khóa. Hai kịch bản mới đạt một phần hoặc cần đo lại, một kịch bản mới có kiểm thử phần mềm. Thời gian một lượt nhận diện ổn định quanh 478 ms. RAM nội đạt mọi ngưỡng cả khi rỗi lẫn khi có tải. PSRAM khi có tải chưa đạt tiêu chí. Chưa có số liệu FAR, FRR, chưa chạy liên tục 2 giờ và chưa thử khóa cơ khí.</p>
 
 <div class="kpis">
@@ -34,6 +34,7 @@
 <tr><td>Cửa Bậc A</td><td>Bản thử, giao thức cửa v1</td><td>LED và điện trở ở GPIO14, 09/12</td><td class="num">5 nhóm</td><td>Mở, tự khóa, chặn lệnh trùng, hết hạn, mất mạng</td></tr>
 <tr><td>Lệnh từ xa khác mạng</td><td>Bản MQTT</td><td>Điện thoại 4G, domain HTTPS, 25/11</td><td class="num">10</td><td>Kit hiện đúng nội dung, có xác nhận</td></tr>
 <tr><td>OTA qua Wi-Fi</td><td>0.1.1-sec15 lên 0.1.2-sec15</td><td>Wi-Fi nhà, 15/12</td><td class="num">1</td><td>Boot ô mới, heartbeat đúng phiên bản, kho mặt giữ nguyên</td></tr>
+<tr><td>OTA ảnh đã ký</td><td>0.1.0 lên 0.1.1, cấu hình secure</td><td>Wi-Fi nhà, 23/12</td><td class="num">1</td><td>Như trên, thêm chữ ký hợp lệ trong log UART</td></tr>
 <tr><td>Phần mềm</td><td>Nhánh hiện tại, PR #45</td><td>macOS và GitHub Actions</td><td class="num">mỗi PR</td><td>Mọi job đạt, không bỏ qua ca nào</td></tr>
 </tbody></table></div>
 <div class="card">
@@ -63,7 +64,7 @@
 <tr><td>F08</td><td>Lệnh hết hạn</td><td>Từ chối <code>expired</code> và <code>wrong_boot_id</code>.</td><td>09/12, mục 52</td><td><span class="tag ok">Đạt · v1</span> v2 chỉ U</td></tr>
 <tr><td>F09</td><td>Mất Wi-Fi</td><td>Bản v1 tự khóa đúng hạn khi mất mạng. Thiết kế v2 đổi sang giữ nguyên trạng thái, chưa đo lại trên bo.</td><td>09/12, <a href="../../plans/ke-hoach-giu-trang-thai-mo-khoa.md">kế hoạch v2</a></td><td><span class="tag warn">Cần đo lại</span></td></tr>
 <tr><td>F10</td><td>Khởi động lại</td><td>5/5 lần reset sau chuyển NVS mã hóa vẫn mở được kho. Ca B4: reset giữ mẫu, khớp 3/3.</td><td>03/12 và 14/12</td><td><span class="tag ok">Đạt · H</span></td></tr>
-<tr><td>F11</td><td>Cập nhật OTA</td><td>136,6 s, <code>ota_1</code> hợp lệ, kho mặt khớp từng byte.</td><td>15/12, <a href="04-trien-khai.html#s-4-7">trang 04</a></td><td><span class="tag ok">Đạt</span> <span class="tag warn">Chưa thử rollback</span></td></tr>
+<tr><td>F11</td><td>Cập nhật OTA</td><td>15/12: 136,6 s, <code>ota_1</code> hợp lệ, kho mặt khớp từng byte. 23/12: ảnh đã ký, 111 s, kit xác nhận chữ ký.</td><td>15/12 và 23/12, <a href="04-trien-khai.html#cau-hinh-ky-ota">trang 04</a></td><td><span class="tag ok">Đạt</span> <span class="tag warn">Chưa thử rollback</span></td></tr>
 <tr><td>F12</td><td>Ghi lịch sử</td><td>Sự kiện nhận diện, lệnh tự mở và lệnh khóa đều có trong MariaDB với giờ khớp UART.</td><td>16/12, nghiệm thu</td><td><span class="tag ok">Đạt · H</span> chưa thử gửi bù sau mất mạng dài</td></tr>
 </tbody></table></div>
 <p>Phiên 16/12 còn ghi nhận một hành vi cần lưu ý: sau khi khóa lúc 14:51:53, kit nhận diện lại người còn đứng trong khung và mở lúc 14:51:57. Khi thử phải bước ra khỏi khung trước khi khóa. Khi lắp ở cửa thật, cần thêm thời gian chờ sau lệnh khóa.</p>
@@ -77,9 +78,21 @@
 <tr><td>Tự mở cửa</td><td>14:50:28 ngày 16/12: <code>face.recognized</code> → lệnh tự mở → <code>triggered</code>, bộ đếm ngõ ra 0 → 1, nghe chuông</td><td><span class="tag ok">Đạt trên LED</span></td></tr>
 <tr><td>Khóa thủ công</td><td>14:51:53 hoàn tất. Kit nhận diện lại và mở lúc 14:51:57 vì người thử còn trong khung hình</td><td><span class="tag warn">Đạt, cần bước ra khi thử</span></td></tr>
 <tr><td>Người lạ qua 3 khung</td><td>UART ghi 3 khung không khớp cách nhau khoảng 530 ms; server ghi <code>face.unknown</code>, không có lệnh cửa</td><td><span class="tag warn">Thử bằng người đã đăng ký nghiêng mặt</span></td></tr>
-<tr><td>OTA qua Wi-Fi</td><td>136,6 s, kho mặt giữ nguyên (15/12)</td><td><span class="tag ok">Đạt</span> <span class="tag warn">Chưa thử rollback</span></td></tr>
+<tr><td>OTA qua Wi-Fi</td><td>136,6 s, kho mặt giữ nguyên (15/12). Ảnh đã ký: 111 s, còn đủ 10 mẫu (23/12)</td><td><span class="tag ok">Đạt</span> <span class="tag warn">Chưa thử rollback</span></td></tr>
 <tr><td>Bộ nhớ khi rỗi, 10 phút</td><td>Log 16/12 (601,34 s) và 17/12 (631,50 s) đạt bộ kiểm tra mới, PSRAM sụt tối đa 260 B rồi hồi lại</td><td><span class="tag ok">Đạt</span></td></tr>
-<tr><td>Bộ nhớ khi có tải</td><td>17/12: 138 lượt nhận diện trong 635,22 s, không OOM, PSRAM sụt tối đa 2.328 B, vượt ngưỡng 2.048 B</td><td><span class="tag bad">Chưa đạt</span></td></tr>
+<tr><td>Bộ nhớ khi có tải</td><td>17/12: 138 lượt nhận diện trong cửa sổ đo bộ nhớ 635,22 s (143 lượt nếu tính từ 30 s sau khi nạp mô hình, xem mục 5.4), không OOM, PSRAM sụt tối đa 2.328 B, vượt ngưỡng 2.048 B</td><td><span class="tag bad">Chưa đạt</span></td></tr>
+</tbody></table></div>
+
+<h3 id="kiem-chung-bao-mat">Kiểm chứng các lớp bảo mật (23/12)</h3>
+<div class="card table-wrap"><table>
+<thead><tr><th>Lớp</th><th>Đã thấy trên hệ thống thật</th><th>Mới kiểm trên máy hoặc chưa thử</th><th>Kết luận</th></tr></thead>
+<tbody>
+<tr><td>HTTPS</td><td>HTTP trả 301; API chưa đăng nhập trả 401; đủ header bảo vệ</td><td>Chưa bật HSTS</td><td><span class="tag ok">Đạt</span></td></tr>
+<tr><td>Đăng nhập hai lớp</td><td>Tài khoản quản trị gắn điện thoại và đăng nhập trên domain</td><td>Dùng lại mã, sai mã, quá số lần thử: kiểm trên MariaDB tạm</td><td><span class="tag ok">Đạt</span></td></tr>
+<tr><td>Phân quyền MQTT</td><td>27/27 phép thử trên EMQX thật (15/12)</td><td>Sai mật khẩu, trùng client ID chưa thử trên broker thật</td><td><span class="tag warn">Một phần</span></td></tr>
+<tr><td>Chữ ký firmware</td><td>Kit nhận ảnh ký đúng khóa, tự kiểm đạt sau 10,6 giây</td><td>Từ chối ảnh sai khóa: mới kiểm ở máy chủ, chưa gửi tới bo</td><td><span class="tag warn">Một phần</span></td></tr>
+<tr><td>Quay về bản cũ</td><td>Chưa có</td><td>Chưa cố ý gửi bản lỗi, chưa ngắt điện khi đang ghi</td><td><span class="tag warn">Chưa thử trên bo</span></td></tr>
+<tr><td>Dữ liệu trên flash</td><td>5/5 lần reset mở lại NVS và kho mã hóa (14/12); kho đủ 10 mẫu và có sự kiện nhận diện sau OTA (23/12)</td><td>Chưa đọc lại flash để xác nhận không còn chuỗi rõ</td><td><span class="tag warn">Một phần</span></td></tr>
 </tbody></table></div>
 
 <p>Chưa thử: khóa cơ khí và relay thật, quyền bị thu hồi khi đang dùng, người chưa đăng ký thử độc lập, chạy liên tục hai giờ, rollback OTA. Chi tiết ở <a href="../../tests/nghiem-thu-kit-2026-12-16.md">biên bản nghiệm thu 16/12</a> và mục 34–49 của <a href="../../plans/ke-hoach-ket-noi-server-rieng.md">sổ tiến độ</a>.</p>
@@ -189,7 +202,8 @@
 <tr><td>MariaDB và Kit Console</td><td class="num">259/259</td><td>Chạy tuần tự trên MariaDB 10.6.28 và 10.11.20, <a href="../../tests/kit-console-2026-12-16.md">biên bản 16/12</a></td></tr>
 <tr><td>MQTT D2.2</td><td class="num">35/35</td><td>Bộ chạy tự động <code>./iot test local</code>, 16/12</td></tr>
 <tr><td>Phân tích log bộ nhớ</td><td class="num">10/10</td><td>PR #45, <code>scripts/test_kit_memory.py</code></td></tr>
-<tr><td>Giao diện trên Chromium</td><td class="num">12/12</td><td>API giả, 34 ảnh ở 375 và 1440 px</td></tr>
+<tr><td>MariaDB và Kit Console, thêm 2FA và khóa ký</td><td class="num">273/273</td><td>MariaDB tạm, 19/12, sổ tiến độ</td></tr>
+<tr><td>Giao diện trên Chromium</td><td class="num">13/13</td><td>API giả, 23/12, gồm ca gắn điện thoại lần đầu</td></tr>
 <tr><td>Rà soát bảo mật MQTT</td><td class="num">22 + 8 một phần</td><td>32 ca, không ca nào FAIL, 2 ca chờ broker thật (<a href="03-thiet-ke-chi-tiet.html#s-3-5">mục 3.5</a>)</td></tr>
 <tr><td>GitHub Actions trên PR #45</td><td class="num">4/4</td><td><a href="https://github.com/thangbienhoa3/IoT/pull/45">PR #45</a>: lint, test, firmware-face, ci-ok</td></tr>
 <tr><td>GitHub Actions sau merge vào main</td><td class="num">4/4</td><td><a href="https://github.com/thangbienhoa3/IoT/actions/runs/49987276140">lượt chạy 17/12</a></td></tr>

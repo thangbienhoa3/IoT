@@ -22,7 +22,7 @@
 
   <div class="kpis">
     <div class="kpi"><b>5</b><span>topic MQTT cho mỗi kit, ACL riêng từng kit</span></div>
-    <div class="kpi"><b>≈ 291 ms</b><span>phát hiện và trích đặc trưng một khung, p50 (B1, 30/11)</span></div>
+    <div class="kpi"><b>478 ms</b><span>trung vị một lượt nhận diện trên bo, có tải (17/12)</span></div>
     <div class="kpi"><b>10 s</b><span>hạn tối đa của lệnh mở cửa</span></div>
     <div class="kpi"><b>32</b><span>mẫu khuôn mặt tối đa trên kit, 5 mẫu mỗi người</span></div>
   </div>
@@ -44,8 +44,8 @@
         <tr><td>Web Console: đăng nhập, ghép nối kit, quyền sở hữu theo kit</td><td>Có</td><td><span class="tag ok">Đã nghiệm thu trên bo</span></td></tr>
         <tr><td>MQTT/TLS hai chiều, truy cập qua domain HTTPS từ mạng khác</td><td>Có</td><td><span class="tag ok">Đã nghiệm thu trên bo</span></td></tr>
         <tr><td>OTA qua Wi-Fi, tự kiểm 60 giây sau khi khởi động</td><td>Có</td><td><span class="tag ok">Đã nghiệm thu trên bo</span> <span class="tag warn">Chưa thử rollback thật</span></td></tr>
-        <tr><td>Đăng nhập hai lớp (TOTP) cho web quản trị</td><td>Có</td><td><span class="tag info">Đã test phần mềm</span> <span class="tag warn">Chưa triển khai trên máy chủ</span></td></tr>
-        <tr><td>Ký firmware OTA (Nấc 1, không ghi eFuse)</td><td>Có</td><td><span class="tag info">Đã test phần mềm</span> <span class="tag warn">Chưa sinh khóa, chưa thử trên bo</span></td></tr>
+        <tr><td>Đăng nhập hai lớp (TOTP) cho web quản trị</td><td>Có</td><td><span class="tag ok">Đang chạy trên máy chủ từ 23/12</span></td></tr>
+        <tr><td>Ký firmware OTA (Nấc 1, không ghi eFuse)</td><td>Có</td><td><span class="tag ok">OTA ảnh đã ký trên bo, 23/12</span> <span class="tag warn">Chưa thử gửi ảnh sai khóa tới bo</span></td></tr>
         <tr><td>Phát hiện, nhận diện khuôn mặt, kho mẫu bền vững</td><td>Có</td><td><span class="tag ok">Đã nghiệm thu trên bo</span></td></tr>
         <tr><td>Mở cửa từ xa</td><td>Có</td><td><span class="tag ok">Bậc A (LED) trên bo</span> <span class="tag warn">Chưa thử relay, khóa thật</span></td></tr>
         <tr><td>Đăng ký 5 góc, xác nhận qua 3 khung, chuông loa</td><td>Có</td><td><span class="tag info">Đã đối chiếu kho và log, nghe chuông mở thành công</span></td></tr>
@@ -89,7 +89,7 @@
         <text x="762" y="74">Backend Fastify</text><text class="sub" x="762" y="93">Node.js 22, REST, web</text><text class="sub" x="762" y="110">React, worker MQTT</text>
 
         <rect class="node" x="530" y="150" width="170" height="64" rx="6"/>
-        <text x="542" y="176">MariaDB</text><text class="sub" x="542" y="196">schema v9, Unix socket</text>
+        <text x="542" y="176">MariaDB</text><text class="sub" x="542" y="196">schema v12, Unix socket</text>
 
         <rect class="node info" x="750" y="290" width="176" height="72" rx="6"/>
         <text x="762" y="314">EMQX Serverless</text><text class="sub" x="762" y="333">MQTT 3.1.1, TLS 8883</text><text class="sub" x="762" y="350">ACL riêng từng kit</text>
@@ -172,12 +172,12 @@
   </div>
 
   <h2>5. Giao tiếp giữa Backend và kit</h2>
-  <p>Mỗi kit có đúng năm topic dưới <code>door/v1/devices/{device_id}/</code>. Mọi tin dùng QoS 1 và tối đa 1.024 byte JSON. Lệnh mang <code>command_id</code>, <code>target_boot_id</code> và hạn dùng. Kit từ chối lệnh sai phiên, hết hạn hoặc trùng ID khác nội dung.</p>
+  <p>Mỗi kit có đúng năm topic dưới <code>door/v1/devices/{device_id}/</code>. Mọi tin dùng QoS 1 và là JSON tối đa 1.024 byte, riêng <code>event-acks</code> tối đa 512 byte. Lệnh mang <code>command_id</code>, <code>target_boot_id</code> và hạn dùng. Kit từ chối lệnh sai phiên, hết hạn hoặc trùng ID khác nội dung.</p>
   <div class="card table-wrap">
     <table>
       <thead><tr><th>Topic</th><th>Chiều</th><th>Retain</th><th>Nội dung</th></tr></thead>
       <tbody>
-        <tr><td><code>commands</code></td><td>Backend → kit</td><td>Tắt</td><td><code>display.set</code>, <code>ota.update</code>, <code>face.enroll</code>, <code>face.delete_*</code>, <code>face.wipe</code>, <code>face.sync</code>, <code>door.unlock</code></td></tr>
+        <tr><td><code>commands</code></td><td>Backend → kit</td><td>Tắt</td><td><code>display.set</code>, <code>ota.update</code>, <code>face.enroll</code>, <code>face.delete_*</code>, <code>face.wipe</code>, <code>face.sync</code>, <code>door.unlock</code>, <code>door.lock</code></td></tr>
         <tr><td><code>results</code></td><td>Kit → Backend</td><td>Tắt</td><td>Kết quả theo <code>command_id</code>, ví dụ <code>triggered</code>, <code>completed</code>, <code>failed</code> kèm mã lỗi</td></tr>
         <tr><td><code>presence</code></td><td>Kit → Backend</td><td>Bật</td><td><code>online</code> mỗi 15 giây, kèm phiên bản app, trạng thái OTA, kho mặt, cửa. LWT báo <code>offline</code></td></tr>
         <tr><td><code>events</code></td><td>Kit → Backend</td><td>Tắt</td><td><code>face.recognized</code>, <code>face.unknown</code>, <code>face.ambiguous</code>, <code>face.command_result</code>, <code>face.catalog</code>, <code>device.test</code></td></tr>
@@ -201,7 +201,7 @@
       <h3>6.2. Đăng ký khuôn mặt 5 góc</h3>
       <ol class="steps">
         <li>Quản trị viên chọn người trên Web. Backend gửi <code>face.enroll</code> kèm <code>expected_epoch</code>, <code>expected_generation</code> của kho mà họ đang xem.</li>
-        <li>Kit mở camera, LCD chỉ hướng cho từng góc. Mỗi góc giữ yên 1,2 giây, lấy 2 mẫu.</li>
+        <li>Kit mở camera, LCD chỉ hướng cho từng góc. Mỗi góc giữ yên 900 ms, lấy hai mẫu rồi gộp thành một vector.</li>
         <li>Đủ 5 góc thì ghi một lần vào <code>face_store</code>. Thiếu một góc thì không ghi gì.</li>
         <li>Kit gửi <code>face.command_result</code>. Backend lưu metadata, không lưu vector.</li>
       </ol>
@@ -210,12 +210,12 @@
     <div class="card">
       <h3>6.3. Cập nhật firmware qua OTA</h3>
       <ol class="steps">
-        <li>Quản trị viên tải tệp <code>.bin</code> lên Web. Backend kiểm kích thước, chip đích và tạo token tải dùng một lần, hết hạn sau 90 giây.</li>
+        <li>Quản trị viên ký ảnh rồi tải tệp <code>.bin</code> lên Web. Backend kiểm kích thước, chip đích, mã băm khóa ký và tạo token tải dùng một lần, hết hạn sau 90 giây.</li>
         <li>Backend gửi <code>ota.update</code> có URL, SHA-256, kích thước.</li>
-        <li>Kit tải qua HTTPS, kiểm SHA-256, ghi vào ô OTA còn lại rồi khởi động lại.</li>
+        <li>Kit tải qua HTTPS, kiểm SHA-256 và chữ ký RSA-3072, ghi vào ô OTA còn lại rồi khởi động lại.</li>
         <li>Bản mới phải tự kiểm trong 60 giây. Backend chỉ báo thành công khi thấy <code>presence</code> mới đúng phiên bản.</li>
       </ol>
-      <p class="caption"><span class="tag ok">Đã nghiệm thu trên bo</span> Bản <code>0.2.1</code>, 27/11/2026. Lần thử này dùng ảnh chưa ký. Phần kiểm chữ ký thêm sau đó chưa thử trên bo, xem <a href="03-thiet-ke-chi-tiet.html#ky-ota">mục 3.5</a>.</p>
+      <p class="caption"><span class="tag ok">Đã nghiệm thu trên bo</span> Lần đầu ngày 27/11/2026 với ảnh chưa ký. Ngày 23/12/2026 chạy lại với ảnh đã ký, từ 0.1.0 lên 0.1.1, xem <a href="04-trien-khai.html#cau-hinh-ky-ota">mục 4.7</a>.</p>
     </div>
   </div>
 

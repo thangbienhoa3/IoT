@@ -3,16 +3,57 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ôn demo kiểm soát cửa với ESP32-S3</title>
+<title>Ôn tập và demo · Báo cáo tổng kết</title>
 <link rel="stylesheet" href="bao-cao.css">
+<style>
+  h2 ~ h3 { font-size: 17px; margin: 28px 0 8px; }
+  details { border-bottom: 1px solid var(--line); }
+  summary { padding: 11px 0; font-weight: 600; cursor: pointer; }
+  summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  details p { margin-left: 18px; }
+</style>
 </head>
 <body>
 <main>
 <nav class="topnav"><a href="index.html">Báo cáo tổng kết</a><a href="05-ket-qua.html">Bảng kết quả</a></nav>
 <h1>Ai nhận ra khuôn mặt, ai quyết định mở cửa?</h1>
 <p class="lead">“Em dùng ESP32-S3 để nhận diện ngay trên kit. Máy chủ kiểm tra người vừa được nhận diện có quyền vào cửa này hay không. Em sẽ dùng LED để minh họa tín hiệu điều khiển và mở lịch sử để đối chiếu từng bước.”</p>
-<p><strong>Trước khi trình bày</strong>, kiểm tra kit đang dùng LED, mạng ổn định, web đăng nhập được, kit trực tuyến, kho mẫu hoạt động và tài khoản thử có quyền tự mở. Đưa mặt ra ngoài khung hình, kiểm tra trạng thái khóa. Che mã QR, thông tin đăng nhập và danh tính thật khi chiếu màn hình.</p>
-<h2>Kịch bản 5 phút</h2>
+<p><strong>Trước khi trình bày</strong>, kiểm tra kit đang dùng LED, mạng ổn định, web đăng nhập được, có điện thoại để lấy mã 6 số, kit trực tuyến, kho mẫu hoạt động và tài khoản thử có quyền tự mở. Đưa mặt ra ngoài khung hình, kiểm tra trạng thái khóa. Che mã QR, thông tin đăng nhập và danh tính thật khi chiếu màn hình.</p>
+<h2 id="lo-trinh">Lộ trình đọc</h2>
+<p>Đọc theo thứ tự này, không theo số trang. Trang 02 và 04 dài, phần lớn để tra cứu.</p>
+<div class="card table-wrap"><table>
+<thead><tr><th>Lượt</th><th>Đọc</th><th>Đọc xong phải nói được</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><a href="01-kien-truc-tong-quan.html">Trang 01</a></td><td>Bốn khối của hệ thống và đường đi từ khuôn mặt tới lệnh mở cửa.</td></tr>
+<tr><td>2</td><td><a href="03-thiet-ke-chi-tiet.html">Trang 03</a>, mục 3.1 đến 3.3</td><td>Cách so khớp, vì sao Backend xét quyền, vì sao lệnh có hạn 10 giây.</td></tr>
+<tr><td>3</td><td><a href="03-thiet-ke-chi-tiet.html#s-3-5">Mục 3.5</a></td><td>Mỗi lớp bảo mật chặn điều gì và còn hở chỗ nào.</td></tr>
+<tr><td>4</td><td><a href="05-ket-qua.html">Trang 05</a></td><td>Kịch bản nào đạt, kịch bản nào chưa và vì sao.</td></tr>
+<tr><td>5</td><td><a href="04-trien-khai.html">Trang 04</a>, các mục 4.4, 4.5, 4.7, 4.9, 4.10, 4.11</td><td>Mỗi chặng: định làm gì, đã làm gì, gặp sự cố nào.</td></tr>
+<tr><td>Khi cần</td><td><a href="02-thiet-ke-phan-cung.html">Trang 02</a>, phần còn lại của trang 04, <a href="06-huong-phat-trien.html">trang 06</a></td><td>Tra sơ đồ chân, mạch khóa, CI và hướng phát triển.</td></tr>
+</tbody></table></div>
+<h2 id="con-so">Các con số nên thuộc</h2>
+<div class="card table-wrap"><table>
+<thead><tr><th>Con số</th><th>Ý nghĩa</th><th>Dễ nhầm với</th></tr></thead>
+<tbody>
+<tr><td><b>478 ms</b></td><td>Trung vị xử lý một khuôn mặt trên bo, có tải</td><td>Thời gian từ lúc người đến tới lúc cửa mở, chưa đo</td></tr>
+<tr><td><b>0,55 và 0,08</b></td><td>Ngưỡng khớp và khoảng cách với người thứ hai</td><td>Tỷ lệ chính xác, chưa đo</td></tr>
+<tr><td><b>3 khung</b></td><td>Số khung không khớp liên tiếp để báo người lạ</td><td>Chống giả mạo, chưa có</td></tr>
+<tr><td><b>10 giây</b></td><td>Hạn tối đa của lệnh cửa</td><td>Thời gian giữ cửa mở; v2 giữ mở đến khi có lệnh khóa</td></tr>
+<tr><td><b>15 và 45 giây</b></td><td>Chu kỳ heartbeat và mốc coi kit mất kết nối</td><td></td></tr>
+<tr><td><b>1,08–1,23 giây</b></td><td>Lệnh từ web qua 4G tới kit, 10 lần đo</td><td>Thời gian nhận diện</td></tr>
+<tr><td><b>31 → 86 KiB</b></td><td>Khối RAM nội liền lớn nhất, trước và sau tối ưu</td><td>Tổng RAM trống</td></tr>
+<tr><td><b>9/12</b></td><td>Kịch bản chức năng đạt trên bo, với LED thay khóa</td><td>Nghiệm thu với khóa thật, chưa làm</td></tr>
+</tbody></table></div>
+<h3 id="vi-du-so-khop">Tính tay một lượt so khớp</h3>
+<p>Điểm dưới đây là số minh họa, không lấy từ log.</p>
+<div class="card table-wrap"><table>
+<thead><tr><th>Điểm cao nhất</th><th>Người thứ hai</th><th>Xét</th><th>Kết luận</th></tr></thead>
+<tbody>
+<tr><td>0,71</td><td>0,52</td><td>Đạt 0,55; cách 0,19</td><td><span class="tag ok">Nhận ra người</span></td></tr>
+<tr><td>0,60</td><td>0,55</td><td>Đạt 0,55; chỉ cách 0,05</td><td><span class="tag warn">Mơ hồ, không mở</span></td></tr>
+<tr><td>0,48</td><td>0,30</td><td>Dưới 0,55</td><td><span class="tag bad">Không khớp</span> đủ 3 khung liên tiếp mới báo người lạ</td></tr>
+</tbody></table></div>
+<h2 id="kich-ban">Kịch bản 5 phút</h2>
 <ol>
 <li><p><b>0–1 phút · Giới thiệu bo.</b> Chỉ camera OV3660, ESP32-S3, màn hình và LED ở GPIO14 trên <a href="02-thiet-ke-phan-cung.html#kit-led">ảnh lắp thử</a>. Giải thích rằng LED chỉ cho biết ngõ ra điều khiển. Muốn biết chốt đã gài cần đo trạng thái cơ khí.</p></li>
 <li><p><b>1–2 phút · Nhận diện.</b> Đứng chính diện, giữ yên rồi quan sát LED và nghe chuông. Chỉ ra ba mốc trong lịch sử gồm sự kiện <code>face.recognized</code>, lệnh có nguồn <code>face_auto</code> và phản hồi <code>triggered</code>. Nếu thiếu một mốc, dừng ở mốc cuối đã thấy.</p></li>
@@ -22,21 +63,101 @@
 </ol>
 <h2>Nếu kit hoặc web không kết nối được</h2>
 <p>Chuyển sang ảnh bo và biên bản. Nói rõ đây là dữ liệu ngày 16/12. Lúc 14 giờ 50 phút 28 giây, máy chủ nhận sự kiện, tạo lệnh tự mở và nhận phản hồi. Bộ đếm trên kit tăng từ 0 lên 1. Lúc 14 giờ 51 phút 53 giây, lệnh khóa hoàn tất. Dùng hai mốc này để giải thích cách đối chiếu lịch sử web với nhật ký qua cổng nối tiếp.</p>
-<h2>Tự trả lời trước khi mở đáp án</h2>
-<details><summary><strong>Kit nhận diện bằng cách nào? Năm góc có tác dụng gì?</strong></summary>
+<h2 id="cau-hoi">Tự trả lời trước khi mở đáp án</h2>
+<p>23 câu, chia năm nhóm. Nói thành tiếng trước, rồi mới mở. Chữ đậm trong đáp án là phần chưa kiểm chứng, nên tự nói ra trước khi bị hỏi.</p>
+<h3>Nhận diện khuôn mặt</h3>
+<details><summary>Kit nhận diện bằng cách nào? Năm góc có tác dụng gì?</summary>
 <p>Kit phát hiện mặt trong ảnh, trích xuất một dãy số mô tả đặc trưng rồi so với mẫu đã lưu. Năm góc gồm chính diện, trái, phải, trên và dưới giúp có mẫu tham chiếu khi tư thế thay đổi. Chưa đo mức cải thiện so với một góc. Xem <a href="03-thiet-ke-chi-tiet.html">thiết kế nhận diện</a>.</p></details>
-<details><summary><strong>Vì sao nhận ra đúng người mà LED vẫn tắt?</strong></summary>
-<p>Kiểm tra lần lượt quyền truy cập, cấu hình tự mở, kết nối MQTT và phản hồi của kit. Nếu có sự kiện nhưng thiếu lệnh, kiểm tra quyết định của máy chủ. Nếu đã có lệnh, tìm phản hồi và kiểm tra ngõ ra.</p></details>
-<details><summary><strong>478 ms có phải thời gian mở cửa?</strong></summary>
+<details><summary>Kit so hai khuôn mặt bằng phép tính gì?</summary>
+<p>Mỗi khuôn mặt thành một vector 512 số, đã chuẩn hóa độ dài. Kit tính độ tương đồng cosine giữa vector mới và từng mẫu trong kho. Hai vector càng cùng hướng thì điểm càng gần 1.</p>
+<p>Kit chỉ nhận ra người khi điểm cao nhất từ 0,55 và hơn người đứng thứ hai ít nhất 0,08. Xem ví dụ ở <a href="#vi-du-so-khop">bảng tính tay</a>.</p></details>
+<details><summary>Vì sao cần thêm biên 0,08, chỉ ngưỡng 0,55 chưa đủ sao?</summary>
+<p>Hai người giống nhau có thể cùng vượt 0,55. Nếu chỉ lấy điểm cao nhất, kit có thể gọi nhầm tên. Khi khoảng cách dưới 0,08, kit báo <code>face.ambiguous</code> và cửa không mở. Hai con số này chưa được hiệu chuẩn trên nhiều người.</p></details>
+<details><summary>Hệ thống chính xác bao nhiêu phần trăm?</summary>
+<p>Chưa có số để công bố. Log chưa ghi ai đứng trước camera ở từng lượt, nên không tính được FAR và FRR. Trang 05 có <a href="05-ket-qua.html#s-5-3">kịch bản 200 lượt</a> để đo.</p>
+<p>Với 50 lượt người lạ mà không lượt nào bị nhận nhầm, cũng chỉ nói được FAR dưới khoảng 6 % ở độ tin cậy 95 %.</p></details>
+<details><summary>478 ms có phải thời gian mở cửa?</summary>
 <p>Đó là trung vị thời gian xử lý một khuôn mặt trên bo trong lần đo có tải. Muốn đo từ lúc người đến tới khi LED sáng còn phải tính thời gian chờ ảnh, truyền tin, xét quyền và thực thi lệnh.</p></details>
-<details><summary><strong>Mất Wi-Fi khi cửa đang mở thì sao?</strong></summary>
-<p>Theo <a href="../../plans/ke-hoach-giu-trang-thai-mo-khoa.md">thiết kế v2</a>, ngõ ra giữ trạng thái mở. Kit không nhận được lệnh khóa từ xa khi mất kết nối. Cần đo lại trên bo. Chỉ minh họa tình huống này bằng sơ đồ trong buổi demo.</p></details>
-<details><summary><strong>Ba khung không khớp có chứng minh chống giả mạo?</strong></summary>
+<details><summary>Ba khung không khớp có chứng minh chống giả mạo?</summary>
 <p>Không. Điều kiện này hạn chế báo người lạ từ một khung hình xấu. Nhóm chưa chứng minh khả năng phân biệt người thật với ảnh, cũng chưa đo tỷ lệ nhận nhầm người lạ hoặc từ chối nhầm người có quyền.</p></details>
-<details><summary><strong>Vì sao còn phải thử bộ nhớ?</strong></summary>
+<h3>Quyền và điều khiển cửa</h3>
+<details><summary>Vì sao kit không tự mở cửa khi đã nhận ra người?</summary>
+<p>Kit chỉ biết đây là ai. Quyền, thời hạn và khung giờ nằm ở Backend, nên thu hồi quyền có hiệu lực ngay mà không phải cập nhật từng kit. Đổi lại, mất kết nối máy chủ thì cửa không tự mở.</p></details>
+<details><summary>Vì sao nhận ra đúng người mà LED vẫn tắt?</summary>
+<p>Kiểm tra lần lượt quyền truy cập, cấu hình tự mở, kết nối MQTT và phản hồi của kit. Nếu có sự kiện nhưng thiếu lệnh, kiểm tra quyết định của máy chủ. Nếu đã có lệnh, tìm phản hồi và kiểm tra ngõ ra.</p></details>
+<details><summary>Một lệnh mở bị gửi hai lần thì cửa có mở hai lần không?</summary>
+<p>Không. Mỗi lệnh có <code>command_id</code>. Kit nhớ lệnh đã làm và chỉ trả lại kết quả cũ khi gặp lại. Lệnh còn mang hạn tối đa 10 giây và <code>target_boot_id</code>, nên lệnh đến muộn hoặc gửi cho lần khởi động trước đều bị từ chối.</p>
+<p>Trên bo, phần này đạt với giao thức cửa v1 ngày 09/12. Bản v2 mới có kiểm thử trên máy.</p></details>
+<details><summary>Mất Wi-Fi khi cửa đang mở thì sao?</summary>
+<p>Theo <a href="../../plans/ke-hoach-giu-trang-thai-mo-khoa.md">thiết kế v2</a>, ngõ ra giữ trạng thái mở. Kit không nhận được lệnh khóa từ xa khi mất kết nối. Cần đo lại trên bo. Chỉ minh họa tình huống này bằng sơ đồ trong buổi demo.</p></details>
+<details><summary>Mất điện thì cửa mở hay khóa?</summary>
+<p>Theo mạch đề xuất, khóa từ loại fail-safe tự nhả khi mất nguồn, nên cửa mở để thoát hiểm. Kit treo nhưng vẫn còn 12 V thì cửa vẫn khóa, vì tiếp điểm NC của rơ-le giữ điện cho khóa. Mạch này <b>chưa lắp</b>, mới thử bằng LED (<a href="02-thiet-ke-phan-cung.html#muc-3-6">mục 3.6 trang 02</a>).</p></details>
+<h3>Mạng, MQTT và dữ liệu</h3>
+<details><summary>Vì sao dùng MQTT mà không để máy chủ gọi thẳng vào kit?</summary>
+<p>Kit nằm sau NAT của router nên máy chủ không gọi vào được. Kit chủ động giữ một kết nối MQTT/TLS tới broker, lệnh đi xuống theo kết nối đó. MQTT có sẵn QoS, Last Will để báo offline và phân quyền theo topic. Đánh đổi là phụ thuộc broker bên thứ ba.</p></details>
+<details><summary>Vì sao chọn QoS 1, không phải QoS 0 hay QoS 2?</summary>
+<p>QoS 0 có thể mất tin. QoS 2 giao đúng một lần giữa client và broker nhưng cần nhiều bước bắt tay hơn, và vẫn không chứng minh Backend đã lưu vào database. QoS 1 giao ít nhất một lần, có thể trùng. Hệ thống xử lý bản trùng bằng <code>command_id</code> và <code>event_id</code>.</p></details>
+<details><summary>PUBACK khác ACK của ứng dụng ở đâu?</summary>
+<p>PUBACK chỉ nói broker đã nhận bản tin. ACK ứng dụng nói Backend đã ghi sự kiện vào MariaDB và COMMIT xong. Kit chỉ xóa sự kiện khỏi hàng đợi trên flash khi nhận ACK ứng dụng. Nếu máy chủ hỏng giữa chừng, kit gửi lại và bảng <code>event_dedup</code> loại bản trùng.</p></details>
+<details><summary>Máy Mac chạy máy chủ bị tắt thì sao?</summary>
+<p>Web không vào được và cửa không tự mở. Kit vẫn nhận diện, hiện tên và xếp sự kiện vào hàng đợi trên flash, giữ tối đa 24 giờ. Đây là điểm lỗi đơn của hệ thống, hướng xử lý là chuyển Backend khỏi máy cá nhân.</p></details>
+<h3>Firmware và bảo mật</h3>
+<details><summary>Bản OTA bị lỗi thì kit có hỏng không?</summary>
+<p>Kit có hai ô firmware và chỉ ghi vào ô đang không chạy. Bản mới phải có LCD, IP và MQTT trong 60 giây, nếu không kit quay về ô cũ. OTA bình thường đã chạy trên bo. <b>Chưa cố ý gửi bản lỗi</b> để thử việc quay về.</p></details>
+<details><summary>Đã có SHA-256, sao còn phải ký firmware?</summary>
+<p>SHA-256 cho biết tệp có nguyên vẹn không, nhưng ai cũng tính được. Chữ ký RSA-3072 cho biết tệp do người giữ khóa riêng tạo ra. Máy chủ chỉ đối chiếu mã băm khóa, còn kit kiểm chữ ký. Vì vậy chiếm được máy chủ vẫn chưa tạo được firmware hợp lệ.</p></details>
+<details><summary>Ký OTA có giống Secure Boot không?</summary>
+<p>Không. Ký OTA kiểm firmware khi cập nhật qua mạng. Secure Boot kiểm firmware mỗi lần chip khởi động, từ bootloader. Hệ thống chưa bật Secure Boot, nên người cầm được bo vẫn nạp firmware lạ qua USB.</p></details>
+<details><summary>Mã hóa NVS bảo vệ được gì và không bảo vệ được gì?</summary>
+<p>Đọc flash ra máy tính chỉ thấy bản mã của mật khẩu Wi-Fi, MQTT và mẫu khuôn mặt. Khóa gốc nằm trong eFuse, phần mềm không đọc ra được.</p>
+<p>Cách này không chặn firmware lạ chạy trên chính chip đó, vì firmware ấy vẫn nhờ được khối HMAC tính ra khóa. Muốn chặn phải có Secure Boot và Flash Encryption.</p></details>
+<details><summary>Lộ mật khẩu web quản trị thì sao?</summary>
+<p>Người lấy được mật khẩu vẫn thiếu mã TOTP 6 số trên điện thoại. Mỗi mã dùng một lần và số lần thử bị giới hạn. TOTP không chống được trang giả mạo chuyển tiếp mã ngay lúc người dùng nhập.</p></details>
+<h3>Bộ nhớ và kết quả đo</h3>
+<details><summary>RAM còn hơn 80 KiB trống, sao OTA vẫn báo thiếu bộ nhớ?</summary>
+<p>Vì phần trống bị chia thành nhiều mảnh nhỏ. TLS và OTA cần một khối liền. Tôi chuyển các cấp phát nhỏ sang PSRAM và chỉ bật portal khi cần. Khối liền lớn nhất tăng từ 31 lên 86 KiB (<a href="04-trien-khai.html#s-4-9">mục 4.9</a>).</p></details>
+<details><summary>Vì sao còn phải thử bộ nhớ?</summary>
 <p>Khối RAM nội liên tục lớn nhất đã tăng từ 31 lên 86 KiB sau tối ưu. Khi nhận diện, PSRAM có lúc giảm 2.328 byte, vượt ngưỡng 2.048 byte rồi hồi phục. Phép thử chưa đạt. Một lần giảm tạm thời chưa đủ để kết luận rò rỉ.</p></details>
-<details><summary><strong>Bản hôm nay khác bản đo trên bo thế nào?</strong></summary>
-<p>Bản mới có phần kiểm tra cập nhật có chữ ký. Máy chủ đối chiếu thông tin khóa, kit kiểm chữ ký khi cập nhật. Bản ngày 21/12 mới qua kiểm tra trên máy, chưa ký, chưa nạp và đang tắt kích hoạt OTA. Xem <a href="../../tests/chot-kit-2026-12-21.md">phiếu kiểm tra</a>.</p></details>
+<details><summary>Bản hôm nay khác bản đo trên bo thế nào?</summary>
+<p>Bản mới có phần kiểm tra cập nhật có chữ ký. Máy chủ đối chiếu thông tin khóa, kit kiểm chữ ký khi cập nhật. Ngày 23/12, kit nhận bản 0.1.1 đã ký qua Wi-Fi và xác nhận chữ ký. Các số đo nhận diện, bộ nhớ và độ trễ lấy từ bản trước đó, chưa đo lại. Xem <a href="05-ket-qua.html#kiem-chung-bao-mat">bảng kiểm chứng bảo mật</a>.</p></details>
+<h2 id="chua-lam">Những điều phải nói thẳng là chưa làm</h2>
+<ul class="plain">
+<li>Chưa đo FAR, FRR. Chưa có người lạ thử độc lập.</li>
+<li>Chưa lắp rơ-le và khóa thật, mới dùng LED.</li>
+<li>Chưa đo lại trên bo khi mất Wi-Fi với giao thức cửa v2.</li>
+<li>Chưa thử thu hồi quyền trên bo, mới kiểm thử phần mềm.</li>
+<li>Chưa thử quay về bản cũ và từ chối ảnh sai khóa trên bo.</li>
+<li>Chưa chạy liên tục 2 giờ. PSRAM dưới tải chưa đạt ngưỡng.</li>
+<li>Chưa có chống giả mạo khuôn mặt, Secure Boot và Flash Encryption.</li>
+</ul>
+<h2 id="thuat-ngu">Thuật ngữ</h2>
+<div class="card table-wrap"><table>
+<thead><tr><th>Thuật ngữ</th><th>Nghĩa trong đồ án</th></tr></thead>
+<tbody>
+<tr><td><b>Embedding</b></td><td>Vector 512 số mô tả một khuôn mặt. Là dữ liệu sinh trắc, chỉ lưu trên kit.</td></tr>
+<tr><td><b>Độ tương đồng cosine</b></td><td>Mức cùng hướng của hai vector. Càng gần 1 càng giống nhau.</td></tr>
+<tr><td><b>FAR, FRR</b></td><td>Tỷ lệ nhận nhầm người không hợp lệ; tỷ lệ từ chối nhầm người hợp lệ.</td></tr>
+<tr><td><b>Broker</b></td><td>Máy trung gian chuyển bản tin MQTT. Dự án dùng EMQX.</td></tr>
+<tr><td><b>ACL</b></td><td>Danh sách quyền: tài khoản nào được gửi, nhận topic nào.</td></tr>
+<tr><td><b>QoS 1, PUBACK</b></td><td>Mức giao ít nhất một lần; PUBACK là xác nhận của tầng MQTT.</td></tr>
+<tr><td><b>Last Will (LWT)</b></td><td>Bản tin broker phát thay kit khi kit mất kết nối bất thường.</td></tr>
+<tr><td><b>Retained</b></td><td>Bản tin cuối được broker giữ lại cho người đăng ký sau. Có thể đã cũ.</td></tr>
+<tr><td><b>boot_id</b></td><td>Mã mới sinh ở mỗi lần kit khởi động. Dùng để loại lệnh của phiên trước.</td></tr>
+<tr><td><b>Transaction, COMMIT</b></td><td>Nhóm thao tác database cùng thành công hoặc cùng hủy; COMMIT là lúc chốt.</td></tr>
+<tr><td><b>OTA, rollback</b></td><td>Cập nhật firmware qua mạng; quay về bản cũ khi bản mới lỗi.</td></tr>
+<tr><td><b>NVS</b></td><td>Vùng flash lưu cấu hình như Wi-Fi và MQTT.</td></tr>
+<tr><td><b>eFuse</b></td><td>Bit trong chip chỉ ghi được một lần. Khóa gốc nằm ở đây.</td></tr>
+<tr><td><b>HMAC</b></td><td>Phép băm có khóa. Chip dùng khóa trong eFuse để tính ra các khóa mã hóa.</td></tr>
+<tr><td><b>AES-XTS</b></td><td>Cách mã hóa dữ liệu lưu trữ theo vị trí. Dùng cho NVS.</td></tr>
+<tr><td><b>AES-GCM</b></td><td>Mã hóa kèm thẻ xác thực, sửa dữ liệu là phát hiện được. Dùng cho mẫu mặt và khóa TOTP.</td></tr>
+<tr><td><b>TOTP</b></td><td>Mã 6 số đổi mỗi 30 giây, tính từ khóa chung và thời gian.</td></tr>
+<tr><td><b>CSRF</b></td><td>Tấn công khiến trình duyệt đã đăng nhập gửi yêu cầu ngoài ý muốn. Chặn bằng mã riêng của phiên.</td></tr>
+<tr><td><b>SRAM nội, PSRAM</b></td><td>RAM nhanh trong chip, 512 KiB; RAM ngoài 8 MiB, chậm hơn.</td></tr>
+<tr><td><b>DMA</b></td><td>Phần cứng tự chép dữ liệu, không qua CPU. Camera cần khối RAM nội liền cho việc này.</td></tr>
+<tr><td><b>Phân mảnh</b></td><td>RAM trống bị chia vụn, không còn khối liền đủ lớn.</td></tr>
+<tr><td><b>Fail-safe, fail-secure</b></td><td>Khóa nhả khi mất điện; khóa vẫn giữ khi mất điện.</td></tr>
+</tbody></table></div>
 </main>
+<script src="bieu-do.js"></script>
 </body>
 </html>
