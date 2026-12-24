@@ -1,48 +1,153 @@
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdir, open, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { hash, identifier, secret } from "./protocol.ts";
-import { mqttObject, stamp, validStamp } from "./mqtt-protocol.ts";
+import {
+  mqttObject,
+  otaPresence,
+  stamp,
+  validStamp,
+  type OtaPresenceInfo,
+  type OtaProfile,
+} from "./mqtt-protocol.ts";
 import type { Store } from "./store.ts";
 
+export { otaPresence, type OtaPresenceInfo as OtaPresence, type OtaProfile };
 export const otaMaxSize = 0x3f0000;
+export const otaCooldownMs = 5 * 60 * 1000;
 const descriptorOffset = 288;
-const otaDescriptor = Buffer.from("KITOTA-MQTT-RB1\0");
-const minimumSize = descriptorOffset + otaDescriptor.length;
+const descriptorSize = 16;
+const descriptorMagic = Buffer.from("KITOTA2\0");
+const minimumSize = descriptorOffset + descriptorSize;
+const sigSectorSize = 4096;
+const sigBlockMagic = 0xe7;
+const sigBlockVersionRsa = 0x02;
+const sigKeyOffset = 36;
+const sigKeyLength = 776;
+const profileByByte: Record<number, OtaProfile> = {
+  1: "mqtt",
+  2: "face",
+  3: "secure",
+};
+export const defaultOtaSigningConfigPath = resolve(
+  import.meta.dirname,
+  "../../../config/ota-signing.json",
+);
 export const activeOtaStates =
   "'pending','sent','accepted','downloading','verified','rebooting'";
 const digestPattern = /^[0-9a-f]{64}$/u;
 const versionPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$/u;
-const releaseFields = "id,version,sha256,size,created_at";
+const releaseFields =
+  "id,version,sha256,size,profile,floor,signer_digest,created_at";
 const jobFields =
   "j.id,j.device_id,j.target_partition,j.status,j.progress,j.error_code,j.updated_at,r.version";
-type Release = { id: string; version: string; sha256: string; size: number };
-export type OtaPresence = {
-  running_partition: "ota_0" | "ota_1";
-  app_version: string;
-  ota_state: "disabled" | "valid" | "ready" | "pending_verify" | "busy";
+type Release = {
+  id: string;
+  version: string;
+  sha256: string;
+  size: number;
+  profile: OtaProfile | null;
+  floor: number | null;
+  signer_digest: string | null;
 };
-export type OtaOptions = { origin: string; directory: string };
+export type OtaOptions = {
+  origin: string;
+  directory: string;
+  allowedSigners?: readonly string[];
+  skipPresencePrecheck?: boolean;
+};
 
-export function otaPresence(value: Record<string, unknown>): OtaPresence {
-  const { running_partition, app_version, ota_state } = value;
-  if (
-    (running_partition !== "ota_0" && running_partition !== "ota_1") ||
-    typeof app_version !== "string" ||
-    app_version.length > 31 ||
-    !versionPattern.test(app_version) ||
-    typeof ota_state !== "string" ||
-    !["disabled", "valid", "ready", "pending_verify", "busy"].includes(
-      ota_state,
-    )
-  )
-    throw new Error("MQTT_INVALID_MESSAGE");
-  return { running_partition, app_version, ota_state } as OtaPresence;
+export class OtaCooldownError extends Error {
+  constructor(readonly retryAfterMs: number) {
+    super("OTA_COOLDOWN");
+  }
 }
+
+export function loadOtaAllowedSigners(
+  configPath = defaultOtaSigningConfigPath,
+): string[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(configPath, "utf8"));
+  } catch {
+    throw new Error("OTA_SIGNING_CONFIG_INVALID");
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    throw new Error("OTA_SIGNING_CONFIG_INVALID");
+  const config = raw as Record<string, unknown>;
+  if (config.version !== 1 || !Array.isArray(config.allowed_signers))
+    throw new Error("OTA_SIGNING_CONFIG_INVALID");
+  const digests: string[] = [];
+  for (const entry of config.allowed_signers) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry))
+      throw new Error("OTA_SIGNING_CONFIG_INVALID");
+    const signer = entry as Record<string, unknown>;
+    if (
+      typeof signer.key_id !== "string" ||
+      !signer.key_id.trim() ||
+      typeof signer.sha256_digest !== "string" ||
+      !digestPattern.test(signer.sha256_digest)
+    )
+      throw new Error("OTA_SIGNING_CONFIG_INVALID");
+    digests.push(signer.sha256_digest);
+  }
+  return digests;
+}
+
+export function parseOtaDescriptor(image: Buffer): {
+  profile: OtaProfile;
+  floor: number;
+} {
+  if (image.length < minimumSize) throw new Error("OTA_IMAGE_INCOMPATIBLE");
+  const desc = image.subarray(descriptorOffset, minimumSize);
+  if (!desc.subarray(0, 8).equals(descriptorMagic))
+    throw new Error("OTA_IMAGE_INCOMPATIBLE");
+  const profile = profileByByte[desc[8]!];
+  const floor = desc[9]!;
+  if (
+    !profile ||
+    floor < 1 ||
+    floor > 255 ||
+    desc.subarray(10, 16).some((byte) => byte !== 0)
+  )
+    throw new Error("OTA_IMAGE_INCOMPATIBLE");
+  return { profile, floor };
+}
+
+export function parseOtaSignerDigest(image: Buffer): string {
+  if (
+    image.length < sigSectorSize * 2 ||
+    image.length % sigSectorSize !== 0
+  )
+    throw new Error("OTA_SIGNATURE_MISSING");
+  const sigOffset = image.length - sigSectorSize;
+  if (
+    image[sigOffset] !== sigBlockMagic ||
+    image[sigOffset + 1] !== sigBlockVersionRsa
+  )
+    throw new Error("OTA_SIGNATURE_MISSING");
+  // shortcut: server chỉ so digest khóa, không verify RSA; nâng cấp khi server cần tự quyết định độ tin cậy của ảnh
+  // Không kiểm block_crc để ảnh bị sửa hỏng 1 byte chữ ký (ca T1.9b) vẫn tới kit và bị kit trả OTA_IMAGE_VALIDATION_FAILED.
+  return createHash("sha256")
+    .update(
+      image.subarray(
+        sigOffset + sigKeyOffset,
+        sigOffset + sigKeyOffset + sigKeyLength,
+      ),
+    )
+    .digest("hex");
+}
+
 const phases = ["sent", "accepted", "downloading", "verified", "rebooting"];
 const errors = new Set([
   "OTA_BUSY",
   "OTA_IMAGE_INCOMPATIBLE",
+  "OTA_SIGNATURE_MISSING",
+  "OTA_SIGNER_UNKNOWN",
+  "OTA_DOWNGRADE_REJECTED",
+  "OTA_COOLDOWN",
+  "OTA_IMAGE_VALIDATION_FAILED",
   "OTA_DISABLED",
   "OTA_URL_INVALID",
   "OTA_HTTP_ERROR",
@@ -96,6 +201,9 @@ export function otaResult(bytes: Buffer, device: string) {
 }
 
 export class Ota {
+  private readonly allowedSigners: Set<string>;
+  private readonly skipPresencePrecheck: boolean;
+
   constructor(
     private store: Store,
     private options: OtaOptions,
@@ -108,7 +216,15 @@ export class Ota {
       options.origin.length > 220
     )
       throw new Error("OTA_HTTPS_REQUIRED");
-    if (store.schemaVersion < 5) throw new Error("OTA_SCHEMA_UPGRADE_REQUIRED");
+    if (store.schemaVersion < 11) throw new Error("OTA_SCHEMA_UPGRADE_REQUIRED");
+    if (options.skipPresencePrecheck && process.env.NODE_ENV === "production")
+      throw new Error("OTA_SKIP_PRECHECK_FORBIDDEN_IN_PRODUCTION");
+    const signers = options.allowedSigners ?? [];
+    for (const digest of signers)
+      if (!digestPattern.test(digest))
+        throw new Error("OTA_SIGNING_CONFIG_INVALID");
+    this.allowedSigners = new Set(signers);
+    this.skipPresencePrecheck = Boolean(options.skipPresencePrecheck);
   }
 
   private path(id: string) {
@@ -139,8 +255,7 @@ export class Ota {
       image.readUInt32LE(32) !== 0xabcd5432
     )
       throw new Error("OTA_CHIP_INVALID");
-    if (!image.subarray(descriptorOffset, minimumSize).equals(otaDescriptor))
-      throw new Error("OTA_IMAGE_INCOMPATIBLE");
+    const { profile, floor } = parseOtaDescriptor(image);
     const embedded = image.subarray(48, 80);
     const terminator = embedded.indexOf(0);
     if (
@@ -148,18 +263,38 @@ export class Ota {
       !embedded.subarray(0, terminator).equals(Buffer.from(version))
     )
       throw new Error("OTA_VERSION_INVALID");
+    const signer_digest = parseOtaSignerDigest(image);
+    if (!this.allowedSigners.has(signer_digest))
+      throw new Error("OTA_SIGNER_UNKNOWN");
     const [count] = await this.store.query(
       "SELECT COUNT(*) AS n FROM ota_releases",
     );
     if (Number(count?.n) >= 128) throw new Error("OTA_STORAGE_FULL");
-    const release = { id: randomUUID(), version, sha256, size: image.length };
+    const release = {
+      id: randomUUID(),
+      version,
+      sha256,
+      size: image.length,
+      profile,
+      floor,
+      signer_digest,
+    };
     await mkdir(this.options.directory, { recursive: true, mode: 0o700 });
     const path = this.path(release.id);
     await writeFile(path, image, { flag: "wx", mode: 0o600 });
     try {
       await this.store.query(
-        "INSERT INTO ota_releases(id,account_id,version,sha256,size) VALUES(?,?,?,?,?)",
-        [release.id, account, version, sha256, image.length],
+        "INSERT INTO ota_releases(id,account_id,version,sha256,size,profile,floor,signer_digest) VALUES(?,?,?,?,?,?,?,?)",
+        [
+          release.id,
+          account,
+          version,
+          sha256,
+          image.length,
+          profile,
+          floor,
+          signer_digest,
+        ],
       );
     } catch (error) {
       await unlink(path).catch(() => {});
@@ -180,21 +315,58 @@ export class Ota {
       [device],
     );
   }
+  async cooldown(device: string): Promise<{
+    remainingMs: number;
+    until: string | null;
+  }> {
+    const [latest] = await this.store.query<{
+      status: string;
+      updated_at: string;
+    }>(
+      `SELECT status,updated_at FROM ota_jobs
+      WHERE device_id=? ORDER BY issued_at DESC,id DESC LIMIT 1`,
+      [device],
+    );
+    if (!latest || latest.status !== "failed")
+      return { remainingMs: 0, until: null };
+    const failedAt = Date.parse(
+      String(latest.updated_at).replace(" ", "T") + "Z",
+    );
+    if (!Number.isFinite(failedAt)) return { remainingMs: 0, until: null };
+    const untilMs = failedAt + otaCooldownMs;
+    const remainingMs = untilMs - this.now();
+    return remainingMs > 0
+      ? { remainingMs, until: new Date(untilMs).toISOString() }
+      : { remainingMs: 0, until: null };
+  }
   async enqueue(
     account: string,
     device: string,
     releaseId: string,
     boot: string,
-    live: OtaPresence,
+    live: OtaPresenceInfo,
   ) {
     const [release] = await this.store.query<Release>(
       `SELECT ${releaseFields} FROM ota_releases WHERE id=? AND account_id=?`,
       [releaseId, account],
     );
     if (!release) throw new Error("OTA_NOT_FOUND");
+    if (!release.signer_digest || !this.allowedSigners.has(release.signer_digest))
+      throw new Error("OTA_SIGNER_UNKNOWN");
     if (live.app_version === release.version)
       throw new Error("OTA_VERSION_RUNNING");
     if (live.ota_state !== "ready") throw new Error("OTA_DISABLED");
+    if (!this.skipPresencePrecheck) {
+      if (release.profile === null || release.floor === null)
+        throw new Error("OTA_IMAGE_INCOMPATIBLE");
+      if (live.profile !== undefined && live.profile !== release.profile)
+        throw new Error("OTA_IMAGE_INCOMPATIBLE");
+      if (
+        live.security_floor !== undefined &&
+        release.floor < live.security_floor
+      )
+        throw new Error("OTA_DOWNGRADE_REJECTED");
+    }
     await this.expire();
     if (
       (
@@ -205,6 +377,9 @@ export class Ota {
       ).length
     )
       throw new Error("OTA_BUSY");
+    const cooldown = await this.cooldown(device);
+    if (cooldown.remainingMs > 0)
+      throw new OtaCooldownError(cooldown.remainingMs);
     const id = randomUUID();
     const issued = Math.floor(this.now() / 1000) * 1000;
     const partition = live.running_partition === "ota_0" ? "ota_1" : "ota_0";
@@ -260,13 +435,20 @@ export class Ota {
   }
   pending() {
     return this.store.query(
-      `SELECT j.id,j.device_id,j.boot_id,j.issued_at,j.command_expires_at,r.version,r.sha256,r.size
+      `SELECT j.id,j.device_id,j.boot_id,j.issued_at,j.command_expires_at,r.version,r.sha256,r.size,r.signer_digest
       FROM ota_jobs j JOIN ota_releases r ON r.id=j.release_id
       WHERE j.status='pending' AND j.dispatched_at IS NULL AND j.command_expires_at>? ORDER BY j.issued_at LIMIT 16`,
       [new Date(this.now())],
     );
   }
   async dispatch(row: Record<string, any>) {
+    if (!this.allowedSigners.has(row.signer_digest)) {
+      await this.store.query(
+        "UPDATE ota_jobs SET status='failed',error_code='OTA_SIGNER_UNKNOWN' WHERE id=? AND status='pending'",
+        [row.id],
+      );
+      return;
+    }
     const token = secret();
     const now = this.now();
     await this.store.query(
@@ -320,7 +502,7 @@ export class Ota {
       ],
     );
   }
-  async confirm(device: string, boot: string, state: OtaPresence) {
+  async confirm(device: string, boot: string, state: OtaPresenceInfo) {
     const verified = state.ota_state === "ready" || state.ota_state === "valid";
     if (!verified && state.ota_state !== "disabled") return;
     await this.store.query(
@@ -346,13 +528,14 @@ export class Ota {
     if (token.length !== 64 || !digestPattern.test(token))
       throw new Error("OTA_NOT_FOUND");
     const [row] = await this.store.query(
-      `SELECT j.id,r.id AS release_id,r.size
+      `SELECT j.id,r.id AS release_id,r.size,r.signer_digest
       FROM ota_jobs j JOIN ota_releases r ON r.id=j.release_id
       WHERE j.download_hash=? AND j.download_used_at IS NULL AND j.download_expires_at>?
       AND j.status IN ('pending','sent','accepted','downloading')`,
       [hash(token), new Date(this.now())],
     );
     if (!row) throw new Error("OTA_NOT_FOUND");
+    if (!this.allowedSigners.has(row.signer_digest)) throw new Error("OTA_NOT_FOUND");
     const file = await open(this.path(row.release_id), "r").catch(() => {
       throw new Error("OTA_NOT_FOUND");
     });

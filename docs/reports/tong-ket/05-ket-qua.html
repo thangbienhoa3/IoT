@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>05 Kết quả · Báo cáo tổng kết</title>
+<link rel="stylesheet" href="bao-cao.css">
+<style>
+  .formula { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--soft); border-radius: 8px; padding: 12px 16px; overflow-x: auto; white-space: nowrap; }
+</style>
+</head>
+<body>
+<main>
+<nav class="topnav" aria-label="Điều hướng báo cáo"><a href="index.html">← Mục lục báo cáo tổng kết</a><span>Trang 05/06</span></nav>
+<h1>05. Kết quả</h1>
+<p class="meta">Nguồn: <code>docs/tests/nghiem-thu-kit-2026-12-16.md</code>, <code>docs/tests/mqtt-d6-domain-4g-2026-11-25.md</code>, <code>docs/tests/kit-console-2026-12-16.md</code>, sổ tiến độ <code>docs/plans/ke-hoach-ket-noi-server-rieng.md</code> (mục 9, 52, cuối trang), log UART 17/12 trong <code>.local/kit-console/d3-uart-pupqefjs/</code> (không commit), GitHub Actions · Cập nhật 24/12/2026</p>
+<p class="lead">Chín trên mười hai kịch bản chức năng đạt trên bo thật, với LED thay cho khóa. Hai kịch bản mới đạt một phần hoặc cần đo lại, một kịch bản mới có kiểm thử phần mềm. Thời gian một lượt nhận diện ổn định quanh 478 ms. RAM nội đạt mọi ngưỡng cả khi rỗi lẫn khi có tải. PSRAM khi có tải chưa đạt tiêu chí. Chưa có số liệu FAR, FRR, chưa chạy liên tục 2 giờ và chưa thử khóa cơ khí.</p>
+
+<div class="kpis">
+  <div class="kpi"><b>478 ms</b><span>trung vị một lượt nhận diện, p95 493 ms</span></div>
+  <div class="kpi"><b>178.907 B</b><span>RAM nội trống thấp nhất khi có tải</span></div>
+  <div class="kpi"><b>9/12</b><span>kịch bản chức năng đạt trên bo, LED thay khóa</span></div>
+  <div class="kpi"><b>259/259</b><span>ca kiểm thử MariaDB và Kit Console</span></div>
+</div>
+
+<h2 id="s-5-1">5.1. Phương pháp thực nghiệm</h2>
+<p>Mỗi kết quả ghi rõ mức bằng chứng, theo quy ước của biên bản rà soát MQTT (lưu cục bộ): <b>U</b> là kiểm thử trên máy, <b>S</b> là mô phỏng với broker giả, <b>B</b> là broker thật, <b>H</b> là bo ESP32-S3 thật. Kết quả U hoặc S không được coi là phần cứng đã hoạt động.</p>
+<div class="card table-wrap"><table>
+<thead><tr><th>Bài thử</th><th>Firmware, phần mềm</th><th>Thiết bị, điều kiện</th><th class="num">Số lần</th><th>Tiêu chí đạt</th></tr></thead>
+<tbody>
+<tr><td>Chức năng trên bo</td><td>0.1.2-sec15 trên <code>ota_1</code></td><td>kit-01, LED ở GPIO14 thay khóa, trong nhà, 16/12</td><td class="num">1 phiên</td><td>Đúng chuỗi sự kiện ở UART và MariaDB</td></tr>
+<tr><td>Bộ nhớ khi rỗi</td><td>secure 0.1.0 trên <code>ota_0</code></td><td>Camera chờ, không nhận diện liên tục, 16 và 17/12</td><td class="num">2 log</td><td>Ngưỡng RAM, stack, PSRAM trong ≥ 600 s</td></tr>
+<tr><td>Bộ nhớ khi có tải</td><td>secure 0.1.0 trên <code>ota_0</code></td><td>Một người đứng trước camera theo từng đợt, 17/12</td><td class="num">1 log</td><td>Như trên, cộng mức sụt PSRAM ≤ 2.048 B</td></tr>
+<tr><td>Cửa Bậc A</td><td>Bản thử, giao thức cửa v1</td><td>LED và điện trở ở GPIO14, 09/12</td><td class="num">5 nhóm</td><td>Mở, tự khóa, chặn lệnh trùng, hết hạn, mất mạng</td></tr>
+<tr><td>Lệnh từ xa khác mạng</td><td>Bản MQTT</td><td>Điện thoại 4G, domain HTTPS, 25/11</td><td class="num">10</td><td>Kit hiện đúng nội dung, có xác nhận</td></tr>
+<tr><td>OTA qua Wi-Fi</td><td>0.1.1-sec15 lên 0.1.2-sec15</td><td>Wi-Fi nhà, 15/12</td><td class="num">1</td><td>Boot ô mới, heartbeat đúng phiên bản, kho mặt giữ nguyên</td></tr>
+<tr><td>OTA ảnh đã ký</td><td>0.1.0 lên 0.1.1, cấu hình secure</td><td>Wi-Fi nhà, 23/12</td><td class="num">1</td><td>Như trên, thêm chữ ký hợp lệ trong log UART</td></tr>
+<tr><td>Phần mềm</td><td>Nhánh hiện tại, PR #45</td><td>macOS và GitHub Actions</td><td class="num">mỗi PR</td><td>Mọi job đạt, không bỏ qua ca nào</td></tr>
+</tbody></table></div>
+<div class="card">
+<h3>Bốn mức bằng chứng, từ trên máy tới bo thật</h3>
+<div class="chart" id="c-evidence"></div>
+<p class="caption">Mức sau kiểm được điều mà mức trước không kiểm được: S thêm giao thức MQTT, B thêm broker và mạng thật, H thêm chip, camera, GPIO và nguồn điện. Chỉ kết quả mức H mới được ghi là đạt trên bo.</p>
+</div>
+<p class="callout warn">Mọi bài thử trên bo chỉ dùng một kit và một người thử. Kết quả cho thấy hệ thống chạy được, chưa đủ để kết luận độ tin cậy thống kê.</p>
+
+<h2 id="s-5-2">5.2. Đánh giá chức năng</h2>
+<div class="card">
+<h3>Kết quả 12 kịch bản chức năng</h3>
+<div class="cells" role="img" aria-label="9 kịch bản đạt trên bo, F04 đạt một phần, F05 chỉ có kiểm thử phần mềm, F09 cần đo lại"><div class="ok"><b>F01</b>Wi-Fi</div><div class="ok"><b>F02</b>Đăng ký</div><div class="ok"><b>F03</b>Có quyền</div><div class="warn"><b>F04</b>Người lạ</div><div class="info"><b>F05</b>Thu hồi</div><div class="ok"><b>F06</b>Từ xa</div><div class="ok"><b>F07</b>Lệnh trùng</div><div class="ok"><b>F08</b>Hết hạn</div><div class="bad"><b>F09</b>Mất Wi-Fi</div><div class="ok"><b>F10</b>Khởi động lại</div><div class="ok"><b>F11</b>OTA</div><div class="ok"><b>F12</b>Lịch sử</div></div>
+<div class="legend"><span><i style="background:var(--ok)"></i>Đạt trên bo, LED thay khóa (9)</span><span><i style="background:var(--warn)"></i>Một phần (1)</span><span><i style="background:var(--accent)"></i>Chỉ U, S (1)</span><span><i style="background:var(--bad)"></i>Cần đo lại sau khi đổi thiết kế (1)</span></div>
+<p class="caption">F07 và F08 đạt trên bo với giao thức cửa v1; bản v2 mới có kiểm thử trên máy. Chi tiết từng kịch bản ở bảng dưới.</p>
+</div>
+<div class="card table-wrap"><table>
+<thead><tr><th>Mã</th><th>Kịch bản</th><th>Kết quả thực tế</th><th>Ngày, nguồn</th><th>Kết luận</th></tr></thead>
+<tbody>
+<tr><td>F01</td><td>Cấu hình Wi-Fi</td><td>Portal quét 11 mạng, kit nhận IP và ghép nối. Mất mạng giả lập thì tự nối lại sau 62,45 s.</td><td>12/11, <a href="../../plans/ke-hoach-ket-noi-server-rieng.md">sổ tiến độ</a></td><td><span class="tag ok">Đạt · H</span></td></tr>
+<tr><td>F02</td><td>Đăng ký khuôn mặt</td><td>Kho có hai người, mỗi người đủ năm nhãn góc. Hai lệnh đăng ký năm góc đều hoàn tất.</td><td>14–16/12, <a href="../../tests/nghiem-thu-kit-2026-12-16.md">nghiệm thu</a></td><td><span class="tag ok">Đạt · H</span></td></tr>
+<tr><td>F03</td><td>Người có quyền</td><td>14:50:28: <code>face.recognized</code>, Backend tạo lệnh tự mở, kit báo <code>triggered</code>, nghe chuông.</td><td>16/12, nghiệm thu</td><td><span class="tag ok">Đạt trên LED</span></td></tr>
+<tr><td>F04</td><td>Người lạ</td><td>Ba khung không khớp, Backend ghi <code>face.unknown</code>, không có lệnh mở.</td><td>16/12, nghiệm thu</td><td><span class="tag warn">Một phần</span> người thử là người đã đăng ký nghiêng mặt</td></tr>
+<tr><td>F05</td><td>Bị thu hồi quyền</td><td>Ca FS02–FS09 trên MariaDB tạm: thu hồi thì từ chối, cấp lại không mở lại sự kiện cũ.</td><td>13/12, sổ tiến độ mục 61</td><td><span class="tag info">Chỉ U, S</span></td></tr>
+<tr><td>F06</td><td>Mở cửa từ xa</td><td>Bản v1: LED bật đúng 2–5 s rồi tắt. Bản v2: lệnh khóa thủ công lúc 14:51:53 hoàn tất.</td><td>09/12 và 16/12, mục 52</td><td><span class="tag ok">Đạt trên LED</span></td></tr>
+<tr><td>F07</td><td>Lệnh gửi trùng</td><td>QoS 1 giao trùng hai lần không kéo dài thời gian mở. Phát lại lệnh đã xong chỉ trả lại kết quả cũ.</td><td>09/12, mục 52</td><td><span class="tag ok">Đạt · v1</span> v2 chỉ U</td></tr>
+<tr><td>F08</td><td>Lệnh hết hạn</td><td>Từ chối <code>expired</code> và <code>wrong_boot_id</code>.</td><td>09/12, mục 52</td><td><span class="tag ok">Đạt · v1</span> v2 chỉ U</td></tr>
+<tr><td>F09</td><td>Mất Wi-Fi</td><td>Bản v1 tự khóa đúng hạn khi mất mạng. Thiết kế v2 đổi sang giữ nguyên trạng thái, chưa đo lại trên bo.</td><td>09/12, <a href="../../plans/ke-hoach-giu-trang-thai-mo-khoa.md">kế hoạch v2</a></td><td><span class="tag warn">Cần đo lại</span></td></tr>
+<tr><td>F10</td><td>Khởi động lại</td><td>5/5 lần reset sau chuyển NVS mã hóa vẫn mở được kho. Ca B4: reset giữ mẫu, khớp 3/3.</td><td>03/12 và 14/12</td><td><span class="tag ok">Đạt · H</span></td></tr>
+<tr><td>F11</td><td>Cập nhật OTA</td><td>15/12: 136,6 s, <code>ota_1</code> hợp lệ, kho mặt khớp từng byte. 23/12: ảnh đã ký, 111 s, kit xác nhận chữ ký.</td><td>15/12 và 23/12, <a href="04-trien-khai.html#cau-hinh-ky-ota">trang 04</a></td><td><span class="tag ok">Đạt</span> <span class="tag warn">Chưa thử rollback</span></td></tr>
+<tr><td>F12</td><td>Ghi lịch sử</td><td>Sự kiện nhận diện, lệnh tự mở và lệnh khóa đều có trong MariaDB với giờ khớp UART.</td><td>16/12, nghiệm thu</td><td><span class="tag ok">Đạt · H</span> chưa thử gửi bù sau mất mạng dài</td></tr>
+</tbody></table></div>
+<p>Phiên 16/12 còn ghi nhận một hành vi cần lưu ý: sau khi khóa lúc 14:51:53, kit nhận diện lại người còn đứng trong khung và mở lúc 14:51:57. Khi thử phải bước ra khỏi khung trước khi khóa. Khi lắp ở cửa thật, cần thêm thời gian chờ sau lệnh khóa.</p>
+
+<h3 id="tich-hop">Kết quả tích hợp trên bo thật</h3>
+<div class="card table-wrap"><table>
+<thead><tr><th>Hạng mục</th><th>Kết quả</th><th>Trạng thái</th></tr></thead>
+<tbody>
+<tr><td>Lệnh LCD qua MQTT/TLS</td><td>20/20 tại LAN (20/11), 10/10 từ 4G qua domain (25/11)</td><td><span class="tag ok">Đạt</span></td></tr>
+<tr><td>Nhận diện, LCD hiện tên</td><td>Kho <code>healthy</code>, hai người, mỗi người đủ năm góc (14–15/12)</td><td><span class="tag ok">Đạt</span></td></tr>
+<tr><td>Tự mở cửa</td><td>14:50:28 ngày 16/12: <code>face.recognized</code> → lệnh tự mở → <code>triggered</code>, bộ đếm ngõ ra 0 → 1, nghe chuông</td><td><span class="tag ok">Đạt trên LED</span></td></tr>
+<tr><td>Khóa thủ công</td><td>14:51:53 hoàn tất. Kit nhận diện lại và mở lúc 14:51:57 vì người thử còn trong khung hình</td><td><span class="tag warn">Đạt, cần bước ra khi thử</span></td></tr>
+<tr><td>Người lạ qua 3 khung</td><td>UART ghi 3 khung không khớp cách nhau khoảng 530 ms; server ghi <code>face.unknown</code>, không có lệnh cửa</td><td><span class="tag warn">Thử bằng người đã đăng ký nghiêng mặt</span></td></tr>
+<tr><td>OTA qua Wi-Fi</td><td>136,6 s, kho mặt giữ nguyên (15/12). Ảnh đã ký: 111 s, còn đủ 10 mẫu (23/12)</td><td><span class="tag ok">Đạt</span> <span class="tag warn">Chưa thử rollback</span></td></tr>
+<tr><td>Bộ nhớ khi rỗi, 10 phút</td><td>Log 16/12 (601,34 s) và 17/12 (631,50 s) đạt bộ kiểm tra mới, PSRAM sụt tối đa 260 B rồi hồi lại</td><td><span class="tag ok">Đạt</span></td></tr>
+<tr><td>Bộ nhớ khi có tải</td><td>17/12: 138 lượt nhận diện trong cửa sổ đo bộ nhớ 635,22 s (143 lượt nếu tính từ 30 s sau khi nạp mô hình, xem mục 5.4), không OOM, PSRAM sụt tối đa 2.328 B, vượt ngưỡng 2.048 B</td><td><span class="tag bad">Chưa đạt</span></td></tr>
+</tbody></table></div>
+
+<h3 id="kiem-chung-bao-mat">Kiểm chứng các lớp bảo mật (23/12)</h3>
+<div class="card table-wrap"><table>
+<thead><tr><th>Lớp</th><th>Đã thấy trên hệ thống thật</th><th>Mới kiểm trên máy hoặc chưa thử</th><th>Kết luận</th></tr></thead>
+<tbody>
+<tr><td>HTTPS</td><td>HTTP trả 301; API chưa đăng nhập trả 401; đủ header bảo vệ</td><td>Chưa bật HSTS</td><td><span class="tag ok">Đạt</span></td></tr>
+<tr><td>Đăng nhập hai lớp</td><td>Tài khoản quản trị gắn điện thoại và đăng nhập trên domain</td><td>Dùng lại mã, sai mã, quá số lần thử: kiểm trên MariaDB tạm</td><td><span class="tag ok">Đạt</span></td></tr>
+<tr><td>Phân quyền MQTT</td><td>27/27 phép thử trên EMQX thật (15/12)</td><td>Sai mật khẩu, trùng client ID chưa thử trên broker thật</td><td><span class="tag warn">Một phần</span></td></tr>
+<tr><td>Chữ ký firmware</td><td>Kit nhận ảnh ký đúng khóa, tự kiểm đạt sau 10,6 giây</td><td>Từ chối ảnh sai khóa: mới kiểm ở máy chủ, chưa gửi tới bo</td><td><span class="tag warn">Một phần</span></td></tr>
+<tr><td>Quay về bản cũ</td><td>Chưa có</td><td>Chưa cố ý gửi bản lỗi, chưa ngắt điện khi đang ghi</td><td><span class="tag warn">Chưa thử trên bo</span></td></tr>
+<tr><td>Dữ liệu trên flash</td><td>5/5 lần reset mở lại NVS và kho mã hóa (14/12); kho đủ 10 mẫu và có sự kiện nhận diện sau OTA (23/12)</td><td>Chưa đọc lại flash để xác nhận không còn chuỗi rõ</td><td><span class="tag warn">Một phần</span></td></tr>
+</tbody></table></div>
+
+<p>Chưa thử: khóa cơ khí và relay thật, quyền bị thu hồi khi đang dùng, người chưa đăng ký thử độc lập, chạy liên tục hai giờ, rollback OTA. Chi tiết ở <a href="../../tests/nghiem-thu-kit-2026-12-16.md">biên bản nghiệm thu 16/12</a> và mục 34–49 của <a href="../../plans/ke-hoach-ket-noi-server-rieng.md">sổ tiến độ</a>.</p>
+
+<h2 id="s-5-3">5.3. Đánh giá độ chính xác nhận diện</h2>
+<p class="callout warn">Chưa có dữ liệu để công bố FAR và FRR. Các log hiện có không ghi ai đứng trước camera ở từng lượt, nên không biết lượt nào là đúng.</p>
+<div class="card table-wrap"><table>
+<thead><tr><th>Chỉ số</th><th>Ý nghĩa</th><th>Hiện trạng</th></tr></thead>
+<tbody>
+<tr><td>FAR</td><td>Tỷ lệ chấp nhận nhầm người không hợp lệ</td><td><span class="tag info">Chưa đo</span></td></tr>
+<tr><td>FRR</td><td>Tỷ lệ từ chối nhầm người hợp lệ</td><td><span class="tag info">Chưa đo</span></td></tr>
+<tr><td>TAR</td><td>Tỷ lệ chấp nhận đúng người hợp lệ, bằng 100 % − FRR</td><td><span class="tag info">Chưa đo</span></td></tr>
+<tr><td>Thời gian nhận diện</td><td>Thời gian xử lý một khuôn mặt</td><td><span class="tag ok">Đã đo</span> <a href="#s-5-4">mục 5.4</a></td></tr>
+<tr><td>Tỷ lệ phát hiện mặt</td><td>Khả năng thấy khuôn mặt trong điều kiện thử</td><td><span class="tag info">Chưa đo</span></td></tr>
+</tbody></table></div>
+<div class="card">
+<h3>Công thức</h3>
+<p class="formula">FAR = số lượt chấp nhận nhầm ÷ tổng lượt thử của người không hợp lệ × 100 %</p>
+<p class="formula">FRR = số lượt từ chối nhầm ÷ tổng lượt thử của người hợp lệ × 100 %</p>
+<p class="caption">Kết quả "mơ hồ" (hai mẫu gần nhau hơn biên 0,08) được tính là từ chối khi tính FRR, vì kit không mở cửa trong trường hợp này.</p>
+</div>
+
+<h3>Kịch bản thực nghiệm đề xuất</h3>
+<div class="card table-wrap"><table>
+<thead><tr><th>Điều kiện</th><th class="num">Số lượt</th><th>Dùng để tính</th></tr></thead>
+<tbody>
+<tr><td>Chính diện, đủ sáng</td><td class="num">30</td><td>FRR</td></tr>
+<tr><td>Nghiêng trái</td><td class="num">30</td><td>FRR</td></tr>
+<tr><td>Nghiêng phải</td><td class="num">30</td><td>FRR</td></tr>
+<tr><td>Ánh sáng yếu</td><td class="num">30</td><td>FRR</td></tr>
+<tr><td>Đeo kính</td><td class="num">30</td><td>FRR</td></tr>
+<tr><td>Người chưa đăng ký</td><td class="num">50</td><td>FAR</td></tr>
+<tr><td><b>Tổng</b></td><td class="num"><b>200</b></td><td></td></tr>
+</tbody></table></div>
+<p>Cần nhiều người tham gia và tách lượt đăng ký khỏi lượt đánh giá. Mỗi lượt ghi tay người thử, điều kiện và kết quả kit trả về, rồi đối chiếu với log UART theo thời gian. Với 50 lượt người lạ, kể cả khi không có lượt nhận nhầm nào, cũng chỉ nói được FAR dưới khoảng 6 % ở độ tin cậy 95 %. Quy mô này hợp với thực nghiệm minh họa, chưa đủ để khẳng định độ chính xác khi triển khai rộng.</p>
+<p>Để tham khảo, log có tải ngày 17/12 có 155 lượt so khớp: 84 khớp, 58 không khớp, 13 mơ hồ. Vì không biết ai đứng trước camera ở từng lượt, các con số này chỉ mô tả kit đã trả về gì, không phải độ chính xác.</p>
+
+<div class="card">
+<h3>Kit trả về gì trong 155 lượt so khớp (log có tải 17/12)</h3>
+<div class="chart small" id="h-match" style="max-width: 520px"></div>
+<p class="caption">Đây là đầu ra của kit, không phải độ chính xác: log không ghi ai đứng trước camera ở từng lượt. Lượt "mơ hồ" là khi hai mẫu gần nhau hơn biên 0,08, kit không mở cửa.</p>
+</div>
+
+<h2 id="s-5-4">5.4. Đánh giá hiệu năng</h2>
+<div class="card table-wrap"><table>
+<thead><tr><th>Chỉ số (log có tải 17/12, 143 lượt sau 30 s khởi động mô hình)</th><th class="num">Trung vị</th><th class="num">p95</th><th class="num">Khoảng</th></tr></thead>
+<tbody>
+<tr><td>Phát hiện mặt</td><td class="num">54 ms</td><td class="num">62 ms</td><td class="num">52–67 ms</td></tr>
+<tr><td>Trích xuất đặc trưng</td><td class="num">419 ms</td><td class="num">432 ms</td><td class="num">397–441 ms</td></tr>
+<tr><td>Cả lượt nhận diện</td><td class="num">478 ms</td><td class="num">493 ms</td><td class="num">453–498 ms</td></tr>
+</tbody></table></div>
+<div class="card table-wrap"><table>
+<thead><tr><th>Chỉ số bộ nhớ khi có tải</th><th class="num">Kết quả</th><th class="num">Ngưỡng</th></tr></thead>
+<tbody>
+<tr><td>RAM nội trống thấp nhất</td><td class="num">178.907 B</td><td class="num">≥ 81.920 B</td></tr>
+<tr><td>Khối RAM nội liên tục lớn nhất</td><td class="num">88.064 B</td><td class="num">≥ 51.200 B</td></tr>
+<tr><td>Khối DMA liên tục lớn nhất</td><td class="num">88.064 B</td><td class="num">≥ 36.864 B</td></tr>
+<tr><td>Stack trống thấp nhất của main, MQTT, Face</td><td class="num">5.916 / 3.024 / 6.352 B</td><td class="num">≥ 1.536 B</td></tr>
+<tr><td>Số lần cấp phát thất bại</td><td class="num">0</td><td class="num">0</td></tr>
+</tbody></table></div>
+
+<div class="card">
+<h3>Thời gian mỗi lượt nhận diện theo thời điểm</h3>
+<div class="chart" id="c-lat"></div>
+<p class="caption">143 lượt, trục ngang là giây kể từ khi bật nguồn. Thời gian gần như không đổi theo thời gian chạy, nên chưa thấy dấu hiệu chậm dần. Các lượt dồn vào 55–320 s, sau đó chỉ còn 6 lượt quanh 520 s.</p>
+</div>
+
+<p>Cần phân biệt thời gian xử lý với thời gian từ lúc người xuất hiện đến lúc cửa mở. Con số 478 ms chỉ là thời gian xử lý một khuôn mặt trên kit. Tổng thời gian còn gồm chờ khung hình, gửi sự kiện lên Backend qua MQTT, xét quyền và gửi lệnh mở xuống. Phần này chưa đo bằng một đồng hồ chung.</p>
+<div class="card">
+<h3>Đường đi từ lúc có người tới lúc cửa mở: phần đã đo và chưa đo</h3>
+<div class="chart" id="c-e2e"></div>
+<p class="caption">Ô xanh lá là phần đã đo trên bo. Ô trắng là phần chưa có số đo riêng. Đường lệnh từ Web Console tới kit qua Internet (1,08–1,23 s, bảng dưới) là một đường khác, không cộng vào đây được.</p>
+</div>
+<div class="card table-wrap"><table>
+<thead><tr><th>Độ trễ truyền lệnh</th><th class="num">Kết quả</th><th>Điều kiện</th></tr></thead>
+<tbody>
+<tr><td>Web Console tới kit, qua Internet</td><td class="num">1,08–1,23 s</td><td>10 lệnh từ điện thoại 4G, broker EMQX thật, 25/11</td></tr>
+<tr><td>Backend tới broker giả lập</td><td class="num">p50 22,56 ms, p95 44,83 ms</td><td>100 lượt trên máy, chỉ dùng để phát hiện chậm bất thường, không đại diện EMQX</td></tr>
+</tbody></table></div>
+<p class="muted">Chưa có đủ log để vẽ phân bố p50, p95 cho độ trễ đầu cuối qua EMQX thật.</p>
+
+<h2 id="s-5-5">5.5. Đánh giá độ ổn định</h2>
+<div class="card table-wrap"><table>
+<thead><tr><th>Bài kiểm thử</th><th>Kết quả hiện có</th></tr></thead>
+<tbody>
+<tr><td>RAM khi rỗi, 601,34 s (16/12) và 631,50 s (17/12)</td><td><span class="tag ok">Đạt</span> mức sụt PSRAM lớn nhất 260 B</td></tr>
+<tr><td>RAM khi có tải, 635,22 s (17/12)</td><td><span class="tag ok">RAM nội đạt</span> <span class="tag bad">PSRAM chưa đạt</span></td></tr>
+<tr><td>Cấp phát thất bại trong các lượt đo</td><td><span class="tag ok">Không ghi nhận</span></td></tr>
+<tr><td>Chạy liên tục 2 giờ (G4)</td><td><span class="tag info">Chưa nghiệm thu</span></td></tr>
+<tr><td>Nhận diện liên tục 10 phút</td><td><span class="tag info">Chưa đủ bằng chứng</span> tải 17/12 không đều</td></tr>
+<tr><td>Khóa cơ khí thực tế</td><td><span class="tag info">Chưa có bằng chứng trong repo</span></td></tr>
+</tbody></table></div>
+
+<div class="card">
+<h3>PSRAM trống thấp hơn mức ổn định 3.069.064 B</h3>
+<div class="chart" id="c-psram"></div>
+<p class="caption">Mẫu mỗi 30 s trong log có tải 17/12. Điểm đỏ vượt ngưỡng sụt 2.048 B. Mẫu cao hơn mức ổn định được vẽ bằng 0.</p>
+</div>
+<p><b>Vì sao chưa đạt.</b> Mẫu lúc 306 s rơi đúng lúc kit đang suy luận nhiều khung liên tiếp, PSRAM trống giảm 2.260 B rồi trở lại 3.069.064 B ở mẫu sau. Bộ phân tích của PR #45 ghi mức sụt lớn nhất 2.328 B, vượt ngưỡng 2.048 B. Nguyên nhân có thể là bộ đệm tạm của ESP-DL trong lúc suy luận.</p>
+<p>Mức PSRAM đứng yên suốt 13 mẫu cuối, nhưng đó cũng là lúc gần như không có lượt nhận diện. Vì vậy chưa thể kết luận có rò rỉ dưới tải đều hay không.</p>
+<p><b>Cách kiểm chứng tiếp.</b> Đo lại với tải đều trong cả 10 phút, ghi trạng thái "đang suy luận" kèm mỗi mẫu bộ nhớ để tách sụt tạm thời khỏi sụt kéo dài. Tôi giữ nguyên ngưỡng 2.048 B. Sau đó mới chạy bài 2 giờ G4.</p>
+
+<h2 id="s-5-6">5.6. Đánh giá chất lượng phần mềm</h2>
+<div class="card table-wrap"><table>
+<thead><tr><th>Bộ kiểm tra</th><th class="num">Kết quả</th><th>Nguồn</th></tr></thead>
+<tbody>
+<tr><td>MariaDB và Kit Console</td><td class="num">259/259</td><td>Chạy tuần tự trên MariaDB 10.6.28 và 10.11.20, <a href="../../tests/kit-console-2026-12-16.md">biên bản 16/12</a></td></tr>
+<tr><td>MQTT D2.2</td><td class="num">35/35</td><td>Bộ chạy tự động <code>./iot test local</code>, 16/12</td></tr>
+<tr><td>Phân tích log bộ nhớ</td><td class="num">10/10</td><td>PR #45, <code>scripts/test_kit_memory.py</code></td></tr>
+<tr><td>MariaDB và Kit Console, thêm 2FA và khóa ký</td><td class="num">273/273</td><td>MariaDB tạm, 19/12, sổ tiến độ</td></tr>
+<tr><td>Giao diện trên Chromium</td><td class="num">13/13</td><td>API giả, 23/12, gồm ca gắn điện thoại lần đầu</td></tr>
+<tr><td>Rà soát bảo mật MQTT</td><td class="num">22 + 8 một phần</td><td>32 ca, không ca nào FAIL, 2 ca chờ broker thật (<a href="03-thiet-ke-chi-tiet.html#s-3-5">mục 3.5</a>)</td></tr>
+<tr><td>GitHub Actions trên PR #45</td><td class="num">4/4</td><td><a href="https://github.com/thangbienhoa3/IoT/pull/45">PR #45</a>: lint, test, firmware-face, ci-ok</td></tr>
+<tr><td>GitHub Actions sau merge vào main</td><td class="num">4/4</td><td><a href="https://github.com/thangbienhoa3/IoT/actions/runs/49987276140">lượt chạy 17/12</a></td></tr>
+</tbody></table></div>
+<p>Kết quả phần mềm là bằng chứng mức U và S. Bộ MariaDB từng dừng với signal 11 khi chạy song song trên macOS, nên script chạy tuần tự. Các lượt chạy bị gián đoạn không được dùng để đánh giá.</p>
+
+<nav class="pager" aria-label="Chuyển trang"><a href="04-trien-khai.html">← 04 Triển khai</a><a href="06-huong-phat-trien.html">06 Hướng phát triển →</a></nav>
+</main>
+<script src="bieu-do.js"></script>
+<script>
+flow("c-evidence", [
+  [{ id: "u", title: "U · Trên máy", sub: ["Test C++, Node, MariaDB tạm", "Kiểm logic, chưa có mạng"] }],
+  [{ id: "s", title: "S · Mô phỏng", sub: ["Broker MQTT giả trên máy", "Kiểm giao thức, gói tin"] }],
+  [{ id: "b", title: "B · Broker thật", sub: ["EMQX, TLS, qua Internet", "Kiểm ACL, độ trễ mạng"], tone: "info" }],
+  [{ id: "h", title: "H · Bo thật", sub: ["kit-01, LED thay khóa", "Kiểm chip, camera, GPIO"], tone: "ok" }]
+], [["u", "s"], ["s", "b"], ["b", "h"]]);
+
+hbars("h-match", [["Khớp", 84, C.accent], ["Không khớp", 58, C.gray], ["Mơ hồ", 13, C.muted]], { unit: " lượt" });
+
+flow("c-e2e", [
+  [{ id: "e1", title: "Chờ khung hình", sub: ["Camera OV3660", "Chưa đo"] }],
+  [{ id: "e2", title: "Nhận diện trên kit", sub: ["Trung vị 478 ms, p95 493 ms", "Đã đo, 143 lượt"], tone: "ok" }],
+  [{ id: "e3", title: "Backend xét quyền", sub: ["Sự kiện MQTT, tạo lệnh mở", "Chưa đo riêng"] }],
+  [{ id: "e4", title: "Lệnh xuống kit", sub: ["MQTT tới GPIO14", "Chưa đo riêng"] }]
+], [["e1", "e2"], ["e2", "e3"], ["e3", "e4"]]);
+const lat = [[55,478],[55,491],[56,472],[57,455],[57,453],[64,479],[64,476],[65,468],[67,479],[68,473],[68,487],[69,487],[69,462],[70,453],[71,457],[71,480],[72,475],[72,475],[73,476],[73,455],[74,460],[75,455],[75,465],[85,478],[86,488],[87,489],[88,484],[88,453],[90,462],[90,478],[91,477],[91,497],[92,489],[93,453],[93,455],[94,454],[94,485],[95,478],[95,477],[96,474],[96,492],[98,453],[98,455],[99,455],[99,464],[100,481],[101,478],[101,480],[102,491],[102,498],[103,486],[103,467],[104,453],[105,459],[105,482],[106,474],[107,469],[107,493],[108,486],[108,467],[109,457],[111,482],[111,479],[112,479],[114,457],[115,459],[117,467],[117,455],[118,454],[118,455],[122,479],[123,477],[123,477],[129,460],[130,492],[130,492],[131,498],[131,487],[132,466],[132,455],[141,484],[144,465],[145,482],[147,480],[147,486],[148,493],[149,488],[150,453],[155,480],[166,481],[170,477],[170,491],[171,498],[172,454],[184,479],[185,486],[186,454],[188,481],[191,479],[192,490],[207,477],[209,457],[210,453],[213,459],[213,455],[223,480],[226,482],[227,492],[228,487],[233,478],[242,480],[243,487],[251,469],[264,479],[264,479],[275,471],[276,487],[276,498],[281,476],[286,458],[287,458],[288,454],[288,489],[292,479],[292,477],[293,477],[293,475],[294,486],[296,455],[298,479],[306,480],[306,491],[307,495],[307,490],[308,466],[314,480],[319,478],[516,477],[520,480],[521,472],[521,456],[527,476],[528,488]];
+scatter("c-lat", lat.map(([x, y]) => ({ x, y, color: C.accent, title: `${x} s: ${y} ms` })), {
+  yMax: 600, yLabel: "ms",
+  xTicks: [[100, "100 s"], [200, "200 s"], [300, "300 s"], [400, "400 s"], [500, "500 s"]]
+});
+const ps = [[32,3068504],[63,3069132],[93,3068672],[124,3067300],[154,3069068],[185,3068952],[215,3069064],[245,3069048],[276,3068036],[306,3066804],[336,3069064],[367,3069064],[397,3069064],[427,3069064],[457,3069064],[487,3069064],[517,3069068],[547,3069064],[577,3069064],[608,3069064],[638,3069064],[668,3069064],[698,3069064]];
+scatter("c-psram", ps.map(([x, v]) => {
+  const d = Math.max(0, 3069064 - v);
+  return { x, y: d, color: d > 2048 ? C.bad : C.ok, title: `${x} s: trống ${v.toLocaleString("vi-VN")} B, thấp hơn ${d.toLocaleString("vi-VN")} B` };
+}), {
+  yMax: 2500, yLabel: "B",
+  xTicks: [[100, "100 s"], [200, "200 s"], [300, "300 s"], [400, "400 s"], [500, "500 s"], [600, "600 s"]]
+});
+</script>
+</body>
+</html>

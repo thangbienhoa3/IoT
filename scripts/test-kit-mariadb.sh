@@ -7,6 +7,10 @@ unset KIT_DATABASE_URL KIT_MIGRATION_DATABASE_URL KIT_TEST_DB_SOCKET KIT_MQTT_EN
 cd "$ROOT/tools/kit-console"
 case "${1:-}" in
   "")
+    if ! command -v espsecure.py >/dev/null; then
+      # shellcheck source=/dev/null
+      source "$ROOT/scripts/idf-env.sh" >/dev/null
+    fi
     runner=(npm test)
     # MariaDB Homebrew 10.6 và 10.11 từng dừng với signal 11 khi chạy nhiều tệp cùng lúc.
     if [[ "$OSTYPE" == darwin* ]]; then

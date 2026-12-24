@@ -50,4 +50,4 @@ Bản ghi cuối báo locked, door_triggers=1 trong phiên thứ hai. Đã đón
 
 Bản mới đặt `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0` và chỉ chạy máy chủ HTTP cùng dịch vụ DNS của portal khi cần. Khối RAM nội liên tục tăng 55 KiB. Hai thay đổi được đo cùng nhau nên chưa tách được đóng góp của từng thay đổi. Chênh lệch hai mẫu PSRAM đầu và cuối chưa đủ để kết luận có rò rỉ.
 
-Đối chiếu bằng `python3 scripts/verify-kit-memory-uart.py .local/logs/2026-12-16-heapdiag/uart-10min-opt-2.log`. Bản secure có kích thước 3.628.016 B, SHA-256 `3891856a35eba4b22543ff4c41d8ffc3644df1ab53c08b157217532b56759c1e`. [Ảnh ngõ ra thử và bảng so sánh](../reports/tong-ket/02-phan-cung-kit.html#kit-led) minh họa cấu hình thử, không xác nhận chuyển động của chốt.
+Đối chiếu bằng `python3 scripts/verify-kit-memory-uart.py .local/logs/2026-12-16-heapdiag/uart-10min-opt-2.log`. Bản secure có kích thước 3.628.016 B, SHA-256 `3891856a35eba4b22543ff4c41d8ffc3644df1ab53c08b157217532b56759c1e`. [Ảnh ngõ ra thử và bảng so sánh](../reports/tong-ket/02-thiet-ke-phan-cung.html#kit-led) minh họa cấu hình thử, không xác nhận chuyển động của chốt.

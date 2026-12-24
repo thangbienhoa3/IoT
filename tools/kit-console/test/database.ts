@@ -7,7 +7,7 @@ export async function testDatabase(
   seed?: (client: Connection) => Promise<void>,
   options: {
     legacySchema?: boolean;
-    schemaVersion?: 2 | 3 | 4 | 5 | 6 | 7 | 8;
+    schemaVersion?: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
     socketPath?: string;
   } = {},
 ) {
@@ -92,11 +92,41 @@ export async function testDatabase(
             "utf8",
           ),
         );
-      if (options.schemaVersion === 8)
+      if (options.schemaVersion && options.schemaVersion >= 8)
         await client.query(
           readFileSync(
             new URL(
               "../../../database/mariadb/008_face_multi_angle.sql",
+              import.meta.url,
+            ),
+            "utf8",
+          ),
+        );
+      if (options.schemaVersion && options.schemaVersion >= 9)
+        await client.query(
+          readFileSync(
+            new URL(
+              "../../../database/mariadb/009_face_auto_unlock.sql",
+              import.meta.url,
+            ),
+            "utf8",
+          ),
+        );
+      if (options.schemaVersion && options.schemaVersion >= 10)
+        await client.query(
+          readFileSync(
+            new URL(
+              "../../../database/mariadb/010_door_latch.sql",
+              import.meta.url,
+            ),
+            "utf8",
+          ),
+        );
+      if (options.schemaVersion && options.schemaVersion >= 11)
+        await client.query(
+          readFileSync(
+            new URL(
+              "../../../database/mariadb/011_ota_signing.sql",
               import.meta.url,
             ),
             "utf8",

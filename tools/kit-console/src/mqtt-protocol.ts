@@ -345,26 +345,32 @@ function parseDoorPresence(value: unknown): DoorPresence {
   };
 }
 
+export type OtaProfile = "mqtt" | "face" | "secure";
+export interface OtaPresenceInfo {
+  running_partition: "ota_0" | "ota_1";
+  app_version: string;
+  ota_state: "disabled" | "valid" | "ready" | "pending_verify" | "busy";
+  profile?: OtaProfile;
+  security_floor?: number;
+}
 export interface ParsedPresence {
   v: 1;
   device_id: string;
   boot_id: string;
   status: "online" | "offline";
   timestamp: string | null;
-  ota?: {
-    running_partition: "ota_0" | "ota_1";
-    app_version: string;
-    ota_state: "disabled" | "valid" | "ready" | "pending_verify" | "busy";
-  };
+  ota?: OtaPresenceInfo;
   face?: FacePresence;
   door?: DoorPresence;
 }
 
 const basePresenceKeys = ["v", "device_id", "boot_id", "status", "timestamp"];
 const otaPresenceKeys = ["running_partition", "app_version", "ota_state"];
+const otaPresenceV2Keys = [...otaPresenceKeys, "profile", "security_floor"];
 const presenceVariants = [
   basePresenceKeys,
   [...basePresenceKeys, ...otaPresenceKeys],
+  [...basePresenceKeys, ...otaPresenceV2Keys],
 ].flatMap((keys) => [
   keys,
   [...keys, "face"],
@@ -372,6 +378,50 @@ const presenceVariants = [
   [...keys, "face", "door"],
 ]);
 const versionPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$/u;
+const otaProfiles = new Set<OtaProfile>(["mqtt", "face", "secure"]);
+
+export function otaPresence(value: Record<string, unknown>): OtaPresenceInfo {
+  const { running_partition, app_version, ota_state, profile, security_floor } =
+    value;
+  if (
+    (running_partition !== "ota_0" && running_partition !== "ota_1") ||
+    typeof app_version !== "string" ||
+    app_version.length > 31 ||
+    !versionPattern.test(app_version) ||
+    typeof ota_state !== "string" ||
+    !["disabled", "valid", "ready", "pending_verify", "busy"].includes(
+      ota_state,
+    )
+  )
+    throw new Error("MQTT_INVALID_MESSAGE");
+  const hasProfile = Object.hasOwn(value, "profile") && profile !== undefined;
+  const hasFloor =
+    Object.hasOwn(value, "security_floor") && security_floor !== undefined;
+  if (hasProfile !== hasFloor) throw new Error("MQTT_INVALID_MESSAGE");
+  if (hasProfile) {
+    if (
+      typeof profile !== "string" ||
+      !otaProfiles.has(profile as OtaProfile) ||
+      typeof security_floor !== "number" ||
+      !Number.isInteger(security_floor) ||
+      security_floor < 1 ||
+      security_floor > 255
+    )
+      throw new Error("MQTT_INVALID_MESSAGE");
+    return {
+      running_partition,
+      app_version,
+      ota_state: ota_state as OtaPresenceInfo["ota_state"],
+      profile: profile as OtaProfile,
+      security_floor,
+    };
+  }
+  return {
+    running_partition,
+    app_version,
+    ota_state: ota_state as OtaPresenceInfo["ota_state"],
+  };
+}
 
 export function parsePresenceMessage(
   bytes: Buffer,
@@ -386,26 +436,9 @@ export function parsePresenceMessage(
   )
     throw new Error("MQTT_INVALID_MESSAGE");
   const boot = identifier(value.boot_id);
-  let ota: ParsedPresence["ota"];
-  if (Object.hasOwn(value, "ota_state")) {
-    const { running_partition, app_version, ota_state } = value;
-    if (
-      (running_partition !== "ota_0" && running_partition !== "ota_1") ||
-      typeof app_version !== "string" ||
-      app_version.length > 31 ||
-      !versionPattern.test(app_version) ||
-      typeof ota_state !== "string" ||
-      !["disabled", "valid", "ready", "pending_verify", "busy"].includes(
-        ota_state,
-      )
-    )
-      throw new Error("MQTT_INVALID_MESSAGE");
-    ota = {
-      running_partition,
-      app_version,
-      ota_state: ota_state as NonNullable<ParsedPresence["ota"]>["ota_state"],
-    };
-  }
+  const ota = Object.hasOwn(value, "ota_state")
+    ? otaPresence(value)
+    : undefined;
   const face = Object.hasOwn(value, "face")
     ? parseFacePresence(value.face)
     : undefined;

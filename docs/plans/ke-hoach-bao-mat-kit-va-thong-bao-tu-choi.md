@@ -193,3 +193,16 @@ Quyền riêng tư: màn hình đã hiện tên khi khớp mặt; thông báo kh
 - Cần nghiệm thu dung lượng với khóa và cấu hình phát hành thực tế.
 - Độ trễ thực tế từ `face.recognized` đến `event-ack` qua EMQX cloud (ngưỡng timeout 3 s là giả định).
 - Nhận diện và đăng ký lại mẫu thật sau chuyển đổi, thử mất nguồn khi chuyển NVS và thử nghiệm Nấc 2 trên bo.
+
+## Tiến độ 19/12/2026 — Audit OWASP IoT, OTA Nấc 1 và 2FA TOTP (phần mềm)
+
+- **Đã build/test trên máy local (chưa nạp bo, chưa ghi eFuse):**
+  - Descriptor v2 (`KITOTA2\0`, profile, `KIT_OTA_SECURITY_FLOOR=1`), kiểm `compatible()` trước `esp_ota_begin()`, cooldown 5 phút (`RTC_NOINIT_ATTR`), presence báo `profile` & `security_floor`, bật 4 cờ ký app không cần Secure Boot (`CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y`, RSA-3072, không tự ký trong build) và ánh xạ `ESP_ERR_OTA_VALIDATE_FAILED` → `OTA_IMAGE_VALIDATION_FAILED`. `./iot test host`, `./iot build` & `./iot verify` 3 profile (`mqtt`, `face`, `secure`) và `test_kit_memory.py` (10/10) đạt. Ngưỡng `app_free_bytes` điều chỉnh từ `450.000` → `380.000 B` do đệm MMU 64 KiB + dự phòng sector chữ ký 4 KiB (`face` sau ký dư `389.120 B`).
+  - Script ký offline `scripts/sign-kit-ota.sh` + `config/ota-signing.json` (đã test bằng khóa tạm trong `/tmp` rồi xóa sạch), migration `011_ota_signing.sql`, kiểm SBv2 block 0 & digest khóa phía server (`tools/kit-console/src/ota.ts`), cooldown 5 phút và precheck presence.
+  - 2FA TOTP bắt buộc cho web quản trị: `src/totp.ts` (RFC 6238/4648), migration `012_admin_totp.sql`, `grant-runtime.ts` (cập nhật bước TOTP và tạo view đăng ký lần đầu trên web), CLI `totp-enroll`/`totp-reset` (`qrcode@1.5.4`), form đăng nhập web (ảnh Playwright 375px/1440px), [hướng dẫn 2FA](../how-to/bat-2fa-quan-tri.md) và [hướng dẫn ký OTA](../how-to/ky-firmware-ota.md).
+  - Báo cáo audit OWASP IoT I1–I10 (R/U/S) và ma trận tuân thủ: audit-bao-mat-iot-2026-12-19.md (lưu cục bộ).
+- **Chưa kiểm chứng (chờ phối hợp thực tế):**
+  - Bo thật (`H`): `T0.2` (rollback panic/mất MQTT 60 s), `T0.4` (rollback bảo toàn dữ liệu, rút điện), đo đỉnh stack `kit_ota` khi kiểm chữ ký (`T1.4`), `T1.9` (7 ca trên instance thử + ca `(a)` trên instance thật).
+  - Khóa ký RSA-3072 thật ngoài repo (ổ ảo APFS mã hóa + USB) và nạp bản ký đầu qua UART (`T1.5`).
+  - Điện thoại thật (`T1B.6`): quét QR Google Authenticator + ứng dụng thứ hai.
+  - Cloud thật (`B`): `MQTT-05/06/07b/22b/01b` trên EMQX Cloud (`T2.2-B1`) và xác nhận 2FA EMQX/Cloudflare (`T2.6-B1`).

@@ -492,12 +492,13 @@ const char *tick(const kit::mqtt::Config &config, const std::string &boot_id, ui
 #endif
         auto body = kit::mqtt::ota_presence(device_id, boot, clock_synced(), utc_now(),
                                             ota_updater::partition(), ota_updater::version(),
-                                            ota_updater::state()
+                                            ota_updater::state(),
 #ifdef CONFIG_KIT_FACE_AI
-                                                ,
-                                            &face
+                                            &face,
+#else
+                                            nullptr,
 #endif
-        );
+                                            ota_updater::profile(), ota_updater::security_floor());
         body = kit::mqtt::door_presence(std::move(body), door);
         const auto id = publish(presence_topic, body, true);
         presence_delivery.sent(id, now_ms);

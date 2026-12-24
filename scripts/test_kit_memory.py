@@ -16,8 +16,25 @@ uart_gate = runpy.run_path(str(SCRIPTS / "verify-kit-memory-uart.py"))
 
 
 class BuildMemoryTests(unittest.TestCase):
+    def test_ota_flags_descriptor_migration_and_padding(self):
+        verify = build_gate["verify_ota_image"]
+        flags = {"CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y",
+                 "CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y",
+                 "CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y",
+                 "# CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES is not set",
+                 "CONFIG_KIT_OTA_SECURITY_FLOOR=2"}
+        image = bytes(288) + b"KITOTA2\0" + bytes([3, 2]) + bytes(6)
+        self.assertEqual(verify("secure", flags, image, False)["app_signed_bytes"], 8192)
+        self.assertTrue(verify("secure", flags, bytes(304), True)["nvs_migration"])
+        for flag in flags:
+            with self.assertRaises(ValueError):
+                verify("secure", flags - {flag}, image, False)
+        for profile, migration in [("face", False), ("secure", True)]:
+            with self.assertRaises(ValueError):
+                verify(profile, flags, image, migration)
+
     def test_budgets_are_inclusive_and_all_regions_are_checked(self):
-        limits = {"sram_iram_used_bytes": 86016, "diram_free_bytes": 195000, "app_free_bytes": 450000}
+        limits = {"sram_iram_used_bytes": 86016, "diram_free_bytes": 195000, "app_free_bytes": 380000}
         failures = build_gate["memory_violations"]
         self.assertEqual(failures(limits), [])
         for field, limit in limits.items():
@@ -38,11 +55,12 @@ class BuildMemoryTests(unittest.TestCase):
             for artifact in (image, partition, bootloader):
                 artifact.write_bytes(b"test")
             (build / "linked.map").touch()
+            (build / "CMakeCache.txt").touch()
             config = output / "sdkconfig-face"
             config.write_text("CONFIG_KIT_TRANSPORT_MQTT=y\n")
             portal = output / "portal.html"
             portal.write_text("__TOKEN__")
-            registry = SimpleNamespace(sdk={"ota_app_max_bytes": "0x100", "idf_version": "v5.4.3",
+            registry = SimpleNamespace(sdk={"ota_app_max_bytes": "0x2100", "idf_version": "v5.4.3",
                                             "target": "esp32s3"}, portal_path=lambda _: portal)
             size_json = dict(iram_total=16384, used_iram=16383, iram_remain=1, iram_text=15356,
                              diram_total=341760, used_diram=150000, diram_remain=191760, diram_text=69634)
@@ -50,6 +68,7 @@ class BuildMemoryTests(unittest.TestCase):
                 "FirmwareRegistry": Mock(return_value=registry),
                 "build_artifact": Mock(return_value=(build, {"config_file": config, "app_elf": "linked.elf"}, image)),
                 "verify_face_config": Mock(),
+                "verify_ota_image": Mock(return_value={"app_signed_bytes": 8192}),
                 "idf_python": Mock(return_value=sys.executable),
                 "face_store_partition_artifact": Mock(return_value=partition),
                 "verify_production_isolation": Mock(return_value=(
@@ -77,7 +96,7 @@ class BuildMemoryTests(unittest.TestCase):
             self.assertEqual(report["memory_violations"], [
                 "sram_iram_used_bytes=86017 B > 86016 B",
                 "diram_free_bytes=191760 B < 195000 B",
-                "app_free_bytes=252 B < 450000 B",
+                "app_free_bytes=256 B < 380000 B",
             ])
             self.assertEqual(report["face_store_partition_and_production_isolation"], "PASS")
             self.assertIn(image.name, report["files"])

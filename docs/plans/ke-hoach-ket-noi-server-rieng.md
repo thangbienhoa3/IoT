@@ -4,10 +4,6 @@
 
 Ngày chốt: 12/11/2026. Phần kế hoạch ban đầu được giữ làm căn cứ thiết kế; tiến độ phần mềm ở mục 8, tiến độ sao lưu/nạp/kiểm thử bo ở mục 9 và hợp nhất schema project ở mục 11, vận hành PostgreSQL local/kit thật ở mục 12 và chuyển MariaDB ở mục 13 (mục 10 ghi phương án PostgreSQL ban đầu, đã được thay thế). Các lựa chọn SQLite trong kế hoạch ban đầu là lịch sử, đã lần lượt được thay bằng PostgreSQL rồi MariaDB ở mã hiện tại. Việc lưu kế hoạch ban đầu không tự cấp quyền ghi flash; phiên phần cứng tiếp theo được người dùng yêu cầu rõ ràng.
 
-Cập nhật 16/12/2026. [Biên bản mới nhất](../tests/nghiem-thu-kit-2026-12-16.md) ghi nhận bản secure trên `ota_0`, khối RAM liên tục 86 KiB và chênh lệch PSRAM −228 B.
-
-Ngày 15/12/2026. [CLI, kiểm thử tích hợp và OTA trên kit Nấc 1](../tests/kit-cli-ota-2026-12-15.md). Kit khi đó chạy `ota_1` với profile `secure`. Cần đo lại bộ nhớ sau khi mô hình trích xuất embedding.
-
 ## 1. Mục tiêu và quyết định đã chốt
 
 Tự xây cơ chế kết nối để hiểu cách hoạt động của XiaoZhi: cấu hình Wi-Fi → kết nối server riêng → ghép nối thiết bị → quản lý online/offline → gửi chữ lên LCD. Không sử dụng dịch vụ cloud XiaoZhi.
@@ -639,7 +635,7 @@ Bước tiếp theo: triển khai D6 (`https://iot.vuquangthang.xyz` qua Mắt B
 
 ## 53. Nhiệm vụ 2 — Đăng ký khuôn mặt 5 góc có hướng dẫn: Phần mềm (09/12/2026)
 
-- **Đã triển khai** theo [đặc tả](../superpowers/specs/2026-12-09-face-multi-angle-design.md) và [kế hoạch](../superpowers/plans/2026-12-09-face-multi-angle.md):
+- **Đã triển khai** theo đặc tả (lưu cục bộ) và kế hoạch (lưu cục bộ):
   - Core C++17 `face_pose`: ước lượng yaw/pitch/roll từ 5 keypoint, khử roll trước, có hysteresis, `kYawSign = 1.0f` để hiệu chuẩn. Kèm `MultiAngleEnrollTracker` 5 bước all-or-nothing, giữ yên 1,2 s, 2 mẫu/góc, kiểm cùng người với mẫu `front`.
   - `FaceStore::enroll_batch()` ghi `KFDB v1` một lần, không đổi định dạng.
   - MQTT Face v1.2 (`proto_v: 2`, `enroll_mode: "multi_5"`, `template_ids`/`pose_tags`), `KFEO v1` cờ `kBatchCount`.
@@ -669,7 +665,7 @@ Bước tiếp theo: triển khai D6 (`https://iot.vuquangthang.xyz` qua Mắt B
 
 ## 54. Tiếng chuông báo kết quả trên loa kit — Phần mềm (11/12/2026)
 
-- **Đã triển khai** theo [đặc tả](../superpowers/specs/2026-12-10-kit-chime-design.md): loa I2S (DOUT 39, BCLK 40, LRCK 41, giữ nguyên pinout) phát `success` khi `door.unlock` kích mở, `face.enroll` thành công hoặc `watch()` nhận diện đúng người (`face.recognized`), phát `fail` khi kit từ chối lệnh cửa hoặc đăng ký mặt thất bại. Lệnh cửa trùng (QoS 1), lúc khóa tự đóng lại và nhận diện người lạ/mơ hồ thì không phát.
+- **Đã triển khai** theo đặc tả (lưu cục bộ): loa I2S (DOUT 39, BCLK 40, LRCK 41, giữ nguyên pinout) phát `success` khi `door.unlock` kích mở, `face.enroll` thành công hoặc `watch()` nhận diện đúng người (`face.recognized`), phát `fail` khi kit từ chối lệnh cửa hoặc đăng ký mặt thất bại. Lệnh cửa trùng (QoS 1), lúc khóa tự đóng lại và nhận diện người lạ/mơ hồ thì không phát.
   - Âm thanh lấy từ `success.ogg`/`exclamation.ogg` của Xiaozhi (MIT, kèm `main/sounds/LICENSE-xiaozhi.txt`), chuyển sang μ-law 8 bit 16 kHz, cắt khoảng lặng: 10.000 B + 11.985 B.
   - `core/ulaw.hpp` có host test `ulaw_test` (khớp `ffmpeg` 16.320/16.320 mẫu); `main/speaker.{hpp,cpp}` chỉ biên dịch khi có MQTT.
 - **Kiểm thử phần mềm:** `bash firmware/kit-console/test/run-host.sh` (gồm `ulaw_test`) và `bash scripts/kit-console.sh test-core` PASS; `clang-format` 18.1.8 `--dry-run --Werror` PASS; `./iot build kit_console` cho default, `mqtt`, `face` đều PASS.
@@ -927,7 +923,7 @@ Kết quả trên MariaDB 10.6.28: `bash scripts/test-face-security.sh` **103/10
 
 - [Kế hoạch và bảng nghiệm thu](ke-hoach-giu-trang-thai-mo-khoa.md). Cả mở từ xa và mở bằng khuôn mặt đều giữ mở khi mất mạng. Sau khi có mạng, phải gửi lệnh khóa. Kit yêu cầu khóa khi khởi động, bắt đầu OTA hoặc đổi đích MQTT. Không lưu trạng thái mở vào NVS. Không thêm dòng LCD và sự kiện tự khóa.
 - Chọn fail-safe, giả định GPIO14 cao cấp điện giữ khóa, thấp nhả khóa. Mất nguồn khóa thì nhả. Giữ nguyên pinout màn hình và loa. Web lấy trạng thái từ heartbeat, tra nguồn và giờ phát lệnh bằng `open_command_id`, cảnh báo khi mở quá 10 phút. Giới hạn 6 lệnh mỗi loại mỗi phút để các lượt mở không dùng hết hạn mức khóa.
-- Host đạt, gồm 41 trường hợp MQTT cửa. Build và verify Kit Console mặc định, MQTT, Face và Face Recognition B4 đạt. Kiểm tra bộ nhớ tĩnh Face đạt, ô OTA còn 452.624 byte. MariaDB tạm đạt 224/224, gồm nâng schema, giữ thời lượng lệnh cũ, kiểm tra quyền, ACK và MQTT. Web build đạt, Chromium với API giả đạt 12/12. Ảnh 375 và 1440 px ở `.local/ke-hoach-giu-trang-thai-mo-khoa/door-*.png`.
+- Host đạt, gồm 41 trường hợp MQTT cửa. Build và verify Kit Console mặc định, MQTT, Face và Face Recognition B4 đạt. Kiểm tra bộ nhớ tĩnh Face đạt, ô OTA còn 452.624 byte. MariaDB tạm đạt 224/224, gồm nâng schema, giữ thời lượng lệnh cũ, kiểm tra quyền, ACK và MQTT. Web build đạt, Chromium với API giả đạt 12/12. Ảnh 375 và 1440 px ở `.local/tai-lieu/ke-hoach-giu-trang-thai-mo-khoa/door-*.png`.
 - Chưa nâng DB đang dùng, triển khai dịch vụ hay nạp bo. Bước tiếp theo khi được phép là dừng backend, sao lưu, nâng schema 10, cấp lại quyền runtime và cập nhật backend/web trước firmware. Kit v1 sẽ tạm ngừng nhận lệnh cửa. Nghiệm thu lại Bậc A với LED theo cực tính mới, gồm 10 phút giữ mở, mất mạng, reset và OTA. Chưa kiểm chứng relay, khóa thật hay bộ nhớ khi chạy trên bo.
 
 ### 14/12/2026 — Nâng DB và nạp bo cho giao thức cửa v2
@@ -949,9 +945,25 @@ Kết quả trên MariaDB 10.6.28: `bash scripts/test-face-security.sh` **103/10
 - Test trước khi sửa cho thấy server tính sai IP với chuỗi chuyển tiếp, áp giới hạn OTA cho dữ liệu nhị phân ngoài OTA và trả nhầm mã lỗi khi body quá lớn. Khi bật `KIT_TRUST_PROXY`, chỉ tin proxy trên loopback theo cấu hình tunnel cùng máy. Giữ mức 4 KiB mặc định, 8 KiB cho đăng nhập và giới hạn riêng cho tải firmware.
 - Build Kit Console đạt. Một lượt MariaDB tạm dừng với signal 11. Chạy lại riêng `bash scripts/test-kit-mariadb.sh` đạt 250/250. Chưa triển khai lên backend đang chạy. Bước tiếp theo là xác nhận hai mạng khách có bộ đếm đăng nhập riêng qua Cloudflare Tunnel sau khi triển khai.
 
+- Cập nhật triển khai 15/12/2026 sau [CI xanh của PR #41](https://github.com/thangbienhoa3/IoT/actions/runs/49498399979). Mã backend local trùng commit `bc09bad`. MariaDB vận hành đã dừng với signal 11 cùng giây với MariaDB tạm lúc 15:24:58, chưa rõ nguyên nhân. Khởi động lại từ dữ liệu hiện có, xác nhận không có lệnh đang chạy trước khi restart. Chạy script tunnel trong phiên tách riêng để giữ MariaDB và tunnel khi shell đóng. Kiểm tra từ phiên khác đạt HTTP 200 cho backend, health và domain. Hoãn thử đăng nhập từ hai mạng.
+
+### 15/12/2026 — Hợp nhất lệnh kiểm thử và vận hành
+
+- Giảm từ 16 xuống 11 script Bash. `./iot server` dùng lại script tunnel, `./iot db` gọi MariaDB local hoặc phpMyAdmin. Xem [bảng lệnh](../how-to/build-va-ci.md).
+- `./iot test host` và `./iot test --skip-mariadb` đạt. Giữ cả hai bài OTA và log cho công cụ thu thập bằng chứng. Đã kiểm tra cách chuyển tham số và mã thoát bằng script giả lập.
+- Chưa tác động server, database vận hành hay bo. Bước tiếp theo là chạy nhóm MariaDB trên môi trường tách biệt do sự cố signal 11 đã ghi ở trên, sau đó kiểm tra trọn bộ L1–L4.
+
+### 15/12/2026 — Kiểm thử tích hợp, USB và OTA trên kit Nấc 1
+
+- Dùng backend đang chạy và MariaDB 10.6.28 của tunnel. Bộ tích hợp dùng MariaDB 10.11.20 tạm qua socket riêng, đạt 250/250. Chromium đạt 12/12, 14 mã từ chối khớp. Secure Boot ký thử trên máy đạt, bootloader 28.672/32.768 B, từ chối cả ảnh thiếu chữ ký và ảnh bị sửa. Không bật Secure Boot hoặc Flash Encryption trên bo.
+- Xác minh đúng bo, bản app Nấc 1 ban đầu và ota_0 VALID (seq 5). Sao lưu hai ô app và kho mặt mã hóa. Dùng profile secure bật OTA riêng, không đặt digest chuyển NVS. Script app-only có MQTT nạp 0.1.1-sec15 vào ota_0, verify thành công, SHA-256 vùng bảo vệ giống nhau trước và sau nạp USB.
+- Backend kích hoạt OTA qua Wi-Fi sang 0.1.2-sec15 (3.640.640 B), verified sau 106,5 giây và completed sau 136,6 giây tính từ phản hồi tạo job. Sau reset, **ota_1 VALID (seq 6)**, MQTT online, OTA ready, camera OK, khóa báo locked. Kho mặt mã hóa 262.144 B khớp từng byte, 5 mẫu, epoch 8, generation 1. Không thử tác động chốt hoặc xác thực bằng mặt thật. Không nạp USB đè ota_0 khi ota_1 đang chạy. Muốn quay lại ota_0 cần OTA chính thức với ảnh secure tương thích.
+- `./iot test live` qua HTTPS đạt 18/18, LCD 5/5 flushed, p50 1.312 ms, p95 1.341 ms. Bằng chứng local trong `.local/nghiem-thu-bo/2026-12-15-ota-secure/ota-secure.vCcVTduB/`, log UART sau reset `.local/logs/2026-12-15-integration/integration-uart-hketl3t7`. Không đưa log, bản sao hay firmware vào Git.
+- Riêng UART-01 báo 0 mẫu bộ nhớ. Log ngắn trước và sau OTA cùng báo WARN với largest_internal và largest_dma 31.744 B, không ghi nhận OOM. Sau OTA min_internal 82.043 B. Cổng riêng `verify-kit-memory-uart.py` không đạt do thiếu mốc mfn_ready. Bước tiếp theo là chỉnh bộ đọc UART của verify-cli và đo tối thiểu 600 giây sau khi mô hình trích xuất embedding lần đầu.
+
 ### 15-12-2026 — Rà soát MQTT trên host và simulator
 
-Đã chạy `./iot test local` theo [biên bản MQTT-01..32](../tests/mqtt-security-review-2026-12-15.md). Bản v2 đạt 7/7 bước, D2.2 đạt 35/35, MariaDB tạm đạt 259/259. Sau hai sửa đổi test đã duyệt, 48/48 tệp giữ nguyên SHA-256 trong lần chạy cuối. Không cần đổi mã triển khai. Bằng chứng ở `.local/kit-console/auto-test-2026-12-15T10-00-30Z/`.
+Đã chạy `./iot test local` theo biên bản MQTT-01..32 (lưu cục bộ). Bản v2 đạt 7/7 bước, D2.2 đạt 35/35, MariaDB tạm đạt 259/259. Sau hai sửa đổi test đã duyệt, 48/48 tệp giữ nguyên SHA-256 trong lần chạy cuối. Không cần đổi mã triển khai. Bằng chứng ở `.local/kit-console/auto-test-2026-12-15T10-00-30Z/`.
 
 Bước tiếp theo là kiểm tra ACL và phiên lưu trên EMQX bằng tài khoản thử riêng, sau đó đo mất Wi-Fi, reset và UART trên bo thử dùng LED. Chưa thực hiện các thao tác này hoặc thay đổi broker trong phiên U/S.
 
@@ -963,11 +975,11 @@ Chưa chạy P1–P14 trên broker. Cần tách mật khẩu thử để tránh 
 
 ### 15-12-2026 — Kiểm tra ACL trên broker thật
 
-Đã thêm `./iot test mqtt-cloud` qua Bash, dùng lại kết nối TLS và kiểm tra giao nhận của D2.2. [P1–P14](../tests/mqtt-security-review-2026-12-15.md) đạt 27/27 trên EMQX Serverless, log `.local/mqtt-cloud.e7hrzXZo/acl.log`. Không thay đổi ACL, Wi-Fi hoặc firmware trong lượt chạy này. Các ca xác thực, lưu phiên và bo thật ngoài ma trận ACL vẫn chưa được nghiệm thu. Bước tiếp theo là tách mật khẩu thử, thu hồi quyền đọc rộng khi kết thúc P12 và lên lịch các ca còn lại phù hợp điều kiện mạng.
+Đã thêm `./iot test mqtt-cloud` qua Bash, dùng lại kết nối TLS và kiểm tra giao nhận của D2.2. P1–P14 (lưu cục bộ) đạt 27/27 trên EMQX Serverless, log `.local/mqtt-cloud.e7hrzXZo/acl.log`. Không thay đổi ACL, Wi-Fi hoặc firmware trong lượt chạy này. Các ca xác thực, lưu phiên và bo thật ngoài ma trận ACL vẫn chưa được nghiệm thu. Bước tiếp theo là tách mật khẩu thử, thu hồi quyền đọc rộng khi kết thúc P12 và lên lịch các ca còn lại phù hợp điều kiện mạng.
 
 ### 15-12-2026 — Đo reset trên kit-01
 
-[MQTT-28 và MQTT-30](../tests/mqtt-security-review-2026-12-15.md) có bằng chứng một phần tại `.local/bo-mqtt.85os6IVz/`. Sau một lần khởi động, boot ID đổi, app secure 0.1.2-sec15 trên ota_1 VALID, 12 presence trực tiếp đều báo locked. Lượt sau ghi nhận lệnh mở thủ công đúng phiên mới. UART có cảnh báo bộ nhớ, không ghi nhận OOM. Không đổi Wi-Fi, MQTT, ACL hay firmware. Cần portal thử và phương án khôi phục để đo lỗi đăng nhập, kiểm tra lệnh của phiên cũ trên ID thử và chốt lại kỳ vọng TC-25b trước khi ngắt mạng thử.
+MQTT-28 và MQTT-30 (lưu cục bộ) có bằng chứng một phần tại `.local/bo-mqtt.85os6IVz/`. Sau một lần khởi động, boot ID đổi, app secure 0.1.2-sec15 trên ota_1 VALID, 12 presence trực tiếp đều báo locked. Lượt sau ghi nhận lệnh mở thủ công đúng phiên mới. UART có cảnh báo bộ nhớ, không ghi nhận OOM. Không đổi Wi-Fi, MQTT, ACL hay firmware. Cần portal thử và phương án khôi phục để đo lỗi đăng nhập, kiểm tra lệnh của phiên cũ trên ID thử và chốt lại kỳ vọng TC-25b trước khi ngắt mạng thử.
 
 ### 16/12/2026 — Hoàn thiện giao diện Kit Console và báo cáo
 
@@ -992,17 +1004,68 @@ Sau lần ngắt USB, đo lại 601,41 giây với 21 mẫu. Không OOM nhưng c
 - Đo thực tế trên bo (`.local/logs/2026-12-16-heapdiag/after-opt-mfn.log`, `uart-10min-opt-2.log`, 21 mẫu / `601,34 s` sau `mfn_ready` ở `9,14 s`):
   - **Giải quyết dứt điểm `TD-B0-1`:** `min_internal = 182.371 B` (`+100 KiB`), `free_internal = 183.007 B`, **`largest_internal = largest_dma = largest_main = 88.064 B`** (vượt xa ngưỡng 50 KiB / 36 KiB), `0x3fca61e0` giảm từ `228` xuống `3` lỗ phân mảnh, vùng dự phòng DMA 32 KiB còn trống `0 B` allocated, `pressure = NORMAL`, `oom_cnt = 0`, stack HWM các task `5.740 / 3.024 / 6.352 B` (đều `≥ 1.536 B`).
   - **Tốc độ nhận diện khuôn mặt:** `detect_ms = 51–62 ms`, `extract_ms = 397–438 ms`, tổng **`total_ms = 453–498 ms/khung`** (khung đầu kèm lazy-load `555–556 ms`), gần như không đổi so với trước (`490–500 ms`).
-  - **Lưu ý `TD-B0-2`:** `free_psram` dao động phẳng giữa `3.069.264 B` (rỗi) và `3.069.004 B` (`−260 B` tức thời khi có gói MQTT đang bay, tự hồi về `3.069.264 B` sau PUBACK), nhưng `verify-kit-memory-uart.py` báo FAIL vì kiểm tra tuyệt đối `drift == 0` (`−228 B` giữa mẫu đầu và mẫu cuối).
+  - **Lưu ý `TD-B0-2`:** `free_psram` dao động phẳng giữa `3.069.264 B` (rỗi) và `3.069.004 B` (`−260 B` tức thời khi có gói MQTT đang bay, tự hồi về `3.069.264 B` sau PUBACK — không rò rỉ), nhưng `verify-kit-memory-uart.py` báo FAIL vì kiểm tra tuyệt đối `drift == 0` (`−228 B` giữa mẫu đầu và mẫu cuối).
 - Đã kiểm chứng trên bo thật: giữ `BOOT` 3 giây mở Portal động (`Kit-xxxx` / `192.168.4.1`), truy cập được trang cấu hình và gửi biểu mẫu MQTT qua `httpd` + `portal_dns` (Portal giữ mở đến khi reboot theo Cách B). Chưa kiểm thử đóng/mở lặp lại nhiều vòng trong cùng một lần boot và chưa chỉnh ngưỡng dao động tức thời `TD-B0-2` trong `verify-kit-memory-uart.py`. Bước tiếp theo là rà lại quy tắc `psram_drift_bytes` (`TD-B0-2`).
 
 ### 16/12/2026 — Đối chiếu số liệu sau tối ưu và kiểm thử cuối ngày
 
-Đã cập nhật [biên bản trên bo](../tests/nghiem-thu-kit-2026-12-16.md) và [bảng so sánh RAM](../reports/tong-ket/02-phan-cung-kit.html#ram-1612). Bản secure 0.1.0 đạt ngưỡng RAM nội và DMA. Chạy lại bộ kiểm tra trên log 601,34 giây vẫn báo không đạt do PSRAM lệch −228 B. Giữ nguyên tiêu chí, chưa xử lý TD-B0-2. Hai ảnh LED đã bỏ metadata và không hiển thị tên.
+Đã cập nhật [biên bản trên bo](../tests/nghiem-thu-kit-2026-12-16.md) và [bảng so sánh RAM](../reports/tong-ket/02-thiet-ke-phan-cung.html#ram-1612). Bản secure 0.1.0 đạt ngưỡng RAM nội và DMA. Chạy lại bộ kiểm tra trên log 601,34 giây vẫn báo không đạt do PSRAM lệch −228 B. Giữ nguyên tiêu chí, chưa xử lý TD-B0-2. Hai ảnh LED đã bỏ metadata và không hiển thị tên.
 
-Bộ local đạt 7/7 bước, gồm 259/259 ca MariaDB và 35/35 ca MQTT. Chromium đạt 12/12. Build Face và kiểm tra ngân sách tĩnh đạt. Log ở `.local/kit-console/auto-test-2026-12-16T09-18-14Z/`. Cần phân biệt kết quả này với CI GitHub trên commit cũ. Đã chỉnh định dạng C++ và đặt giá trị mặc định cho `Ack::door`. Kết quả sau chỉnh sửa ở `.local/kit-console/auto-test-2026-12-16T09-41-41Z/`.
+Bộ local đạt 7/7 bước, gồm 259/259 ca MariaDB và 35/35 ca MQTT. Chromium đạt 12/12. Build Face và kiểm tra ngân sách tĩnh đạt. Log ở `.local/kit-console/auto-test-2026-12-16T09-18-14Z/`. Cần phân biệt kết quả này với CI GitHub trên commit cũ. Trước khi tạo PR, kiểm tra lại định dạng C++ và cảnh báo khởi tạo trường `Ack::door`.
 
-### 17/12/2026 — Kiểm tra dao động PSRAM (TD-B0-2)
+### 17/12/2026 — Xử lý `TD-B0-2` trong bộ kiểm tra bộ nhớ UART
 
-Bộ kiểm tra UART giữ số chênh đầu và cuối phiên để đối chiếu. Khi đánh giá, bộ kiểm tra xét mức nền, trung vị, độ sâu và thời gian sụt PSRAM. Cả 10 ca kiểm thử bộ nhớ đều đạt. Log ngày 16/12 dài 601,34 giây và log rỗi ngày 17/12 dài 631,50 giây đều đạt với mức sụt tối đa 260 B.
+- Đã cập nhật `scripts/verify-kit-memory-uart.py` (`analyze_psram()`) để phân biệt dao động PSRAM tức thời do gói MQTT QoS 1 đang chờ `PUBACK` (`−260 B`, đồng pha `heartbeat_ms = 15 s` với chu kỳ log `30 s`) khỏi rò rỉ bộ nhớ thật: yêu cầu đỉnh 3 đoạn và trung vị nửa sau không giảm, cú sụt tức thời theo đỉnh chạy `≤ 2.048 B`, tối đa `2` mẫu liên tiếp giữa cửa sổ và tối đa `1` mẫu cuối phiên thấp hơn mức nền.
+- Mở rộng `scripts/test_kit_memory.py` lên `10/10` test đạt (gồm mẫu hình `uart-10min-opt-2.log`, giải phóng sớm `+20/+40 B`, rò rỉ tuyến tính chậm `−10 B/mẫu`, rò rỉ bước `−1 B`, tụt trung vị, sụt `> 2.048 B`, chuỗi sụt `3` mẫu giữa phiên và `2` mẫu cuối phiên) và `scripts/check_repository.py` đạt `PASS`.
+- Chạy lại verifier trên các log UART đã lưu (không sửa firmware C++, không nạp bo và chưa chạy thêm lượt đo phần cứng mới): `.local/logs/2026-12-16-heapdiag/uart-10min-opt-2.log` đạt **`Cổng UART PASS`** (`psram_drift_bytes = -228`, `psram_baseline_drift_bytes = 0`, `psram_median_drift_bytes = 0`, `psram_max_transient_dip_bytes = 260`, `psram_max_dip_streak = 2`, `psram_trailing_dip_samples = 1`); hai log trước tối ưu (`uart-b0-0-steady-20261207.log` và `2026-12-16/retry/uart.log`) không còn báo lỗi PSRAM mà chỉ giữ đúng 2 lỗi `largest_internal` / `largest_dma` (`31.744 B`) của `TD-B0-1` cũ.
+- Đã cài `ruff==0.11.13` khớp phiên bản CI và xác nhận `ruff check scripts/` đạt `All checks passed!`.
+- **Nạp lại và đo trên bo ESP32-S3 thật (`/dev/cu.usbmodem5C931537861`, bản `kit_console --profile secure`):**
+  - Build & verify `kit_console --profile secure` đạt (`3.628.016 B`, SHA-256 `85f8ba456cd005d324c362971328d98331b47dfda9c9fac3100929ac7d8eaacc`, `sram_iram_used_bytes = 79.982 B`, `diram_free_bytes = 218.549 B`, `app_free_bytes = 500.752 B`, đủ cờ Nấc 1 `NVS_ENCRYPTION` + `HMAC_UP KEY0` + `FACE_STORE_V2` + `ALWAYSINTERNAL=0` + `DIO`).
+  - Đọc chỉ-đọc `otadata (0xD000)` xác nhận `ota_0` active (`seq=7, VALID`), nạp app-only vào `0x20000` qua `scripts/flash-kit-app-only.sh --confirm-app-only --require-mqtt` (`verify_flash` OK, SHA-256 vùng bảo vệ `0x00000–0x1FFFF` trùng khớp 100%, sao lưu `.local/kit-console/flash-guard-mBu2aoQs`).
+  - Thu UART `700 s` liên tục ở trạng thái rỗi sau warm-up (`.local/kit-console/d3-uart-g1qzl1j3/uart.jsonl`, `mfn_ready` tại `4.942 ms`, `heap_stage=after_mfn_ready: free_internal=183.095 B, largest_internal=largest_main=88.064 B`, suy luận sau warm-up `detect_ms=52–61 ms`, `extract_ms=397–432 ms`, `total_ms=453–494 ms`, không brownout/panic). Chạy `scripts/verify-kit-memory-uart.py` đạt **`Cổng UART PASS`**: `22` mẫu / `631,50 s`, `min_internal = 182.443 B`, `largest_internal = largest_dma = 88.064 B`, `free_psram = 3.068.968 B`, `oom_cnt = 0`, `psram_drift_bytes = +24`, `psram_baseline_drift_bytes = 0`, `psram_median_drift_bytes = 0`, `psram_max_transient_dip_bytes = 260` (2 mẫu liên tiếp tại `332,8 s` và `362,9 s` rồi hồi nguyên vẹn về `3.069.228 B` suốt 11 mẫu cuối), `psram_trailing_dip_samples = 0`, stack HWM `5.916 / 3.024 / 6.352 B`.
+  - Thu UART `700 s` dưới **tải nhận diện khuôn mặt thật** (`.local/kit-console/d3-uart-pupqefjs/uart.jsonl`, `mfn_ready` tại `5.492 ms`, `155` lượt `kit_face: match` tổng cộng / `143` lượt trong `635,22 s` steady-state, đỉnh `50 lượt/phút`, trung vị `detect_ms = 54 ms`, `extract_ms = 419 ms`, `total_ms = 478 ms`, không brownout/panic, `oom_cnt = 0`, `enqueue_lỗi = 0`): RAM nội và stack đạt toàn bộ ngưỡng (`min_internal = 178.907 B`, `free_internal = 182.971–183.007 B`, `largest_internal = largest_dma = 88.064 B`, stack HWM `5.916 / 3.024 / 6.352 B`); `free_psram` tụt tạm xuống `3.066.804 B` (`−2.260 B` khi đang suy luận 5 khung liên tiếp) rồi hồi phẳng tuyệt đối ở `3.069.064 B` suốt `13` mẫu cuối (`6,5` phút cuối, kể cả sau 6 lượt match thêm — không rò rỉ liên tục). Giữ nguyên ngưỡng hiện tại trong `scripts/verify-kit-memory-uart.py` (không nới ngưỡng cho tải active, nên cổng tự động báo `FAIL` trên log này do chênh một lần `−68 B` sau mẫu steady đầu `3.069.132 → 3.069.064 B` và cú tụt tức thời `2.328 B > 2.048 B` lúc đang inference).
+- Bước tiếp theo: đo ổn định dài hạn mốc `G4` (2 giờ) trên phần cứng thật và kiểm thử đóng/mở Portal động nhiều vòng trong cùng một phiên boot.
 
-Log có tải ngày 17/12 chưa đạt. Trong 635,22 giây giữa hai mẫu bộ nhớ đầu và cuối có 138 lượt nhận diện, có khoảng trống 197 giây. Không ghi nhận OOM. PSRAM sụt tối đa 2.328 B, vượt ngưỡng 2.048 B và 21 mẫu cuối đều thấp hơn mẫu đầu. Chưa đủ dữ liệu để kết luận rò rỉ. Giữ nguyên ngưỡng và đo lại với tải đều trước khi nghiệm thu dài hạn G4.
+### 17/12/2026 — Rà soát C++ và CI trước PR
+
+Bản làm việc đã có `Ack::door = false`. Cả hai đường gọi đều truyền đúng cờ qua `face_worker::ack`. Kiểm tra riêng `face_worker.cpp` với trình biên dịch Xtensa của bản Face và `-Werror=missing-field-initializers` đạt. Cả 9 tệp C++ thay đổi so với điểm tách từ `origin/main` đạt clang-format 18.1.8.
+
+Cppcheck, Ruff, ShellCheck, kiểm tra repo, pinout, registry, bộ nhớ, host, Portal, build web, quét bundle, MQTT (35/35), build Face và ngân sách bộ nhớ tĩnh đều đạt. Sandbox chặn socket Unix ở lượt đầu. Chạy lại riêng MariaDB tạm đạt 259/259. npm audit production đạt ngưỡng CI, còn 1 cảnh báo thấp và 3 trung bình.
+
+[CI #84](https://github.com/thangbienhoa3/IoT/actions/runs/49276538019) đạt trên `865f4f6`. Cần kiểm tra GitHub Actions trên phiên bản mới sau khi đưa thay đổi lên PR.
+
+### 19/12/2026 — Audit bảo mật IoT (OWASP I1–I10), OTA Nấc 1 và 2FA TOTP (phần mềm)
+
+- **Firmware OTA Nấc 1 (build/host test, chưa nạp bo):** thêm `Descriptor` v2 (`KITOTA2\0`, `profile`, `KIT_OTA_SECURITY_FLOOR=1`), `compatible()` trước `esp_ota_begin()`, cooldown 5 phút (`RTC_NOINIT_ATTR`), presence báo `profile` & `security_floor`, bật 4 cờ ký app ESP-IDF không cần Secure Boot và ánh xạ `OTA_IMAGE_VALIDATION_FAILED`. `./iot test host`, `./iot build` & `./iot verify` cả 3 profile (`mqtt`, `face`, `secure`), bản `KIT_NVS_MIGRATION_SHA256` xác nhận không gắn `KITOTA2`, `scripts/sign-kit-ota.sh` (test khóa tạm `/tmp` OK rồi xóa) và `test_kit_memory.py` (10/10) đạt. Do đệm MMU 64 KiB của ký app + dự phòng 4 KiB sector chữ ký, ngưỡng `app_free_bytes` trong `scripts/verify-kit-console.py` điều chỉnh `450.000` → `380.000 B` (`face` đã ký `3.739.648 B`, dư `389.120 B`).
+- **Server, Web & 2FA TOTP:** thêm migration `011_ota_signing.sql` & `012_admin_totp.sql` (chỉ `ADD COLUMN`), kiểm SBv2 block 0 & digest khóa trong `src/ota.ts`, cooldown 5 phút & precheck presence (`KIT_OTA_SKIP_PRESENCE_PRECHECK=1` bị từ chối khi `NODE_ENV=production`), `src/totp.ts` (RFC 6238/4648, AES-256-GCM), `grant-runtime.ts` (thêm `update: "totp_last_step"`), CLI `totp-enroll`/`totp-reset` (`qrcode@1.5.4`), cập nhật form đăng nhập (ảnh Playwright 375px/1440px) và OTA UI.
+- **Tài liệu & Audit:** tạo audit-bao-mat-iot-2026-12-19.md (lưu cục bộ) (baseline A-I1…A-I10 + T2.2 P0 + bảng T0.1/T0.3 + ma trận tuân thủ), [ky-firmware-ota.md](../how-to/ky-firmware-ota.md), [bat-2fa-quan-tri.md](../how-to/bat-2fa-quan-tri.md), cập nhật [kit-console-mqtt-protocol.md](../reference/kit-console-mqtt-protocol.md), [dac-ta-quan-ly-bo-nho-esp32s3.md](../reference/dac-ta-quan-ly-bo-nho-esp32s3.md), `AGENTS.md` và `SKILL.md`.
+- **Bước tiếp theo (cần người dùng phối hợp):** sinh khóa RSA-3072 thật ngoài repo và điền `config/ota-signing.json`; nạp/nghiệm thu phần cứng `T0.2`, `T0.4`, stack `kit_ota` (`T1.4`), `T1.9`; nghiệm thu điện thoại thật `T1B.6`; kiểm cloud thật `MQTT-05/06/07b/22b/01b` (`T2.2-B1`) và 2FA EMQX/Cloudflare (`T2.6-B1`); chạy `shellcheck` và `npm audit --omit=dev` trên môi trường có mạng/CI.
+
+### 19/12/2026 — Đăng ký Google Authenticator trên web và kiểm tra lại OTA
+
+- Web hiển thị QR lần đầu sau khi kiểm tra mật khẩu. Xác nhận mã trong 5 phút mới cấp phiên. Dùng view `admin_totp_enrollment` để giới hạn quyền đặt khóa, giữ reset qua CLI. Backend dừng khi khóa không giải mã được dữ liệu. Verify và soak hỏi mã trên TTY.
+- Kiểm tra lại signer khi xếp hàng, gửi lệnh và tải OTA. Verify kiểm tra cờ ký, descriptor và dự trù chữ ký. Cả ba artifact đều tắt kích hoạt.
+- Đã đạt host, MariaDB tạm 273/273, Playwright 13/13, build web, kiểm thử bộ nhớ 11/11, verify ba profile, Ruff và ShellCheck. npm audit production còn 1 thấp và 3 trung bình.
+- Chưa triển khai trên máy chủ thật. Khi triển khai cần schema 12, chạy lại db:grant-local, cấu hình KIT_TOTP_KEY ngoài repo và kiểm tra [đăng ký trên điện thoại](../how-to/bat-2fa-quan-tri.md). Còn chờ nghiệm thu phần cứng, khóa phát hành và cloud.
+
+### 21/12/2026 — Chuẩn bị demo trên LED
+
+Build và verify secure 0.1.0, host, pinout 2/2, bộ nhớ 11/11 và build web đạt. Giữ tắt kích hoạt OTA, không chuyển đổi NVS. Chưa thấy cổng kit, danh sách khóa trống, backend và tunnel đang dừng. Chưa ký, nạp hoặc nghiệm thu bản mới. Xem [phiếu kiểm tra](../tests/chot-kit-2026-12-21.md) và [kịch bản demo](../reports/tong-ket/on-demo.html).
+
+Tiếp theo cần kiểm tra đúng bo và ô khởi động, chuẩn bị khóa phát hành cùng bản sao mã hóa, ký rồi nạp qua UART. Xác minh schema 12, quyền và TOTP trước khi thử lại web với kit.
+
+### 23/12/2026 — Nạp bản secure đã ký, bật sẵn OTA
+
+- Nạp thử ảnh secure **chưa ký** làm kit khởi động lại liên tục: khi bật `CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT`, ESP-IDF gọi `abort()` nếu app đang chạy không có chữ ký. Đã nạp lại bản 17/12 (SHA-256 `85f8ba45…`), kit chạy bình thường. Đã thêm `scripts/check_signed_image.py` để script nạp từ chối ảnh chưa ký hoặc chữ ký hỏng trước khi chạm vào bo.
+- Đã sinh khóa RSA-3072 trên ổ APFS mã hóa ngoài repository, thêm digest công khai `kit-ota-prod-v1` vào `config/ota-signing.json`.
+- Build riêng profile secure 0.1.0 với `CONFIG_KIT_OTA_ALLOW_ACTIVATION=y`, verify đạt (`ota_activation: true`, `nvs_migration: false`). Ảnh đã ký 3.674.112 B, SHA-256 `ac4d42072d94580fcca751c9a594fdf79e85cd589d20a3d6ee4c3b84af446ef3`, nạp app-only vào `ota_0` đang VALID. `verify_flash` đạt, SHA-256 vùng bảo vệ giữ nguyên.
+- UART 60 giây: khởi động một lần, camera và Wi-Fi hoạt động, `oom_cnt=0`, `largest_internal=88.064 B`, cửa báo locked. Chưa đối chiếu presence trên máy chủ, chưa thử OTA ảnh đã ký, rollback, nhận diện hay ngõ ra.
+- Bước tiếp theo: xác nhận bản sao lưu USB của khóa, đưa Kit Console schema 12 lên máy chủ, kiểm tra presence báo `ready`, rồi thử một lượt OTA với phiên bản khác 0.1.0.
+
+### 23/12/2026 — Nâng schema 12 trên máy chủ và OTA đầu tiên có chữ ký
+
+- Sao lưu rồi nâng `door_mqtt_local` từ schema 10 lên 12, cấp lại quyền. Số dòng dữ liệu không đổi. Trước đó đã thử nâng trên bản sao, chạy riêng ở localhost. Tài khoản quản trị đã bật 2FA bằng Google Authenticator trên web thật. `KIT_TOTP_KEY` nằm ngoài repository, phải nạp vào môi trường trước khi chạy `./iot server start`.
+- Lệnh mở, khóa từ web và tự mở bằng khuôn mặt được kit xác nhận trên bản 0.1.0 đã ký.
+- OTA qua Wi-Fi từ 0.1.0 (`ota_0`) sang 0.1.1 (`ota_1`), chỉ khác số phiên bản. Ảnh 3.674.112 B, SHA-256 `1377ccfb4a252b505bd496f0db3fbc42e8e665dbf502aa9cea69cd87acb9cc66`. UART ghi `app key digest == trusted key digest` và `Signature verified successfully`, khởi động `PENDING_VERIFY`, tự kiểm đạt sau 10,6 giây. Máy chủ báo completed sau 111 giây, kho mặt giữ 10 mẫu, epoch 8, generation 2.
+- Ô đang chạy là `ota_1`: không nạp UART vào `ota_0` để cập nhật cho đến khi OTA quay về `ota_0`.
+- Chưa thử trên bo: từ chối ảnh sai khóa hoặc hỏng chữ ký ở phía kit, rollback khi bản mới lỗi, chờ 5 phút sau lỗi OTA, mất điện khi đang ghi. Đã bật Always Use HTTPS trên Cloudflare, HTTP trả 301 sang HTTPS.

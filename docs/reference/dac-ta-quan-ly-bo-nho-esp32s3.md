@@ -122,7 +122,7 @@ Các nguyên nhân dưới đây mô tả bản build ban đầu ở mục 2.1.
 |---|---:|---:|---:|---|
 | **Tổng IRAM trong SRAM (gồm vector)** | `82.898 B` | **`≤ 86.016 B` (84 KiB)** | `≤ 84 KiB` | Cổng CI tự động (`verify-kit-console.py`) |
 | **Static DIRAM trống** | `205.597 B` | **`≥ 195.000 B`** | `210.000 – 225.000 B` | Cổng CI tự động (`verify-kit-console.py`) |
-| **Flash `ota_0` trống** | `455.904 B` | **`≥ 450.000 B`** | `520.000 – 600.000 B` | Cổng CI tự động (`verify-kit-console.py`) |
+| **Flash `ota_0` trống** | `393.216 B` (chưa ký) / `389.120 B` (đã ký) | **`≥ 380.000 B`** *(cập nhật 19/12/2026 từ `450.000 B`)* | `380.000 – 500.000 B` | Cổng CI tự động (`verify-kit-console.py`) — bật `CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y` làm ESP-IDF đệm thêm `51.432 B` lên biên MMU `64 KiB` (`0x390000`), cộng dự phòng `4.096 B` sector chữ ký SBv2; ngưỡng `380.000 B` vẫn chặn tràn sang `0x3a0000` |
 | **Runtime `min_internal` (active)** | `18.775 B` | **`≥ 80 KiB`** | `100.000 – 135.000 B` | Đo UART bo thật ≥ 10 phút (có chạy MFN) |
 | **Runtime `largest_internal` (active)** | `12.800 B` | **`≥ 50 KiB`** | `64.000 – 96.000 B` | Đo UART bo thật + test OTA thật |
 | **Runtime `largest_dma` (active)** | Chưa log | **`≥ 36 KiB`** | `56.000 – 80.000 B` | Đảm bảo re-init OV3660 (`30.720 B`) luôn đạt |

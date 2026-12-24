@@ -33,23 +33,7 @@ Launcher `./iot` ở gốc repository là điểm vào chuẩn cho build và ki�
 
 **Kiểm tra ACL Cloud.** Dùng Node.js ≥ 22.13 và các gói trong `tools/mqtt-d22`. Kiểm tra `kit-test-a` và `kit-test-b` là ID thử, không gắn chốt thật. Host lấy từ `MQTT_TEST_HOST` hoặc trường `KIT_MQTT_HOST` trong `.local/kit-console/mqtt-backend.env`. Script chỉ dùng ba tài khoản thử, không dùng mật khẩu backend vận hành. Cấp `MQTT_TEST_A_PASSWORD`, `MQTT_TEST_B_PASSWORD` và `MQTT_TEST_BACKEND_PASSWORD` qua môi trường bảo mật. Nếu dùng chung mật khẩu thử, nhập ở lời nhắc ẩn hoặc cấp `MQTT_TEST_PASSWORD`.
 
-Lệnh chỉ gửi JSON chứa nonce ngẫu nhiên, không retained. P12 đăng ký nhận ba loại bản tin của mọi kit, không ghi nội dung vào log. Xem `.local/mqtt-cloud.*/acl.log`. Mã thoát 0 khi đạt toàn bộ, 1 khi có lỗi và 2 khi thiếu điều kiện hoặc bằng chứng. Xem [ma trận MQTT](../tests/mqtt-security-review-2026-12-15.md).
-
-### Chuyển từ các script cũ
-
-| Lệnh cũ | Lệnh hiện tại |
-|---|---|
-| `bash scripts/face-ai.sh build-b2` | `./iot build face_recognition --profile b2` |
-| `bash scripts/face-ai.sh build` hoặc `verify` | `./iot build face_recognition` hoặc `./iot verify face_recognition` |
-| `bash scripts/kit-console.sh build` hoặc `verify` | `./iot build kit_console` hoặc `./iot verify kit_console` |
-| `bash scripts/kit-console.sh test-core` | `bash tests/host/run.sh` (bao gồm cả hai bài OTA) |
-| `bash firmware/kit-console/test/run-host.sh` | `./iot test host` |
-| `bash scripts/test-face-security.sh` | `./iot test face-security` |
-| `bash scripts/test-access-notice.sh` | `./iot test access-notice` |
-
-`./iot db status` kiểm tra tiến trình MariaDB qua socket. Trên máy phát triển, `db start` chuẩn bị schema `door_local`, còn `server start` mặc định dùng `door_mqtt_local`. Dùng `./iot server status` để kiểm tra thêm backend, API health và tunnel.
-
-### Build theo Logical ID
+Lệnh chỉ gửi JSON chứa nonce ngẫu nhiên, không retained. P12 đăng ký nhận ba loại bản tin của mọi kit, không ghi nội dung vào log. Xem `.local/mqtt-cloud.*/acl.log`. Mã thoát 0 khi đạt toàn bộ, 1 khi có lỗi và 2 khi thiếu điều kiện hoặc bằng chứng. Xem ma trận MQTT (lưu cục bộ).
 
 | Logical ID | Giá trị `--profile` hợp lệ | Thư mục đầu ra mặc định |
 |---|---|---|

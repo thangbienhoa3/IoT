@@ -220,7 +220,7 @@ test("MA08 nâng v1→v8 giữ dữ liệu và constraints, từ chối khi runt
           "SELECT version FROM schema_migrations ORDER BY version",
         )
       ).map((v: { version: number }) => v.version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
     );
     await assert.rejects(applyUpgrade(owner), /SCHEMA_VERSION_MISMATCH/);
     await assert.rejects(
@@ -286,7 +286,7 @@ test("MA09 nâng v2→v8 giữ outbox/lịch sử, runtime chỉ SELECT/INSERT d
     );
     const v7 = await Store.open(database);
     try {
-      assert.equal(v7.schemaVersion, 10);
+      assert.equal(v7.schemaVersion, 12);
       await v7.query(`INSERT INTO device_events(device_id,event_id,boot_id,event_type,payload)
         VALUES('upgrade-event','evt-1','boot-1','device.test','{"source":"uart","seq":1}')`);
       await assert.rejects(
@@ -353,7 +353,7 @@ test("MA10 migration 007 giữ dữ liệu v6, ràng buộc và phân quyền nh
     );
     const store = await Store.open(database);
     try {
-      assert.equal(store.schemaVersion, 10);
+      assert.equal(store.schemaVersion, 12);
       const insert = `INSERT INTO door_commands
         (id,device_id,account_id,target_boot_id,duration_ms,issued_at,command_expires_at,result_expires_at)
         VALUES('door-schema',?,?,?,?,'2026-12-08 07:00:00','2026-12-08 07:00:10','2026-12-08 07:00:20')`;
@@ -426,7 +426,7 @@ test("MA11 migration 008 thêm pose_tag/enroll_mode, nới timeout 90 s và gi�
           "SELECT version FROM schema_migrations ORDER BY version",
         )
       ).map((v: { version: number }) => v.version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
     );
     assert.deepEqual(
       await owner.query(
@@ -460,7 +460,7 @@ test("MA11 migration 008 thêm pose_tag/enroll_mode, nới timeout 90 s và gi�
     );
     const store = await Store.open(database);
     try {
-      assert.equal(store.schemaVersion, 10);
+      assert.equal(store.schemaVersion, 12);
       const command = `INSERT INTO face_commands(id,device_id,account_id,user_id,command_type,target_boot_id,capture_timeout_s,enroll_mode,issued_at,command_expires_at,result_expires_at)
         VALUES(?,'face-v8',?,?,'face.enroll','boot-1',?,?,'2026-12-09 07:00:00','2026-12-09 07:01:00','2026-12-09 07:05:00')`;
       for (const [id, timeout, mode] of [
@@ -566,7 +566,7 @@ test("MA12 migration 009 giữ lệnh cửa v8 thành manual, cấp quyền cộ
     );
     const store = await Store.open(database);
     try {
-      assert.equal(store.schemaVersion, 10);
+      assert.equal(store.schemaVersion, 12);
       await store.query(
         "INSERT INTO device_door_settings(device_id,auto_unlock_enabled,auto_unlock_duration_ms,updated_by_account_id) VALUES('door-v9',1,1500,?)",
         [account],
@@ -589,6 +589,114 @@ test("MA12 migration 009 giữ lệnh cửa v8 thành manual, cấp quyền cộ
         ),
         /STORAGE_UNAVAILABLE/,
       );
+    } finally {
+      await store.close();
+    }
+  } finally {
+    await owner.end();
+  }
+});
+
+test("MA13 migration 011+012 chỉ ADD COLUMN, giữ dữ liệu v10 và cấp đúng quyền runtime", async () => {
+  const account = "00000000-0000-4000-8000-000000000011";
+  const oldRelease = "00000000-0000-4000-8000-000000000012";
+  const newRelease = "00000000-0000-4000-8000-000000000013";
+  const database = await testDatabase(
+    async (db) => {
+      await db.query(
+        "INSERT INTO admin_accounts(id,username,password_hash) VALUES(?,'v10-admin','synthetic')",
+        [account],
+      );
+      await db.query(
+        "INSERT INTO ota_releases(id,account_id,version,sha256,size) VALUES(?,?,'0.2.0',?,384)",
+        [oldRelease, account, "a".repeat(64)],
+      );
+    },
+    { schemaVersion: 10 },
+  );
+  const owner = await mariadb.createConnection({
+    ...databaseConfig(ownerUrl(database)),
+    multipleStatements: true,
+  });
+  try {
+    await applyUpgrade(owner);
+    assert.deepEqual(
+      (
+        await owner.query(
+          "SELECT version FROM schema_migrations ORDER BY version",
+        )
+      ).map((v: { version: number }) => v.version),
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    );
+    assert.deepEqual(
+      await owner.query(
+        "SELECT id,version,profile,floor,signer_digest FROM ota_releases",
+      ),
+      [
+        {
+          id: oldRelease,
+          version: "0.2.0",
+          profile: null,
+          floor: null,
+          signer_digest: null,
+        },
+      ],
+    );
+    assert.deepEqual(
+      await owner.query(
+        "SELECT id,username,totp_secret,totp_last_step FROM admin_accounts",
+      ),
+      [
+        {
+          id: account,
+          username: "v10-admin",
+          totp_secret: null,
+          totp_last_step: null,
+        },
+      ],
+    );
+    await assert.rejects(applyUpgrade(owner), /SCHEMA_VERSION_MISMATCH/);
+    await grantRuntime(
+      owner,
+      String(databaseConfig(database).database),
+      "kit_test_app",
+    );
+    const store = await Store.open(database);
+    try {
+      assert.equal(store.schemaVersion, 12);
+      await store.query(
+        "INSERT INTO ota_releases(id,account_id,version,sha256,size,profile,floor,signer_digest) VALUES(?,?,'0.3.0',?,8192,'secure',2,?)",
+        [newRelease, account, "b".repeat(64), "c".repeat(64)],
+      );
+      for (const [profile, floor] of [
+        ["invalid", 1],
+        ["secure", 0],
+        ["secure", 256],
+      ] as const)
+        await assert.rejects(
+          store.query(
+            "INSERT INTO ota_releases(id,account_id,version,sha256,size,profile,floor,signer_digest) VALUES(UUID(),?,'0.3.1',?,8192,?,?,?)",
+            [account, "d".repeat(64), profile, floor, "e".repeat(64)],
+          ),
+          /STORAGE_UNAVAILABLE/,
+        );
+      await store.query(
+        "UPDATE admin_accounts SET totp_last_step=42 WHERE id=?",
+        [account],
+      );
+      await assert.rejects(
+        store.query(
+          "UPDATE admin_accounts SET totp_secret=UNHEX('00') WHERE id=?",
+          [account],
+        ),
+        /STORAGE_UNAVAILABLE/,
+      );
+      for (const sql of [
+        "DELETE FROM ota_releases",
+        "DELETE FROM admin_accounts",
+        "ALTER TABLE ota_releases DROP COLUMN signer_digest",
+      ])
+        await assert.rejects(store.query(sql), /STORAGE_UNAVAILABLE/, sql);
     } finally {
       await store.close();
     }

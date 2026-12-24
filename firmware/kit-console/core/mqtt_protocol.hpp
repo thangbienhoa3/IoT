@@ -84,7 +84,8 @@ std::string ota_presence(std::string_view device, std::string_view boot, bool sy
                          const char *partition, const char *version, const char *state);
 std::string ota_presence(std::string_view device, std::string_view boot, bool synced, int64_t now,
                          const char *partition, const char *version, const char *state,
-                         const FacePresence *face);
+                         const FacePresence *face, const char *profile = nullptr,
+                         uint8_t security_floor = 0);
 
 struct DoorPresence {
     bool enabled, unlocked;

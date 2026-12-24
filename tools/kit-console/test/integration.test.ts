@@ -28,7 +28,7 @@ async function fixture(commandMs = 5000) {
   const address = server.app.server.address();
   if (!address || typeof address === "string") throw Error("NO_PORT");
   const origin = `http://127.0.0.1:${address.port}`;
-  const { admin, user } = await login(server.app);
+  const { admin, user } = await login(server.app, "test_admin", { now });
   const sockets: WebSocket[] = [];
   async function enroll(id = "test-kit") {
     const r = await server.app.inject({
@@ -743,6 +743,7 @@ test("DOOR01 shared schema preserves UUID IDs, permissions, events and face comm
       "access_permissions",
       "admin_accounts",
       "admin_sessions",
+      "admin_totp_enrollment",
       "device_commands",
       "device_door_settings",
       "device_events",

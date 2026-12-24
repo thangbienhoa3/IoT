@@ -447,3 +447,31 @@ test("Sự kiện gần nhất nhóm đúng ID, giữ cảnh báo và căn giờ
     assert.ok(Math.max(...edges) - Math.min(...edges) < 1);
   }
 });
+
+test("Đăng ký Google Authenticator lần đầu trên màn hình nhỏ", async (t) => {
+  const page = await browser.newPage({ viewport: { width: 375, height: 720 } });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  await page.route("**/api/auth/me", r => r.fulfill({ status: 401, json: {} }));
+  let request;
+  await page.route("**/api/auth/login", r => {
+    request = r.request().postDataJSON();
+    if (request.code) return r.fulfill({ status: 401, json: { error: "UNAUTHORIZED", message: "Mã sai" } });
+    return r.fulfill({ json: { enrollment: "demo", qr: "data:image/png;base64,", manual: "A".repeat(32) } });
+  });
+  await page.goto(vite.resolvedUrls.local[0]);
+  await page.getByLabel("Tên đăng nhập").fill("demo");
+  await page.getByLabel("Mật khẩu").fill("demo");
+  await page.getByRole("button", { name: "Đăng nhập" }).click();
+  await page.getByAltText("Mã QR thiết lập Google Authenticator").waitFor();
+  assert.equal(request.setup, true);
+  await page.locator("summary").click();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.getByLabel("Mã xác thực").fill("001234");
+  await page.getByRole("button", { name: "Bật 2FA và đăng nhập" }).click();
+  await page.getByText("Mã sai").waitFor();
+  assert.equal(request.enrollment, "demo");
+  assert.equal(request.code, "001234");
+  await page.getByRole("button", { name: "Nhập lại tài khoản" }).click();
+  assert.equal(await page.locator(".totp-setup").count(), 0);
+});

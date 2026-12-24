@@ -1,0 +1,31 @@
+cases:
+  - name: pr-34
+    base: c1cb34f8931f202871b2f16c7b43978c4519029f
+    head: f6d5159c9c93f9a085d2d020c8b3860323cf13f6
+    expected_findings:
+      - file: tools/kit-console/src/access.ts
+        line: 122
+        severity: important
+        summary: "With type=remote and a user_id filter, neither branch pushes a subquery, so parts is empty and the SQL becomes \"SELECT * FROM () h ...\", a syntax error; the history request fails instead of returning an empty list."
+        failure_scenario: "An admin filters history by \"remote\" and one person; GET history?type=remote&user_id=<uuid> returns 503 instead of an empty page."
+      - file: tools/kit-console/src/door.ts
+        line: 215
+        severity: important
+        summary: "updateSettings requires and overwrites both auto_unlock_enabled and auto_unlock_duration_ms, and the auto-unlock panel sends its whole (possibly stale) draft, so two sessions editing different fields silently undo each other's change (lost update)."
+        failure_scenario: "Session A turns auto-unlock off; session B, loaded earlier, changes duration 3000 -> 1500 ms; the stored config ends up enabled at 1500 ms."
+      - file: tools/kit-console/src/door.ts
+        line: 295
+        severity: important
+        summary: "The permission window validation relies on Date.parse, which rolls impossible calendar days into the next month instead of rejecting them, so a permission window can start or end on a different day than requested."
+        failure_scenario: "PUT permissions with valid_until \"2026-02-29T00:00Z\" is accepted and stored as 2026-03-01, granting door access one extra day."
+      - file: tools/kit-console/src/access.ts
+        line: 188
+        severity: important
+        summary: "The remote-open stats count every manual door command regardless of status, including failed or rejected ones, while face opens count only triggered/completed, so the chart overstates remote openings."
+        failure_scenario: 7 remote commands are issued in a day but only 2 are confirmed; the stats show 7 remote opens.
+    source: fix 74bd2a2 (PR 36)
+  - name: pr-21
+    base: b0c125580eebb90e89899af30ccab8645166cfcf
+    head: 3cf40e07de5273f3571dd5437ba4a99b4b7ff84a
+    expected_findings: []
+    source: healthy control for pr-34

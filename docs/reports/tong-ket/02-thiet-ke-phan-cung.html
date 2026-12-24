@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>02 Phần cứng kit · Báo cáo tổng kết</title>
+<title>02 Thiết kế phần cứng · Báo cáo tổng kết</title>
 <link rel="stylesheet" href="bao-cao.css">
 <style>
   .photos { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
@@ -47,26 +47,27 @@
     ol.legend-list { columns: 1; }
   }
 </style>
+<link rel="stylesheet" href="trang-doc.css">
 </head>
 <body>
-<main>
-  <nav class="topnav" aria-label="Điều hướng báo cáo">
-    <a href="index.html">← Mục lục báo cáo tổng kết</a>
-    <span class="muted">Trang 02/08</span>
-  </nav>
-
-  <h1>02. Phần cứng kit</h1>
-  <p class="meta">Nguồn: <code>datasheet/</code>, ảnh chụp bo ngày 13/11/2026, <code>firmware/kit-console/main/board.hpp</code>, <code>door_output.cpp</code>, <code>partitions.csv</code>, <code>docs/benchmarks/vendor-kit.md</code>, sổ tiến độ <code>docs/plans/ke-hoach-ket-noi-server-rieng.md</code> và biên bản ngày 16/12 · Cập nhật 16/12/2026</p>
-  <p class="lead">Kit gồm bo chính ESP32-S3-N16R8 cắm trên bo đế tích hợp màn hình LCD, ampli loa, micro và mạch nguồn. Chip chỉ có vài trăm KiB RAM nội, phân vùng <code>ota_0</code> còn dư 50.752 B trên ngưỡng tối thiểu với bản secure, còn phần lớn chân GPIO đã nối cố định cho camera, màn hình và loa. Vì thế, firmware phải cắt kernel AI, nén âm thanh, tách thêm phân vùng lưu mẫu mặt và dùng đúng một chân trống còn lại (GPIO14) để kích khóa cửa. Trang này ghi lại cấu tạo kit, từng linh kiện ngoại vi, sơ đồ ghép nối và các điều chỉnh phần mềm đi kèm.</p>
-
-  <div class="kpis">
-    <div class="kpi"><b>16 MiB</b><span>flash, đã đọc lại trên bo (ESP32-S3 rev 0.2)</span></div>
-    <div class="kpi"><b>8 MiB</b><span>PSRAM, boot thật nhận đủ</span></div>
-    <div class="kpi"><b>50.752 B</b><span>phần dư trên ngưỡng 450.000 B của bản secure ngày 16/12</span></div>
-    <div class="kpi"><b>1</b><span>chân GPIO trống lộ ra ngoài (GPIO14), dùng cho khóa cửa</span></div>
-  </div>
-
-  <h2>1. Toàn cảnh kit</h2>
+<header class="top" id="top"><div class="wrap">
+<nav class="topnav" aria-label="Điều hướng báo cáo"><a href="index.html">← Mục lục báo cáo tổng kết</a><span>Trang 02/06</span></nav>
+<h1>Thiết kế phần cứng</h1>
+<p>Kit gồm bo chính ESP32-S3-N16R8 cắm trên bo đế có sẵn màn hình LCD, ampli loa, micro và mạch nguồn. Phần lớn chân GPIO đã nối cố định, nên khóa cửa dùng GPIO14, chân trống duy nhất lộ ra ngoài.</p>
+<nav class="cal" aria-label="Các mục trong trang"></nav>
+<p class="note">Tên in đậm là mục cần thuộc khi bảo vệ. Các mục còn lại để tra cứu.</p>
+</div></header>
+<div class="wrap">
+<dl class="facts">
+<div><dt>16 MiB</dt><dd>flash, đã đọc lại trên bo (ESP32-S3 rev 0.2)</dd></div>
+<div><dt>8 MiB</dt><dd>PSRAM, boot thật nhận đủ</dd></div>
+<div><dt>500.752 B</dt><dd>ô OTA còn trống với bản secure ngày 16/12, ngưỡng hiện tại 380.000 B</dd></div>
+<div><dt>1</dt><dd>chân GPIO trống lộ ra ngoài (GPIO14), dùng cho khóa cửa</dd></div>
+</dl>
+<div class="read">
+<aside class="rail"><nav aria-label="Các mục"></nav><button class="btn" id="mo-het" type="button" aria-pressed="false">Mở toàn bộ trang</button></aside>
+<main id="noi-dung">
+<h2 id="muc-1">1. Toàn cảnh kit</h2>
   <p>Hai ảnh dưới chụp bo thật ngày 13/11/2026. Số trong vòng tròn khớp với bảng chú giải ngay bên dưới. Nhãn đầu cắm LCD, cổng pin và cổng loa được phủ nhãn tiếng Việt; riêng chữ <code>电源开关</code> in dọc nên ghi trong bảng đối chiếu.</p>
   <div class="card">
     <div class="photos">
@@ -141,7 +142,7 @@
       <table>
         <thead><tr><th>Tiếng Trung</th><th>Tiếng Việt</th><th>Vị trí</th></tr></thead>
         <tbody>
-          <tr><td><code>引脚布局</code></td><td>Bố trí chân</td><td>Tiêu đề sơ đồ chân ở mục 3.1</td></tr>
+          <tr><td><code>引脚布局</code></td><td>Bố trí chân</td><td>Tiêu đề sơ đồ chân ở <a href="#muc-3-1">mục 3.1</a></td></tr>
           <tr><td><code>LCD显示屏</code></td><td>Màn hình LCD</td><td>Đầu cắm LCD, cạnh trên bo đế</td></tr>
           <tr><td><code>电源开关</code></td><td>Công tắc nguồn</td><td>Cạnh phải, cạnh số 10</td></tr>
           <tr><td><code>底部电池接口</code></td><td>Cổng pin (mặt dưới)</td><td>Số 13</td></tr>
@@ -163,10 +164,10 @@
         <figcaption>Hình 2b. LED đỏ đã tắt, đèn nguồn trên kit vẫn sáng.</figcaption>
       </figure>
     </div>
-    <p class="caption">Ảnh do chủ kit cung cấp ngày 16/12/2026. LED minh họa hai trạng thái điện. Nhóm đối chiếu lệnh mở và khóa bằng nhật ký thiết bị và máy chủ, chưa thử với chốt thật.</p>
+    <p class="caption">Ảnh do chủ kit cung cấp ngày 16/12/2026. LED minh họa hai trạng thái điện. Tôi đối chiếu lệnh mở và khóa bằng nhật ký thiết bị và máy chủ, chưa thử với chốt thật.</p>
   </div>
 
-  <h2>2. Thông số</h2>
+  <h2 id="muc-2">2. Thông số</h2>
   <p>Cột trạng thái tách rõ phần đã kiểm chứng trên bo thật với phần chỉ tham chiếu từ trang nhà bán.</p>
   <div class="card table-wrap">
     <table>
@@ -185,7 +186,7 @@
     </table>
   </div>
 
-  <h2>3. Các linh kiện</h2>
+  <h2 id="muc-3">3. Các linh kiện</h2>
   <p>Phần này trình bày chi tiết sơ đồ chân của bo chính cùng từng nhóm linh kiện ngoại vi: màn hình, loa, cụm rơ-le khóa cửa, mạch hạ áp và cách thức ghép nối toàn hệ thống. Phần nào mới ở mức kế hoạch đều ghi rõ trạng thái để phân biệt với phần đã chạy trên bo.</p>
 
   <!-- 3.1 Sơ đồ chân -->
@@ -247,7 +248,7 @@
 
   <!-- 3.2 Màn hình -->
   <h3 class="subhead" id="muc-3-2">3.2. Màn hình</h3>
-  <p>Kit sử dụng màn hình IPS TFT giao tiếp SPI 4 dây dùng chip điều khiển ST7789, độ phân giải 240×240 (phổ biến với mã module 1,3 inch hoặc 1,54 inch 8 chân như dòng Waveshare 1.3" LCD / GMT130 / GMT154). Màn hình cắm thẳng vào đầu cắm 8 chân ở cạnh trên bo đế (vị trí số 8 ở mục 1) và đã hiển thị đúng chữ tiếng Việt cùng tiến độ đăng ký khuôn mặt trên bo thật.</p>
+  <p>Kit sử dụng màn hình IPS TFT giao tiếp SPI 4 dây dùng chip điều khiển ST7789, độ phân giải 240×240 (phổ biến với mã module 1,3 inch hoặc 1,54 inch 8 chân như dòng Waveshare 1.3" LCD / GMT130 / GMT154). Màn hình cắm thẳng vào đầu cắm 8 chân ở cạnh trên bo đế (vị trí số 8 ở <a href="#muc-1">mục 1</a>) và đã hiển thị đúng chữ tiếng Việt cùng tiến độ đăng ký khuôn mặt trên bo thật.</p>
   <div class="card">
     <div class="comp-grid">
       <figure class="photo">
@@ -569,7 +570,7 @@
 
         <!-- Dây nối GPIO14 -> MOSFET -> Rơ-le -> Nút thoát -> Khóa -->
         <path class="wire" style="stroke:var(--ink);stroke-width:1.8" d="M460,226 L495,226 L495,273 L530,273"/>
-        <text class="edge" x="466" y="290">GPIO14</text>
+        <text class="edge" x="490" y="274" text-anchor="end">GPIO14</text>
         <path class="wire" style="stroke:var(--warn);stroke-width:2" d="M165,58 L215,58 L215,288 L530,288"/>
         <text class="edge" x="225" y="282" style="fill:var(--warn)">+12 V qua cầu chì F1 2 A</text>
         <path class="wire" style="stroke:var(--warn);stroke-width:2" d="M710,273 L732,273 L732,166 L755,166"/>
@@ -583,11 +584,12 @@
   <p>GPIO14 chỉ kích một tầng MOSFET mức logic nhỏ để đóng cắt cuộn rơ-le 5 V. Dòng của khóa 12 V đi hoàn toàn qua tiếp điểm <code>COM–NC</code> của rơ-le và nút thoát nối tiếp. Khi mất điện lưới, cả 12 V và 5 V cùng tắt nên khóa tự nhả.</p>
   <div class="card">
     <div class="chart">
-      <svg class="diagram" viewBox="0 0 960 480" role="img" aria-label="Phác mạch: nguồn 12 V qua cầu chì tới tiếp điểm COM của rơ-le, tiếp điểm NC qua nút thoát tới khóa từ; mạch hạ áp 5 V cấp cho kit và cuộn rơ-le; GPIO14 qua điện trở 1 kilo-ôm điều khiển MOSFET đóng cắt cuộn rơ-le">
+      <svg class="diagram" viewBox="0 0 960 395" role="img" aria-label="Phác mạch: nguồn 12 V qua cầu chì tới tiếp điểm COM của rơ-le, tiếp điểm NC qua nút thoát tới khóa từ; mạch hạ áp 5 V cấp cho kit và cuộn rơ-le; GPIO14 qua điện trở 1 kilo-ôm điều khiển MOSFET đóng cắt cuộn rơ-le">
         <defs>
           <marker id="dot" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6"><circle cx="5" cy="5" r="4" style="fill:var(--ink)"/></marker>
         </defs>
         <text class="group" x="20" y="24">Mạch công suất 12 V</text>
+        <g transform="translate(0,-85)">
 
         <rect class="node" x="20" y="150" width="120" height="110" rx="6"/>
         <text x="32" y="178">Nguồn 12 V</text><text class="sub" x="32" y="198">adapter 2 A</text><text class="sub" x="32" y="218">+12 V ở trên</text><text class="sub" x="32" y="238">GND ở dưới</text>
@@ -602,9 +604,9 @@
         <text class="sub" x="500" y="292">cuộn +</text><text class="sub" x="590" y="292">cuộn −</text>
         <path class="wire" style="stroke:var(--warn);stroke-width:2" d="M640,210 L690,210"/>
         <rect class="node" x="690" y="195" width="90" height="30" rx="4"/><text class="sub" x="735" y="215" style="text-anchor:middle">Nút thoát NC</text>
-        <path class="wire" style="stroke:var(--warn);stroke-width:2" d="M780,210 L820,210"/>
-        <rect class="node warn" x="820" y="170" width="120" height="80" rx="6"/>
-        <text x="832" y="196">Khóa từ 12 V</text><text class="sub" x="832" y="216">+ ở trên, − ở dưới</text><text class="sub" x="832" y="236">D2 song song khóa</text>
+        <path class="wire" style="stroke:var(--warn);stroke-width:2" d="M780,210 L806,210"/>
+        <rect class="node warn" x="806" y="170" width="144" height="80" rx="6"/>
+        <text x="818" y="196">Khóa từ 12 V</text><text class="sub" x="818" y="216">+ ở trên, − ở dưới</text><text class="sub" x="818" y="236">D2 song song khóa</text>
         <path class="wire" style="stroke:var(--warn);stroke-width:2" d="M880,250 L880,450"/>
         <text class="edge" x="650" y="196">12 V qua NC</text>
 
@@ -622,7 +624,7 @@
         <path class="wire" style="stroke:var(--ink)" d="M520,385 L535,385"/>
         <rect class="node" x="535" y="372" width="42" height="26" rx="4"/><text class="sub" x="556" y="390" style="text-anchor:middle">R1 1k</text>
         <path class="wire" style="stroke:var(--ink)" d="M577,385 L590,385"/>
-        <rect class="node" x="590" y="350" width="100" height="70" rx="6"/>
+        <rect class="node" x="590" y="350" width="132" height="70" rx="6"/>
         <text x="602" y="376">Q1 MOSFET</text><text class="sub" x="602" y="396">N, mức logic</text><text class="sub" x="602" y="412">R2 100k gate–GND</text>
         <path class="wire" d="M620,300 L620,350"/>
         <text class="edge" x="626" y="338">D1 1N4148 song song cuộn</text>
@@ -630,8 +632,9 @@
         <path class="wire" d="M445,430 L445,450"/>
         <path class="wire" d="M285,360 L285,450"/>
         <path class="wire" d="M140,240 L140,450"/>
-        <path class="wire" d="M140,450 L940,450" style="stroke-width:2"/>
+        <path class="wire" d="M140,450 L950,450" style="stroke-width:2"/>
         <text class="group" x="150" y="470">GND chung (nguồn 12 V, buck, kit, MOSFET, khóa)</text>
+        </g>
       </svg>
     </div>
     <div class="legend">
@@ -648,7 +651,7 @@
       <tbody>
         <tr><td>Nguồn 12 V, tối thiểu 2 A</td><td>Cấp cho khóa và mạch hạ áp</td><td>Khóa từ ăn 0,3–0,5 A, nhánh 5 V ăn thêm vài trăm mA; nguồn 2 A giữ điện áp ổn định khi loa hoặc khóa đóng cắt</td></tr>
         <tr><td>Cầu chì F1 2 A</td><td>Ngắt mạch khi chập dây</td><td>Lắp sát cực +12 V sau adapter</td></tr>
-        <tr><td>Mạch hạ áp 12→5 V (mục 3.5)</td><td>Cấp 5 V cho kit, ampli loa và cuộn rơ-le</td><td>Đo đúng 5,0 V trước khi nối kit; nên thêm tụ lọc 100–220 μF gần chân 5 V</td></tr>
+        <tr><td>Mạch hạ áp 12→5 V (<a href="#muc-3-5">mục 3.5</a>)</td><td>Cấp 5 V cho kit, ampli loa và cuộn rơ-le</td><td>Đo đúng 5,0 V trước khi nối kit; nên thêm tụ lọc 100–220 μF gần chân 5 V</td></tr>
         <tr><td>Rơ-le 5 V (tiếp điểm ≥ 3 A, 30 V DC)</td><td>Đóng cắt nhánh 12 V của khóa</td><td>Module 10 A / 30 V DC đạt yêu cầu. Nối vào cặp <code>COM</code> và <code>NC</code></td></tr>
         <tr><td>Q1 MOSFET kênh N, mức logic 3,3 V</td><td>Để GPIO14 kéo cuộn rơ-le 5 V</td><td>R1 1 kΩ hạn dòng cực gate; R2 100 kΩ kéo gate xuống GND giữ rơ-le nhả lúc chip reset</td></tr>
         <tr><td>D1 1N4148 mắc song song cuộn rơ-le</td><td>Dập xung điện áp ngược khi cuộn nhả</td><td>Catot hướng về +5 V (module rơ-le mua sẵn thường đã hàn sẵn)</td></tr>
@@ -695,7 +698,7 @@
     <li><b>Báo giá trong nước:</b> cập nhật giá bán lẻ thực tế cho khóa từ, rơ-le và mạch buck vào bảng sau khi chọn nhà cung cấp.</li>
   </ol>
 
-  <h2>4. Bản đồ flash</h2>
+  <h2 id="muc-4">4. Bản đồ flash</h2>
   <p>Firmware gốc của nhà bán nạp ảnh gộp, ghi đè NVS và không dành chỗ lưu mẫu khuôn mặt. Dự án giữ nguyên vùng bảo vệ (bootloader, NVS), chỉ nạp app vào <code>ota_0</code>, đồng thời cắt 256 KiB cuối của <code>assets</code> làm phân vùng <code>face_store</code>.</p>
   <div class="card">
     <div class="chart">
@@ -748,11 +751,11 @@
         </tbody>
       </table>
     </div>
-    <p class="caption">Số liệu lấy từ <code>docs/benchmarks/vendor-kit.md</code> và <code>firmware/kit-console/partitions.csv</code>. Vùng bảo vệ (128 KiB) được vẽ dày hơn tỉ lệ thực để dễ nhận diện. Bản secure 3.628.016 B ngày 16/12 nằm trong ô 4.128.768 B. Phần dư tương ứng với <code>app_free_bytes</code> ở mục 5.</p>
+    <p class="caption">Số liệu lấy từ <code>docs/benchmarks/vendor-kit.md</code> và <code>firmware/kit-console/partitions.csv</code>. Vùng bảo vệ (128 KiB) được vẽ dày hơn tỉ lệ thực để dễ nhận diện. Bản secure 3.628.016 B ngày 16/12 nằm trong ô 4.128.768 B. Phần dư tương ứng với <code>app_free_bytes</code> ở <a href="#muc-5">mục 5</a>.</p>
   </div>
 
-  <h2>5. Ngân sách bộ nhớ</h2>
-  <p>CI kiểm tra kích thước ứng dụng và cách phân bổ RAM khi liên kết. Bản secure ngày 16/12 chiếm 3.628.016 B trong ô 4.128.768 B. Dung lượng trống là 500.752 B, cao hơn ngưỡng tối thiểu 50.752 B. Các số liệu dưới đây lấy từ <code>verification-secure.json</code> và các bản Face trước đó.</p>
+  <h2 id="muc-5">5. Ngân sách bộ nhớ</h2>
+  <p>CI kiểm tra kích thước ứng dụng và cách phân bổ RAM khi liên kết. Bản secure ngày 16/12 chiếm 3.628.016 B trong ô 4.128.768 B. Dung lượng trống là 500.752 B. Ngưỡng lúc đó là 450.000 B. Từ 19/12 ngưỡng hạ xuống 380.000 B, vì chữ ký firmware cần thêm vùng đệm. Bản đã ký ngày 23/12 dài 3.674.112 B, còn trống 454.656 B. Các số liệu dưới đây lấy từ <code>verification-secure.json</code> và các bản Face trước đó.</p>
   <div class="grid2">
     <div class="card">
       <h3>Bản secure ngày 16/12</h3>
@@ -762,12 +765,12 @@
     <div class="card">
       <h3><code>app_free_bytes</code> qua các mục</h3>
       <div class="chart small" id="h-app"></div>
-      <p class="caption">Ngưỡng tối thiểu 450.000 B. Mục 52 giữ nguyên mức 510.768 B của mục 51.</p>
+      <p class="caption">Ngưỡng khi đo là 450.000 B, từ 19/12 là 380.000 B. Mục 52 giữ nguyên mức 510.768 B của mục 51.</p>
     </div>
   </div>
 
   <h3 class="subhead" id="ram-1612">RAM trong lúc chạy trên bo</h3>
-  <p>Nhóm đặt <code>CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0</code> và chỉ chạy HTTP, DNS của portal khi cần. Sau hai thay đổi, khối trống liên tục lớn nhất của RAM nội và DMA tăng từ 31 lên 86 KiB. Mỗi lượt gồm 21 mẫu, bắt đầu sau khi mô hình trích đặc trưng lần đầu và qua 30 giây khởi động.</p>
+  <p>Tôi đặt <code>CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0</code> và chỉ chạy HTTP, DNS của portal khi cần. Sau hai thay đổi, khối trống liên tục lớn nhất của RAM nội và DMA tăng từ 31 lên 86 KiB. Mỗi lượt gồm 21 mẫu, bắt đầu sau khi mô hình trích đặc trưng lần đầu và qua 30 giây khởi động.</p>
   <div class="card table-wrap"><table>
     <thead><tr><th>Chỉ số</th><th>Trước · 601,41 s</th><th>Sau · 601,34 s</th><th>Yêu cầu</th></tr></thead>
     <tbody>
@@ -779,9 +782,9 @@
       <tr><td>Lỗi cấp phát</td><td>0</td><td>0</td><td>0</td></tr>
     </tbody>
   </table></div>
-  <p><span class="tag warn">UART chưa đạt</span> Chỉ còn chênh lệch PSRAM vượt tiêu chí. Hai mốc đầu và cuối chưa đủ để kết luận có rò rỉ. Xem <a href="../../tests/nghiem-thu-kit-2026-12-16.md">biên bản đo ngày 16/12</a>.</p>
+  <p><span class="tag ok">Khi rỗi: đạt</span> <span class="tag bad">Khi có tải: chưa đạt</span> Ngày 16/12, bộ kiểm tra cũ báo không đạt vì PSRAM lệch 228 B giữa hai mẫu đầu và cuối. Ngày 17/12 tôi sửa bộ kiểm tra để tách mức sụt tạm thời do gói MQTT, và chính log này đạt. Khi nhận diện liên tục, PSRAM sụt 2.328 B, vượt ngưỡng 2.048 B (<a href="05-ket-qua.html#s-5-5">mục 5.5</a>). Xem <a href="../../tests/nghiem-thu-kit-2026-12-16.md">biên bản đo ngày 16/12</a>, <a href="04-trien-khai.html#s-4-9">cách xử lý theo từng thông số (mục 4.9)</a> và <a href="04-trien-khai.html#d-alwaysinternal">phân tích phân mảnh (mục 4.9)</a>.</p>
 
-  <h2>6. Phần mềm điều chỉnh theo phần cứng</h2>
+  <h2 id="muc-6">6. Phần mềm điều chỉnh theo phần cứng</h2>
   <div class="card table-wrap">
     <table>
       <thead><tr><th>Ràng buộc phần cứng</th><th>Quyết định phần mềm</th><th>Bằng chứng</th></tr></thead>
@@ -792,30 +795,32 @@
         <tr><td>GPIO19/20 đã nối cho LCD</td><td>Bỏ USB native; nạp và debug qua cổng USB–UART</td><td><code>board.hpp</code></td></tr>
         <tr><td>Cảm biến 3 MP nhưng RAM và tốc độ MFN có hạn</td><td>Dùng 320×240 RGB565; giữ hướng gốc <code>hmirror = 0</code>, <code>vflip = 0</code> đo trên bo</td><td>13/13 khung bắt mặt ở góc 0°, score 0,97–1,00</td></tr>
         <tr><td>Nạp nhầm có thể ghi đè NVS hoặc bootloader</td><td>Nạp app-only vào <code>ota_0</code> qua script có sao lưu và đối chiếu SHA-256 vùng bảo vệ trước và sau</td><td><code>scripts/flash-kit-app-only.sh</code></td></tr>
-        <tr><td>Khóa cửa cần chân GPIO an toàn khi khởi động</td><td>Chọn GPIO14 ngoài danh sách cấm; cấu hình mức kích qua <code>KIT_DOOR_LOCK_ACTIVE_HIGH</code>; khi khởi động, ngõ ra về mức khóa (xem mục 3.6)</td><td>Mục 52: nghiệm thu Bậc A bằng LED trên bo thật</td></tr>
+        <tr><td>Khóa cửa cần chân GPIO an toàn khi khởi động</td><td>Chọn GPIO14 ngoài danh sách cấm; cấu hình mức kích qua <code>KIT_DOOR_LOCK_ACTIVE_HIGH</code>; khi khởi động, ngõ ra về mức khóa (xem <a href="#muc-3-6">mục 3.6</a>)</td><td>Mục 52: nghiệm thu Bậc A bằng LED trên bo thật</td></tr>
         <tr><td>Micro INMP441 chưa có nhu cầu dùng</td><td>Không khởi tạo để giữ RAM nội</td><td>Mục 54</td></tr>
       </tbody>
     </table>
   </div>
 
-  <h2>7. Giới hạn phần cứng</h2>
+  <h2 id="muc-7">7. Giới hạn phần cứng</h2>
   <ul class="plain">
     <li><b>Camera RGB đơn không chống được giả mạo</b> bằng ảnh in hoặc màn hình điện thoại; nhận diện khuôn mặt không phải lớp chống giả.</li>
-    <li><b>Secure Boot và Flash Encryption đang tắt.</b> Người có quyền tiếp cận vật lý cổng USB đọc được firmware và toàn bộ flash (chi tiết ở trang 07).</li>
+    <li><b>Secure Boot và Flash Encryption đang tắt.</b> Người có quyền tiếp cận vật lý cổng USB đọc được firmware và toàn bộ flash (chi tiết ở <a href="03-thiet-ke-chi-tiet.html#s-3-5">mục 3.5</a>).</li>
     <li><b>Chưa đo dòng tiêu thụ thực tế</b> của cả kit khi tải đầy và thời lượng chạy pin.</li>
-    <li><b>Khóa cửa thật chưa lắp thử.</b> Mới nghiệm thu Bậc A bằng LED trên GPIO14; phần rơ-le, buck và khóa từ đang ở mức thiết kế (mục 3.4–3.6).</li>
+    <li><b>Khóa cửa thật chưa lắp thử.</b> Mới nghiệm thu Bậc A bằng LED trên GPIO14; phần rơ-le, buck và khóa từ đang ở mức thiết kế (<a href="#muc-3-4">mục 3.4</a>–<a href="#muc-3-6">3.6</a>).</li>
     <li>Đã xác nhận hai ID đủ năm góc và chuông mở thành công. Phép thử ba khung dùng người đã đăng ký nghiêng mặt. Chưa thử với người chưa đăng ký.</li>
   </ul>
-
-  <nav class="pager" aria-label="Chuyển trang">
-    <a href="01-kien-truc-tong-quan.html">← 01 Kiến trúc tổng quan</a>
-    <a href="03-thiet-ke-chi-tiet.html">03 Thiết kế chi tiết →</a>
-  </nav>
 </main>
+</div>
+<nav class="pager" aria-label="Chuyển trang">
+<a href="01-kien-truc-tong-quan.html">← 01 Kiến trúc tổng quan</a>
+<a href="03-thiet-ke-chi-tiet.html">03 Thiết kế chi tiết →</a>
+</nav>
+<p class="src">Nguồn: <code>datasheet/</code>, ảnh chụp bo ngày 13/11/2026, <code>firmware/kit-console/main/board.hpp</code>, <code>door_output.cpp</code>, <code>partitions.csv</code>, <code>docs/benchmarks/vendor-kit.md</code>, sổ tiến độ <code>docs/plans/ke-hoach-ket-noi-server-rieng.md</code> và biên bản ngày 16/12 · Cập nhật 24/12/2026</p>
+</div>
 <script src="bieu-do.js"></script>
 <script>
 gauges("g-mem", [
-  { name: "app_free_bytes", value: 500752, limit: 450000, kind: "min", scale: 600000, unit: "B" },
+  { name: "app_free_bytes", value: 500752, limit: 380000, kind: "min", scale: 600000, unit: "B" },
   { name: "diram_free_bytes", value: 218549, limit: 195000, kind: "min", scale: 260000, unit: "B" },
   { name: "sram_iram_used_bytes", value: 79982, limit: 86016, kind: "max", scale: 100000, unit: "B" }
 ]);
@@ -836,5 +841,20 @@ const P = [
 document.getElementById("pins").innerHTML = P.sort((a,b)=>a[0]-b[0])
   .map(([n,g,t]) => `<span class="pin ${g}" title="GPIO${n}: ${t}">${n}<small>${t}</small></span>`).join("");
 </script>
+<script>
+const TRANG = {
+    gop: true,
+    muc: [
+      { id: "muc-1", ten: "Toàn cảnh kit", so: "Mục 1", thuoc: 1, nho: "Bo chính cắm trên bo đế. Camera, màn hình, loa và mạch sạc đã có sẵn trên kit.", hoi: "LED trên kit cho biết điều gì, và không cho biết điều gì?", dap: "LED cho biết ngõ ra GPIO14 đang bật hay tắt. Nó không cho biết chốt cửa thật đã mở hay đã gài." },
+      { id: "muc-2", ten: "Thông số", so: "Mục 2", nho: "ESP32-S3 với 16 MiB flash và 8 MiB PSRAM, đều đã đọc lại trên bo thật.", hoi: "Thông số nào mới theo nhà bán, chưa tự đo?", dap: "Micro và độ phân giải màn hình theo nhà bán. Dòng tiêu thụ của kit chưa đo." },
+      { id: "muc-3", ten: "Các linh kiện", so: "Mục 3", thuoc: 1, nho: "Chỉ còn GPIO14 trống để kích khóa. Mạch rơ-le và khóa từ mới ở mức thiết kế.", hoi: "Vì sao chọn khóa fail-safe và đấu qua tiếp điểm NC?", dap: "Mất điện thì khóa fail-safe tự nhả để thoát hiểm. Tiếp điểm NC giữ điện cho khóa khi rơ-le nhả, nên kit treo mà còn 12 V thì cửa vẫn khóa. Mạch này chưa lắp." },
+      { id: "muc-4", ten: "Bản đồ flash", so: "Mục 4", thuoc: 1, nho: "Hai ô OTA bằng nhau, cộng một vùng 256 KiB riêng cho mẫu khuôn mặt.", hoi: "Vì sao tách face_store khỏi hai ô OTA?", dap: "OTA chỉ ghi vào ô firmware đang trống, nên mẫu khuôn mặt còn nguyên sau khi cập nhật. Phép thử ngày 15/12 cho thấy kho khớp từng byte." },
+      { id: "muc-5", ten: "Ngân sách bộ nhớ", so: "Mục 5", thuoc: 1, nho: "Khối RAM nội liền lớn nhất tăng từ 31 lên 86 KiB. PSRAM khi có tải vẫn chưa đạt.", hoi: "Vì sao ngưỡng ô OTA trống hạ từ 450.000 xuống 380.000 B?", dap: "Firmware có chữ ký cần thêm vùng đệm 64 KiB và chỗ cho khối chữ ký. Bản đã ký ngày 23/12 còn trống 454.656 B." },
+      { id: "muc-6", ten: "Phần mềm theo phần cứng", so: "Mục 6", nho: "Mỗi giới hạn của bo kéo theo một quyết định trong firmware.", hoi: "Camera 3 MP, sao chỉ dùng ảnh 320×240?", dap: "RAM và tốc độ mô hình có hạn. Ở 320×240, thử góc thẳng bắt được mặt 13/13 khung." },
+      { id: "muc-7", ten: "Giới hạn phần cứng", so: "Mục 7", thuoc: 1, nho: "Chưa chống giả mạo, chưa bật Secure Boot và chưa lắp khóa thật.", hoi: "Người cầm được bo đọc được gì qua USB?", dap: "Đọc được toàn bộ flash. Firmware ở dạng rõ, còn NVS và mẫu khuôn mặt của bản secure là bản mã." }
+    ]
+};
+</script>
+<script src="trang-doc.js"></script>
 </body>
 </html>

@@ -29,16 +29,34 @@
 namespace ota_updater {
 namespace {
 constexpr char tag[] = "kit_ota";
-#if defined(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) && !defined(CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK)
-static const char ota_image_descriptor[]
-    __attribute__((section(".rodata_custom_desc"), used, aligned(1))) = "KITOTA-MQTT-RB1";
-static_assert(sizeof(ota_image_descriptor) == sizeof(kit::ota::ota_descriptor));
+#if defined(CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC) && defined(CONFIG_KIT_FACE_STORE_V2)
+constexpr auto current_profile = kit::ota::Profile::secure;
+#elif defined(CONFIG_KIT_FACE_AI)
+constexpr auto current_profile = kit::ota::Profile::face;
+#else
+constexpr auto current_profile = kit::ota::Profile::mqtt;
+#endif
+#if defined(CONFIG_KIT_OTA_SECURITY_FLOOR)
+static_assert(CONFIG_KIT_OTA_SECURITY_FLOOR >= 1 && CONFIG_KIT_OTA_SECURITY_FLOOR <= 255);
+constexpr uint8_t current_floor = static_cast<uint8_t>(CONFIG_KIT_OTA_SECURITY_FLOOR);
+#else
+constexpr uint8_t current_floor = 1;
+#endif
+#if defined(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) &&                                              \
+    !defined(CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK) && !defined(KIT_NVS_MIGRATION_SHA256)
+#define KIT_OTA_HAS_DESCRIPTOR 1
+static const kit::ota::Descriptor ota_image_descriptor
+    __attribute__((section(".rodata_custom_desc"), used, aligned(1))) =
+        kit::ota::make_descriptor(current_profile, current_floor);
+static_assert(sizeof(ota_image_descriptor) == 16);
 #endif
 constexpr size_t stack_bytes = 12288;
 constexpr size_t read_chunk = 4096;
 constexpr uint64_t health_ms = 60000;
 constexpr uint64_t download_ms = 180000;
 constexpr uint64_t reboot_wait_ms = 3000;
+RTC_NOINIT_ATTR kit::ota::RtcCooldownFlag rtc_cooldown;
+kit::ota::Cooldown cooldown{};
 std::atomic<bool> working{false}, cancelled{false}, restart_ready{false};
 uint64_t restart_at = 0;
 bool pending_verify = false;
@@ -65,8 +83,7 @@ bool running_selected() {
            selected->address == running->address;
 }
 bool enabled() {
-#if defined(CONFIG_KIT_OTA_ALLOW_ACTIVATION) && defined(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) &&  \
-    !defined(CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK)
+#if defined(CONFIG_KIT_OTA_ALLOW_ACTIVATION) && defined(KIT_OTA_HAS_DESCRIPTOR)
     return valid && expected_slot(running) && expected_metadata() && running_selected();
 #else
     return false;
@@ -179,9 +196,17 @@ const char *stage(const kit::mqtt::OtaCommand &cmd, unsigned &progress) {
                     return "OTA_CHIP_INVALID";
                 if (std::memcmp(prefix + 48, cmd.version.c_str(), cmd.version.size() + 1) != 0)
                     return "OTA_VERSION_INVALID";
-                if (std::memcmp(prefix + kit::ota::ota_descriptor_offset, kit::ota::ota_descriptor,
-                                sizeof(kit::ota::ota_descriptor)) != 0)
+#ifdef KIT_OTA_HAS_DESCRIPTOR
+                kit::ota::Descriptor incoming{};
+                if (!kit::ota::parse_descriptor(prefix + kit::ota::ota_descriptor_offset,
+                                                sizeof(incoming), incoming))
                     return "OTA_IMAGE_INCOMPATIBLE";
+                const auto compat = kit::ota::compatible(ota_image_descriptor, incoming);
+                if (compat != kit::ota::Compatibility::ok)
+                    return kit::ota::compatibility_error(compat);
+#else
+                return "OTA_IMAGE_INCOMPATIBLE";
+#endif
                 if (esp_ota_begin(target, cmd.size, &writer.handle) != ESP_OK)
                     return "OTA_FLASH_ERROR";
                 writer.active = true;
@@ -209,7 +234,8 @@ const char *stage(const kit::mqtt::OtaCommand &cmd, unsigned &progress) {
     const auto finalized = esp_ota_end(writer.handle);
     writer.active = false; // esp_ota_end consumes the handle even on failure.
     if (finalized != ESP_OK)
-        return "OTA_FLASH_ERROR";
+        return finalized == ESP_ERR_OTA_VALIDATE_FAILED ? "OTA_IMAGE_VALIDATION_FAILED"
+                                                        : "OTA_FLASH_ERROR";
     progress = 100;
     report(cmd, "verified", 100);
     if (cancelled.load() || !expected_metadata() || !running_selected())
@@ -229,12 +255,15 @@ void worker(void *argument) {
         unsigned progress = 0;
         report(*command, "accepted", 0);
         if (const char *error = stage(*command, progress)) {
+            const auto failed_at = now();
+            rtc_cooldown.set_failed();
+            cooldown.trigger(failed_at);
             report(*command, "failed", progress, error);
 #ifdef CONFIG_KIT_FACE_AI
             // Giữ working=true để vòng lặp chính không gọi resume_after_ota() bật lại camera trên
             // heap vụn trước khi reboot; otadata chưa đổi nên bo chạy lại slot cũ.
             ESP_LOGW(tag, "OTA lỗi %s, khởi động lại để làm sạch heap", error);
-            restart_at = now() + reboot_wait_ms;
+            restart_at = failed_at + reboot_wait_ms;
             restart_ready.store(true);
 #else
             working.store(false);
@@ -246,10 +275,14 @@ void worker(void *argument) {
 } // namespace
 
 void init() {
-#if defined(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) && !defined(CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK)
-    // Giữ symbol sau garbage collection của linker để bên tải xác minh khả năng tự kiểm.
-    asm volatile("" : : "r"(ota_image_descriptor));
+#ifdef KIT_OTA_HAS_DESCRIPTOR
+    // Giữ symbol sau garbage collection của linker để bên tải xác minh profile và sàn bảo mật.
+    asm volatile("" : : "r"(&ota_image_descriptor));
 #endif
+    cooldown.arm_from_rtc(rtc_cooldown, now());
+    if (cooldown.active(now()))
+        ESP_LOGW(tag, "OTA tạm khóa %llu giây sau lần lỗi trước",
+                 static_cast<unsigned long long>(kit::ota::cooldown_ms / 1000));
     static StaticQueue_t control;
     static uint8_t storage[16 * sizeof(Report)];
     reports = xQueueCreateStatic(16, sizeof(Report), storage, &control);
@@ -280,6 +313,20 @@ const char *state() {
     if (working.load())
         return "busy";
     return enabled() ? "ready" : valid ? "valid" : "disabled";
+}
+const char *profile() {
+#ifdef KIT_OTA_HAS_DESCRIPTOR
+    return kit::ota::profile_name(current_profile);
+#else
+    return nullptr;
+#endif
+}
+uint8_t security_floor() {
+#ifdef KIT_OTA_HAS_DESCRIPTOR
+    return current_floor;
+#else
+    return 0;
+#endif
 }
 bool pending_verification() { return pending_verify; }
 bool busy() { return working.load(); }
@@ -336,6 +383,8 @@ const char *preflight(const kit::mqtt::OtaCommand &command) {
         return "OTA_BUSY";
     if (!enabled() || !reports)
         return "OTA_DISABLED";
+    if (cooldown.active(now()))
+        return "OTA_COOLDOWN";
     if (command.version == version())
         return "OTA_VERSION_INVALID";
 #ifdef CONFIG_KIT_FACE_AI
@@ -386,6 +435,10 @@ const char *start(kit::mqtt::OtaCommand command) {
 }
 bool next(Report &report) { return reports && xQueueReceive(reports, &report, 0) == pdTRUE; }
 void restart_if_due(uint64_t now_ms) {
+    if (!working.load() && cooldown.until_ms != 0 && !cooldown.active(now_ms)) {
+        cooldown.until_ms = 0;
+        rtc_cooldown.clear();
+    }
     if (restart_ready.load() && now_ms >= restart_at)
         esp_restart();
 }

@@ -39,6 +39,14 @@ config KIT_OTA_ALLOW_ACTIVATION
     help
         Enable only for hardware verified to use a rollback-capable installed bootloader.
         The running slot must be VALID.
+config KIT_OTA_SECURITY_FLOOR
+    int "OTA security floor (1..255, software anti-downgrade)"
+    depends on KIT_TRANSPORT_MQTT
+    range 1 255
+    default 1
+    help
+        Only increment when a release fixes a reachable security issue or an irreversible
+        persistent data migration. Never decrement after shipping.
 config KIT_DOOR_LOCK_GPIO
     int "GPIO for fail-safe door lock (-1 disables output)"
     depends on KIT_TRANSPORT_MQTT

@@ -147,10 +147,16 @@ export async function grantRuntime(
     const v8 = v8Columns[table] && hasVersion(8) ? v8Columns[table] : {};
     const v9 = v9Columns[table] && hasVersion(9) ? v9Columns[table] : {};
     const action = table === "door_commands" && hasVersion(10) ? "action" : "";
-    const insert = [permissions.insert, v8.insert, v9.insert, action]
+    const otaSigning =
+      table === "ota_releases" && hasVersion(11)
+        ? "profile,floor,signer_digest"
+        : "";
+    const totpStepCol =
+      table === "admin_accounts" && hasVersion(12) ? "totp_last_step" : "";
+    const insert = [permissions.insert, v8.insert, v9.insert, action, otaSigning]
       .filter(Boolean)
       .join(",");
-    const update = [permissions.update, v8.update, v9.update]
+    const update = [permissions.update, v8.update, v9.update, totpStepCol]
       .filter(Boolean)
       .join(",");
     await client.query(`GRANT SELECT ON ${tableName} TO ${account}`);
@@ -162,6 +168,16 @@ export async function grantRuntime(
       await client.query(
         `GRANT UPDATE (${update}) ON ${tableName} TO ${account}`,
       );
+  }
+  if (hasVersion(12)) {
+    // Chỉ cho đặt khóa lần đầu. Tài khoản đã bật 2FA nằm ngoài view.
+    const view = target + ".admin_totp_enrollment";
+    await client.query(
+      `CREATE OR REPLACE SQL SECURITY DEFINER VIEW ${view} AS
+       SELECT id,totp_secret FROM ${target}.admin_accounts
+       WHERE status='active' AND totp_secret IS NULL`,
+    );
+    await client.query(`GRANT SELECT (id), UPDATE (totp_secret) ON ${view} TO ${account}`);
   }
 }
 

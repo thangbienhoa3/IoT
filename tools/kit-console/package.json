@@ -25,6 +25,7 @@
     "fastify": "5.12.8",
     "mariadb": "3.5.5",
     "mqtt": "4.3.8",
+    "qrcode": "1.5.4",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "ws": "8.23.2"
@@ -32,6 +33,7 @@
   "devDependencies": {
     "@fontsource/noto-sans": "5.3.1",
     "@types/node": "22.19.0",
+    "@types/qrcode": "1.5.6",
     "@types/react": "19.2.2",
     "@types/react-dom": "19.2.2",
     "@types/ws": "8.18.1",

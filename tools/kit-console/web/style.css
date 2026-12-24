@@ -698,6 +698,15 @@ textarea {
   max-width: 240px;
 }
 
+.login-surface .otp-input {
+  max-width: none;
+}
+
+.login-actions {
+  display: grid;
+  gap: 8px;
+}
+
 /* Byte Meter */
 .byte-meter-row {
   display: flex;
@@ -909,6 +918,10 @@ textarea {
   margin-top: 2px;
   color: var(--text-primary);
   font-family: var(--font-mono);
+}
+
+.ota-option-incompatible {
+  color: var(--text-muted);
 }
 
 .ota-jobs {
@@ -2448,3 +2461,8 @@ tbody tr:hover {
     forced-color-adjust: none;
   }
 }
+
+.totp-setup { margin: 1rem 0; font-size: 0.9rem; line-height: 1.5; }
+.totp-setup img { display: block; max-width: 100%; height: auto; margin: 0.75rem auto; }
+.totp-setup summary { cursor: pointer; }
+.totp-setup code { overflow-wrap: anywhere; user-select: all; }

@@ -634,6 +634,7 @@ export class MqttBackend {
       if (!eligible() || !(await this.active(row.device_id)) || !eligible())
         continue;
       const payload = await ota.dispatch(row);
+      if (!payload) continue;
       const client = this.client;
       if (!client || !eligible()) continue;
       const epoch = this.epoch;
