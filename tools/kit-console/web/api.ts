@@ -26,6 +26,13 @@ export const atTime = (value: string) => {
   return `${timeVN(d)} ${dayVN(d).slice(0, 5)}`;
 };
 
+// "16:34", kèm ngày nếu không phải hôm nay.
+export const sinceText = (value: string) => {
+  const d = timestamp(value);
+  const day = dayVN(d);
+  return timeVN(d).slice(0, 5) + (day === dayVN(new Date()) ? "" : ` ngày ${day.slice(0, 5)}`);
+};
+
 export const showTime = (value: string | number) =>
   timestamp(value).toLocaleString("vi-VN", { timeZone });
 

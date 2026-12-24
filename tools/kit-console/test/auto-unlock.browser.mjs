@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { before, after, test } from "node:test";
+import { strFromU8, unzipSync } from "fflate";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 
@@ -85,7 +87,7 @@ async function panel(t, open = false) {
 
 test("DL-18 Giữ mở quá 10 phút, khóa ngay không cần xác nhận", async (t) => {
   const { page } = await panel(t, true);
-  await page.locator(".door-warning").filter({ hasText: /admin.*10 phút/ }).waitFor();
+  await page.getByRole("heading", { name: /Cửa đang mở.*admin.*10 phút/ }).waitFor();
   const lock = page.getByRole("button", { name: "Khóa cửa", exact: true });
   assert.ok(await lock.isEnabled());
   assert.ok(await page.getByRole("button", { name: "Mở khóa", exact: true }).isDisabled());
@@ -99,7 +101,7 @@ test("DL-18 Giữ mở quá 10 phút, khóa ngay không cần xác nhận", asyn
   const request = page.waitForRequest(r => r.url().endsWith("/door/lock"));
   await lock.click();
   assert.deepEqual((await request).postDataJSON(), {});
-  assert.equal(await page.locator("dialog").isVisible(), false);
+  assert.equal(await page.getByRole("dialog").isVisible(), false);
 });
 
 test("Cửa tách trạng thái hiện tại khỏi lịch sử và yêu cầu xác nhận", async (t) => {
@@ -107,10 +109,10 @@ test("Cửa tách trạng thái hiện tại khỏi lịch sử và yêu cầu x
   await page.setViewportSize({ width: 375, height: 812 });
   await page.getByText("Hoàn tất").first().waitFor();
   assert.ok(await page.getByRole("button", { name: "Khóa cửa", exact: true }).isDisabled());
-  await page.getByText("Đã khóa", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Cửa đã khóa", exact: true }).waitFor();
   await page.clock.runFor(15000);
   await page.getByText("Chưa có hiệu lực hoặc đã hết hạn").waitFor();
-  await page.locator(".permissions strong").evaluate((el) => el.textContent = "A".repeat(80));
+  await page.getByRole("list", { name: "Quyền mở cửa theo người dùng" }).locator("strong").evaluate((el) => el.textContent = "A".repeat(80));
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   await page.getByRole("button", { name: "Mở khóa", exact: true }).click();
   const submit = page.getByRole("button", { name: "Xác nhận mở khóa" });
@@ -118,7 +120,7 @@ test("Cửa tách trạng thái hiện tại khỏi lịch sử và yêu cầu x
   await page.getByLabel("Nhập MO-CUA để xác nhận").fill("MO-CUA");
   assert.ok(await submit.isEnabled());
   await page.keyboard.press("Escape");
-  assert.equal(await page.locator("dialog").isVisible(), false);
+  assert.equal(await page.getByRole("dialog").isVisible(), false);
   await page.route("**/door/unlock", r => r.fulfill({ status: 202, json: { id: "unlock" } }));
   await page.getByRole("button", { name: "Mở khóa", exact: true }).click();
   await page.getByLabel("Nhập MO-CUA để xác nhận").fill("MO-CUA");
@@ -129,7 +131,7 @@ test("Cửa tách trạng thái hiện tại khỏi lịch sử và yêu cầu x
 
 test("Lệnh mở khóa phân trang 5/10, đổi cỡ về đầu và dừng ở trang cuối", async (t) => {
   const { page } = await panel(t);
-  const rows = page.locator(".stack-table tbody tr");
+  const rows = page.getByRole("table", { name: "Lịch sử lệnh cửa" }).locator("tbody tr");
   const next = page.getByRole("button", { name: "Trang sau" });
   const prev = page.getByRole("button", { name: "Trang trước" });
   await rows.first().waitFor();
@@ -166,7 +168,7 @@ test("P2 quyền hết hạn, nhãn đổi và vẫn hủy được lịch", asy
   const { page } = await panel(t);
   await page.clock.runFor(15000);
   await page.getByText("Chưa có hiệu lực hoặc đã hết hạn").waitFor();
-  assert.equal(await page.getByRole("switch").isChecked(), false);
+  assert.equal(await page.getByRole("switch", { name: /Quyền/ }).isChecked(), false);
   const request = page.waitForRequest((r) => r.method() === "PUT");
   await page.getByRole("button", { name: "Hủy quyền theo lịch" }).click();
   assert.deepEqual((await request).postDataJSON(), { status: "revoked" });
@@ -174,13 +176,13 @@ test("P2 quyền hết hạn, nhãn đổi và vẫn hủy được lịch", asy
 
 test("Công tắc mở cửa gửi đúng quyền bằng chuột và bàn phím", async (t) => {
   const { page } = await panel(t);
-  const toggle = page.getByRole("switch");
+  const toggle = page.getByRole("switch", { name: /Quyền/ });
   for (const status of ["revoked", "active"]) {
     const request = page.waitForRequest((r) => r.method() === "PUT");
     if (status === "revoked") await toggle.click();
     else await toggle.press("Space");
     assert.deepEqual((await request).postDataJSON(), { status });
-    await page.getByRole("switch", { checked: status === "active" }).waitFor();
+    await page.getByRole("switch", { name: /Quyền/, checked: status === "active" }).waitFor();
   }
   await page.route("**/permissions/alice", (r) => r.fulfill({ status: 500, json: {} }));
   await toggle.click();
@@ -275,34 +277,34 @@ async function facePanel(t, events = [], commands = [], presence = {}) {
   return { page, face };
 }
 
+const people = (page) =>
+  page.getByRole("table", { name: "Danh sách người dùng" }).getByRole("button");
+
 test("MH-S01 kho mới rỗng yêu cầu đăng ký lại từng mẫu cũ", async (t) => {
   const { page } = await facePanel(t, [], [], { epoch: 3, generation: 0, count: 0 });
-  await page.getByText("Danh sách người dùng", { exact: true }).click();
-  for (const group of await page.locator(".face-person").all())
-    await group.locator("summary strong").click();
-  assert.equal(await page.getByText("Cần đăng ký lại", { exact: true }).count(), 4);
-  assert.equal(await page.getByText("Chờ đối soát", { exact: true }).count(), 0);
+  await people(page).first().waitFor();
+  let again = 0;
+  for (const person of await people(page).all()) {
+    await person.click();
+    again += await page.getByText("Cần đăng ký lại", { exact: true }).count();
+    assert.equal(await page.getByText("Chờ đối soát", { exact: true }).count(), 0);
+  }
+  assert.equal(again, 4);
 });
 
 test("Danh sách người dùng nhóm mẫu theo ID và giữ mẫu chưa liên kết", async (t) => {
   const { page, face } = await facePanel(t);
-  const toggle = page.getByText("Danh sách người dùng", { exact: true });
-  await toggle.waitFor();
-  assert.equal(await page.getByText("#1", { exact: true }).isVisible(), false);
-  await toggle.click();
-  const groups = page.locator(".face-person");
-  assert.equal(await page.locator(".face-person[open]").count(), 0);
-  for (const group of await groups.all()) await group.locator("summary strong").click();
-  assert.deepEqual(await groups.first().locator("li div .sub-text").allTextContents(), ["#2", "#3"]);
-  assert.ok(await groups.first().getByText("Chờ đối soát").isVisible());
-  assert.ok(await groups.nth(1).getByText("#1", { exact: true }).isVisible());
-  assert.ok(await groups.nth(2).getByText("Chưa lưu mẫu khuôn mặt.").isVisible());
-  assert.ok(await groups.nth(3).getByText("#4", { exact: true }).isVisible());
-  assert.equal(await groups.nth(3).getByRole("button", { name: /Đăng ký|Xóa toàn bộ/ }).count(), 0);
-  const buttons = groups.first().getByRole("button", { name: "Xóa mẫu góc Thẳng của An" });
+  await people(page).first().waitFor();
+  assert.equal(await people(page).count(), 4);
+  const card = page.getByRole("region", { name: /Mẫu khuôn mặt của/ });
+  const samples = card.getByRole("listitem").filter({ hasText: "Mẫu #" });
+  assert.match(await samples.nth(0).innerText(), /Góc thẳng\s+Mẫu #2/);
+  assert.match(await samples.nth(1).innerText(), /Mẫu #3, epoch 1\s+Chờ đối soát/);
+  assert.equal(await card.getByText(/còn thiếu/).count(), 4);
+  const buttons = card.getByRole("button", { name: "Xóa mẫu góc thẳng của An" });
   assert.ok(await buttons.first().isEnabled());
   assert.ok(await buttons.last().isDisabled());
-  assert.ok(await page.locator(".face-directory").evaluate((el) => el.scrollWidth <= el.clientWidth));
+  assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   await buttons.first().click();
   const dialog = page.getByRole("dialog");
   assert.ok(await dialog.getByText(/Không thể đăng ký bù/).isVisible());
@@ -313,15 +315,20 @@ test("Danh sách người dùng nhóm mẫu theo ID và giữ mẫu chưa liên 
   assert.ok(await dialog.getByText("Xác nhận xóa", { exact: true }).isDisabled());
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
-  await groups.first().getByText("Xóa toàn bộ mẫu").click();
+  await card.getByRole("button", { name: "Xóa toàn bộ mẫu" }).click();
   assert.ok(await dialog.getByText(/Xóa 1 mẫu của An/).isVisible());
   await dialog.getByText("Hủy").click();
+  await people(page).nth(1).click();
+  assert.ok(await card.getByText("Mẫu #1", { exact: true }).isVisible());
+  await people(page).nth(2).click();
+  assert.ok(await card.getByText("Chưa lưu mẫu khuôn mặt.").isVisible());
+  await people(page).nth(3).click();
+  assert.ok(await card.getByText("Mẫu #4", { exact: true }).isVisible());
+  assert.equal(await card.getByRole("button", { name: /Đăng ký|Xóa toàn bộ/ }).count(), 0);
   await page.getByLabel("Tìm theo tên").fill("Bình");
   await page.getByText("Không có người phù hợp").waitFor();
   await page.getByText("Xóa bộ lọc").click();
-  assert.equal(await groups.count(), 4);
-  await toggle.click();
-  assert.equal(await page.getByText("#1", { exact: true }).isVisible(), false);
+  assert.equal(await people(page).count(), 4);
 });
 
 test("Lịch sử Face AI phân biệt góc, mẫu đã xóa, giờ kit và kết quả lệnh", async (t) => {
@@ -343,24 +350,25 @@ test("Lịch sử Face AI phân biệt góc, mẫu đã xóa, giờ kit và kế
     { ...command, id: "2", status: "failed", error_code: "CAMERA_ERROR", result_template_id: null },
     { ...command, id: "3", enroll_mode: "single", result_template_count: 1 },
   ]);
-  await page.getByText("Lịch sử nhận diện & lệnh", { exact: true }).click();
-  const tables = page.locator(".face-table");
-  assert.deepEqual(await tables.first().locator("td:nth-child(2) .sub-text").allTextContents(), [
-    "Thẳng · #2 · Điểm 0.865 · Chênh lệch 0.152",
-    "#99 · Điểm 0.865 · Chênh lệch 0.152",
-    "#2",
+  await page.getByRole("button", { name: "Lịch sử nhận diện và lệnh" }).click();
+  const tables = page.getByRole("table");
+  const eventRows = tables.first().locator("tbody tr");
+  assert.deepEqual(await eventRows.locator("td:nth-child(2) strong + span").allTextContents(), [
+    "Góc thẳng, mẫu #2, điểm 0.865, chênh lệch 0.152",
+    "mẫu #99, điểm 0.865, chênh lệch 0.152",
+    "mẫu #2",
   ]);
-  assert.deepEqual(await tables.first().locator("td:last-child .sub-text").allTextContents(), [
+  assert.deepEqual(await eventRows.locator("td:last-child span").allTextContents(), [
     "Máy chủ nhận trễ 12 giây", "Kit chưa đồng bộ giờ",
   ]);
-  assert.match(await tables.first().locator("tbody tr:last-child td:last-child").innerText(), /^02\/01\/2026 09:03:19/);
+  assert.match(await eventRows.last().locator("td:last-child").innerText(), /^02\/01\/2026 09:03:19/);
   const rows = tables.last().locator("tbody tr");
   assert.match(await rows.first().innerText(), /An\s+Đã lưu 5 mẫu.*mất 11 giây/s);
   assert.match(await rows.nth(1).innerText(), /CAMERA_ERROR/);
   assert.match(await rows.last().innerText(), /Mẫu #2/);
   for (const width of [375, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    assert.ok(await page.locator(".table-wrap").evaluateAll(els => els.every(el => el.scrollWidth <= el.clientWidth)));
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   }
 });
 
@@ -376,9 +384,9 @@ test("Hai bảng Face AI chuyển trang độc lập", async (t) => {
       issued_at: at, finished_at: at, result_template_id: i + 1,
     })),
   );
-  await page.getByText("Lịch sử nhận diện & lệnh", { exact: true }).click();
-  const events = page.getByRole("region", { name: "Lịch sử nhận diện" });
-  const commands = page.getByRole("region", { name: "Lịch sử thao tác Face AI" });
+  await page.getByRole("button", { name: "Lịch sử nhận diện và lệnh" }).click();
+  const events = page.locator("section").filter({ has: page.getByRole("table", { name: "Lịch sử nhận diện" }) }).last();
+  const commands = page.locator("section").filter({ has: page.getByRole("table", { name: "Lịch sử thao tác" }) }).last();
   await events.getByRole("button", { name: "Trang sau" }).click();
   assert.equal(await events.locator("tbody tr").count(), 1);
   assert.equal(await commands.locator("tbody tr").count(), 5);
@@ -431,14 +439,13 @@ test("Sự kiện gần nhất nhóm đúng ID, giữ cảnh báo và căn giờ
   await page.getByRole("button", { name: "Thử lại" }).click();
   await page.getByText(/Số liệu đã lưu/).waitFor();
   assert.equal(await page.locator(".chart-tick").first().textContent(), "0 giờ");
-  const rows = page.locator(".recent-list li");
+  const rows = page.getByRole("list", { name: "Sự kiện gần nhất" }).getByRole("listitem");
   await rows.first().waitFor();
   assert.equal(await rows.count(), 5);
   assert.match(await rows.first().innerText(), /Khuôn mặt · Mở 3 s/);
   assert.match(await rows.nth(1).innerText(), /admin \(quản trị\)/);
   assert.match(await rows.nth(2).innerText(), /×2/);
-  assert.equal(await rows.last().locator("strong").innerText(), "Chưa xác nhận");
-  assert.match(await rows.last().innerText(), /Yêu cầu 5 s.*admin[\s\S]*15:22:55[\s\S]*13\/12/);
+  assert.match(await rows.last().innerText(), /15:22:55\s+13\/12[\s\S]*admin[\s\S]*Yêu cầu 5 s[\s\S]*Chưa xác nhận/);
   for (const width of [1440, 820, 375, 320]) {
     await page.setViewportSize({ width, height: 900 });
     if (width === 320) await rows.first().locator("strong").evaluate(el => el.textContent = "A".repeat(80));
@@ -473,5 +480,102 @@ test("Đăng ký Google Authenticator lần đầu trên màn hình nhỏ", asyn
   assert.equal(request.enrollment, "demo");
   assert.equal(request.code, "001234");
   await page.getByRole("button", { name: "Nhập lại tài khoản" }).click();
-  assert.equal(await page.locator(".totp-setup").count(), 0);
+  assert.equal(await page.getByAltText("Mã QR thiết lập Google Authenticator").count(), 0);
+});
+
+test("Xuất Excel lấy đủ mọi trang theo bộ lọc, bỏ dòng trùng và báo lỗi", async (t) => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  const items = Array.from({ length: 450 }, (_, i) => ({
+    ref_id: String(i), at: "2026-12-14T01:00:00Z", type: "recognized", user_id: "a",
+    display_name: "Người " + i, result: "opened", score: 0.8, reason: null,
+  }));
+  const queries = [];
+  await page.route("**/api/kits/demo/users", (r) => r.fulfill({ json: { users: [] } }));
+  await page.route("**/api/kits/demo/access/history?*", (r) => {
+    const q = new URL(r.request().url()).searchParams;
+    if (q.get("limit") !== "200") return r.fulfill({ json: { items: items.slice(0, 5), has_more: true } });
+    queries.push(q);
+    const start = Number(q.get("offset"));
+    // Trang 2 lặp lại một dòng của trang 1.
+    const rows = items.slice(start ? start - 1 : 0, start + 200);
+    return r.fulfill({ json: { items: rows, has_more: start + 200 < items.length } });
+  });
+  const body = await vite.transformIndexHtml("/export", `
+    <div id="root"></div><script type="module">
+      import "/style.css";
+      import { createElement } from "react";
+      import { createRoot } from "react-dom/client";
+      import { AccessPanel } from "/access-panel.tsx";
+      createRoot(document.querySelector("#root")).render(createElement(AccessPanel,
+        { deviceId: "demo", endSession() {} }));
+    </script>`);
+  await page.route("**/export", (r) => r.fulfill({ contentType: "text/html", body }));
+  await page.goto(vite.resolvedUrls.local[0] + "export");
+  await page.getByLabel("Loại sự kiện").selectOption("recognized");
+  await page.getByRole("button", { name: "Xuất Excel" }).click();
+  const dialog = page.getByRole("dialog");
+  const download = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Tải file Excel" }).click();
+  const file = await download;
+  assert.match(file.suggestedFilename(), /^lich-su-ra-vao_demo_\d{4}-\d\d-\d\d\.xlsx$/);
+  const xml = strFromU8(unzipSync(readFileSync(await file.path()))["xl/worksheets/sheet1.xml"]);
+  assert.equal(xml.match(/<row /g).length, 451);
+  assert.deepEqual(queries.map((q) => q.get("offset")), ["0", "200", "400"]);
+  assert.ok(queries.every((q) => q.get("type") === "recognized"));
+  assert.equal(new Set(queries.map((q) => q.get("to"))).size, 1);
+  await dialog.waitFor({ state: "hidden" });
+
+  await page.route("**/access/history?*limit=200*", (r) => r.fulfill({ status: 503, json: {} }));
+  await page.getByRole("button", { name: "Xuất Excel" }).click();
+  await dialog.getByRole("button", { name: "Tải file Excel" }).click();
+  await dialog.getByRole("alert").waitFor();
+  assert.ok(await dialog.getByRole("button", { name: "Tải file Excel" }).isEnabled());
+});
+
+test("Khung trang: menu máy tính, thanh dưới điện thoại và xác nhận OTA", async (t) => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  const kit = {
+    id: "kit-01", paired: 1, presence: "online", transport: "mqtt", ip: "192.0.2.1", firmware: "0.1.2",
+    app_version: "0.1.2", boot_id: "boot", last_seen: Date.now(), ota_state: "ready", running_partition: "ota_0",
+    door: { proto_v: 2, enabled: true, state: "locked" },
+  };
+  const json = {
+    "auth/me": { user: { id: "1", username: "admin" }, csrf_token: "t", expires_at: "2027-01-01T00:00:00Z" },
+    "admin/devices": { devices: [kit], ota_enabled: true },
+    "admin/ota/releases": { releases: [{ id: "r1", version: "0.1.3", profile: "secure", floor: 1, size: 10, sha256: "a".repeat(64) }] },
+  };
+  let started = 0;
+  await page.route("**/api/**", (r) => {
+    const path = new URL(r.request().url()).pathname.replace("/api/", "");
+    if (r.request().method() === "POST") { started++; return r.fulfill({ status: 202, json: {} }); }
+    if (json[path]) return r.fulfill({ json: json[path] });
+    if (path.endsWith("/ota")) return r.fulfill({ json: { jobs: [] } });
+    return r.fulfill({ status: 503, json: {} });
+  });
+  await page.goto(vite.resolvedUrls.local[0]);
+  const nav = page.getByRole("navigation", { name: "Khu vực" });
+  await nav.getByRole("button", { name: "Tổng quan", exact: true }).waitFor();
+  assert.equal(await nav.getByRole("button").count(), 6);
+  await nav.getByRole("button", { name: "Cập nhật OTA" }).click();
+  await page.getByLabel("Bản firmware đã lưu").selectOption("r1");
+  await page.getByRole("button", { name: "Kích hoạt OTA" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Hủy" }).click();
+  assert.equal(started, 0);
+  await page.getByRole("button", { name: "Kích hoạt OTA" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Xác nhận cập nhật" }).click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.equal(started, 1);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await nav.getByRole("button", { name: "Thêm" }).waitFor();
+  assert.equal(await nav.getByRole("button").count(), 5);
+  await nav.getByRole("button", { name: "Thêm" }).click();
+  await page.getByRole("button", { name: /^Thiết bị/ }).waitFor();
+  // Mục Thêm không có trên máy tính nên phải về Tổng quan.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole("heading", { name: "Tổng quan", level: 1 }).waitFor();
+  assert.equal(await nav.locator('[aria-current="page"]').innerText(), "Tổng quan");
 });

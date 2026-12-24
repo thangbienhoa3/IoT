@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { api, errorText, pollVisible } from "./api.js";
-import { AlertCircleIcon } from "./icons.js";
+import { Alert, Card, CardHead, Skeleton, Sub, Switch } from "./ui.js";
 
 type Settings = {
   auto_unlock_enabled: boolean;
@@ -23,7 +23,6 @@ export function AutoUnlockPanel({
   endSession: () => void;
 }) {
   const heading = useId();
-  const toggleId = useId();
   const [settings, setSettings] = useState<Settings>();
   const [people, setPeople] = useState<Permission[]>();
   const [error, setError] = useState("");
@@ -81,137 +80,115 @@ export function AutoUnlockPanel({
   }
 
   return (
-    <section className="door-panel" aria-labelledby={heading}>
-      <h3 id={heading} className="section-title">
-        Tự mở cửa bằng khuôn mặt
-      </h3>
-      <p className="hint">
-        Kit cần kết nối máy chủ để tự mở cửa cho người có quyền. Nhận diện khuôn
-        mặt có thể bị đánh lừa bằng ảnh hoặc video.
-      </p>
-      {(error || loadError) && (
-        <div role="alert" className="alert alert-error">
-          <span className="alert-content">
-            <AlertCircleIcon />
-            <span>{error || loadError}</span>
-          </span>
-        </div>
-      )}
-      {!settings || !people ? (
-        !error &&
-        !loadError && (
-          <div
-            className="skeleton-stack"
-            role="status"
-            aria-busy="true"
-            aria-label="Đang tải cấu hình"
-          >
-            <div className="skeleton" />
-          </div>
-        )
-      ) : (
-        <>
-          <div className="auto-form">
-            <label className="event-filter" htmlFor={toggleId}>
-              <input
-                id={toggleId}
-                type="checkbox"
+    <Card aria-labelledby={heading}>
+      <CardHead
+        id={heading}
+        title="Tự mở cửa bằng khuôn mặt"
+        sub="Kit cần kết nối máy chủ để tự mở cửa."
+      />
+      <div className="flex flex-col gap-4">
+        <Alert tone="warn">Nhận diện khuôn mặt có thể bị đánh lừa bằng ảnh hoặc video.</Alert>
+        {(error || loadError) && <Alert tone="error">{error || loadError}</Alert>}
+        {!settings || !people ? (
+          !error && !loadError && <Skeleton label="Đang tải cấu hình" rows={3} />
+        ) : (
+          <>
+            <div className="flex items-center justify-between gap-4">
+              <span className="font-semibold">Bật tự mở cửa</span>
+              <Switch
+                aria-label="Bật tự mở cửa"
                 checked={settings.auto_unlock_enabled}
-                disabled={
-                  busy || (outputDisabled && !settings.auto_unlock_enabled)
-                }
-                onChange={(e) =>
-                  void put(settingsPath, {
-                    auto_unlock_enabled: e.target.checked,
-                  })
-                }
+                busy={busy}
+                disabled={outputDisabled && !settings.auto_unlock_enabled}
+                onClick={() => {
+                  if (!busy)
+                    void put(settingsPath, { auto_unlock_enabled: !settings.auto_unlock_enabled });
+                }}
               />
-              Bật tự mở cửa
-            </label>
-          </div>
-          {outputDisabled && (
-            <p className="hint">
-              Ngõ ra khóa cửa trên kit đang tắt. Kit chưa thể tự mở cửa.
-            </p>
-          )}
-          {notice && (
-            <p role="status" className="hint">
-              {notice}
-            </p>
-          )}
-          <h4 className="subhead">Quyền mở cửa theo người dùng</h4>
-          {people.length === 0 ? (
-            <p className="hint">
-              Kit chưa có người dùng. Thêm người và đăng ký khuôn mặt ở tab
-              Khuôn mặt.
-            </p>
-          ) : (
-            <div className="table-wrap">
-              <table
-                className="permissions"
-                aria-label="Quyền mở cửa theo người dùng"
-              >
-                <thead>
-                  <tr>
-                    <th scope="col">Tên</th>
-                    <th scope="col">Quyền mở cửa</th>
-                  </tr>
-                </thead>
-                <tbody>
+            </div>
+            {outputDisabled && (
+              <p className="text-sm text-muted">
+                Ngõ ra khóa cửa trên kit đang tắt. Kit chưa thể tự mở cửa.
+              </p>
+            )}
+            {notice && <p role="status" className="text-sm text-ok-deep">{notice}</p>}
+            <div>
+              <h3 className="text-sm font-semibold text-muted">Quyền mở cửa theo người dùng</h3>
+              {people.length === 0 ? (
+                <p className="mt-2">
+                  Kit chưa có người dùng. Thêm người và đăng ký khuôn mặt ở tab Khuôn mặt.
+                </p>
+              ) : (
+                <ul aria-label="Quyền mở cửa theo người dùng" className="mt-2">
                   {people.map((p) => {
                     const granted = p.permission === "active";
                     const path = `kits/${deviceId}/permissions/${p.user_id}`;
                     return (
-                      <tr key={p.user_id}>
-                        <td>
-                          <strong>{p.display_name}</strong>
-                          {p.user_status !== "active" && (
-                            <span className="sub-text">Tài khoản bị khóa</span>
-                          )}
+                      <li key={p.user_id} className="flex items-center justify-between gap-4 border-t border-line py-2">
+                        <div className="min-w-0">
+                          <strong className="font-semibold wrap-anywhere">{p.display_name}</strong>
+                          {p.user_status !== "active" && <Sub>Tài khoản bị khóa</Sub>}
+                          {p.permission === "none" && <Sub>Chưa được cấp quyền</Sub>}
                           {p.permission === "expired" && (
                             <>
-                              <span className="sub-text">
-                                Chưa có hiệu lực hoặc đã hết hạn
-                              </span>
+                              <Sub>Chưa có hiệu lực hoặc đã hết hạn</Sub>
                               <button
                                 type="button"
-                                className="cancel-window"
+                                className="min-h-11 text-sm font-semibold text-bad hover:underline disabled:text-control"
                                 disabled={busy}
-                                onClick={() =>
-                                  void put(path, { status: "revoked" })
-                                }
+                                onClick={() => void put(path, { status: "revoked" })}
                               >
                                 Hủy quyền theo lịch
                               </button>
                             </>
                           )}
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="permission-switch"
-                            role="switch"
-                            aria-label={`Quyền mở cửa của ${p.display_name}`}
-                            aria-checked={granted}
-                            aria-disabled={busy || undefined}
-                            disabled={!granted && p.user_status !== "active"}
-                            onClick={() => {
-                              if (!busy)
-                                void put(path, {
-                                  status: granted ? "revoked" : "active",
-                                });
-                            }}
-                          />
-                        </td>
-                      </tr>
+                        </div>
+                        <Switch
+                          aria-label={`Quyền mở cửa của ${p.display_name}`}
+                          checked={granted}
+                          busy={busy}
+                          disabled={!granted && p.user_status !== "active"}
+                          onClick={() => {
+                            if (!busy) void put(path, { status: granted ? "revoked" : "active" });
+                          }}
+                        />
+                      </li>
                     );
                   })}
-                </tbody>
-              </table>
+                </ul>
+              )}
             </div>
-          )}
-        </>
-      )}
-    </section>
+          </>
+        )}
+      </div>
+    </Card>
   );
+}
+
+// Câu tóm tắt cho thẻ cửa ở Tổng quan. Lỗi tải thì bỏ qua vì tab Cửa đã báo.
+export function useAutoUnlockNote(deviceId: string, endSession: () => void) {
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    setNote("");
+    return pollVisible(async (signal) => {
+      try {
+        const [s, p] = await Promise.all([
+          api<Settings>(`kits/${deviceId}/door/settings`, endSession, undefined, signal),
+          api<{ permissions: Permission[] }>(`kits/${deviceId}/permissions`, endSession, undefined, signal),
+        ]);
+        if (signal.aborted) return;
+        const count = p.permissions.filter(
+          (x) => x.permission === "active" && x.user_status === "active",
+        ).length;
+        setNote(
+          s.auto_unlock_enabled
+            ? `Tự mở cửa bằng khuôn mặt đang bật cho ${count} người.`
+            : "Tự mở cửa bằng khuôn mặt đang tắt.",
+        );
+      } catch {
+        if (!signal.aborted) setNote("");
+      }
+    }, 15000);
+  }, [deviceId, endSession]);
+  return note;
 }
